@@ -14,7 +14,7 @@
     "test:e2e:site-design": "node ../scripts/e2e/site-design-fidelity.mjs && node scripts/site-redesign-states.mjs",
     "test:e2e:enterprise": "node ../scripts/e2e/enterprise-domain-runner.mjs",
     "test:e2e:p7": "node ../scripts/e2e/p7-role-failure-journey-runner.mjs",
-    "test:e2e:release-evidence": "node --test ../scripts/e2e/human-sim-release-evidence.test.mjs ../scripts/e2e/verify-ready.test.mjs",
+    "test:e2e:release-evidence": "node --test ../scripts/e2e/human-sim-release-evidence.test.mjs ../scripts/e2e/verify-ready.test.mjs ../scripts/e2e/training-guide-e2e.test.mjs",
     "test:e2e:journey-coverage": "node ../scripts/e2e/human-sim-journey-coverage.mjs",
     "test:e2e:enterprise-gauntlet": "node ../scripts/e2e/synthetic-enterprise-gauntlet.mjs",
     "test:e2e:answer-fidelity": "node ../scripts/e2e/enterprise-answer-fidelity.mjs",
