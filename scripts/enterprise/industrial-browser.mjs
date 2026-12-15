@@ -364,4 +364,54 @@ await checkWorkspace(async ({ p, rec, req, button, by, section, clickFor, txt, n
       !alternate.on_demand_review,
   );
   await frame(calendar, "calendar-corrected");
+
+  const millLimit = async (minutes) => {
+    await open("Capacity and cost");
+    await by(p, "Mill free minutes").fill(minutes);
+    return run();
+  };
+  const short = await millLimit("360");
+  await calendar.getByText("No confirmed arrival").waitFor();
+  await calendar.getByText("10 minutes short").waitFor();
+  await calendar.getByText("Setup takes 5 minutes per job", { exact: false }).waitFor();
+  await txt(p, "Excluded · delivery unconfirmed").waitFor();
+  const heldRoute = short.alternatives.find((row) => row.route === "on_demand");
+  rec(
+    "Two mill setups block the on-demand price and leave the stock route unchanged",
+    short.overload_min.mill === 10 && short.arrival_min === null && short.supplier_lead_days === null &&
+      heldRoute.total_cents === null && heldRoute.ceiling_cents === null && heldRoute.estimated_delta_cents === null &&
+      short.alternatives[0].total_cents === 10025,
+  );
+  for (const width of [1280, 320, 390]) {
+    await noClip(p, width, width === 320 ? "rtl" : "ltr");
+    await frame(calendar, "setup-short-" + width);
+    rec("Setup shortfall fits " + width + "px", await calendar.evaluate((node) =>
+      node.scrollWidth <= node.clientWidth + 1 && node.clientWidth > 0));
+  }
+  await noClip(p, 1280);
+  const oneShort = await millLimit("369");
+  await calendar.getByText("1 minute short").waitFor();
+  rec("A single missing minute still withholds delivery",
+      oneShort.arrival_min === null && oneShort.overload_min.mill === 1);
+  const unknownTime = await millLimit("");
+  await calendar.getByText("Confirm job time and free minutes").waitFor();
+  rec("Missing free time stays unknown even with an open shift",
+      unknownTime.overload_min.mill === null && unknownTime.arrival_min === null);
+  await frame(calendar, "setup-unconfirmed");
+  const exactFit = await millLimit("370");
+  await calendar.getByText("Modeled arrival · Day 1 · 06:50").waitFor();
+  rec(
+    "Exactly 370 free minutes restore the modeled arrival and on-demand total",
+    exactFit.arrival_min === 410 && exactFit.overload_min.mill === 0 &&
+      exactFit.alternatives.find((row) => row.route === "on_demand").total_cents === 9625 &&
+      !exactFit.on_demand_review && !exactFit.lot_reviewed &&
+      (await calendar.locator(".desk-warning").count()) === 0,
+  );
+  await frame(calendar, "setup-restored");
+  await open("Capacity and cost");
+  await by(p, "Setup minutes per job").fill("6");
+  const longerSetup = await run();
+  await calendar.getByText("2 minutes short").waitFor();
+  rec("One extra setup minute on each of two jobs consumes two free minutes",
+      longerSetup.overload_min.mill === 2 && longerSetup.arrival_min === null);
 });

@@ -24,6 +24,7 @@ import {
   readPath,
   rowsAt,
   shiftCalendar,
+  stationGaps,
   type CalendarResult,
   type Metric,
   type Simulation,
@@ -61,6 +62,8 @@ function Stock({ plan }: { plan: Simulation }) {
   const { sector: r } = plan.report;
   const rows = r.timeline ?? [];
   const calendar = readPath(plan.inputs, ["spares", "calendar"]) as Inputs | undefined;
+  const gaps = stationGaps(r);
+  const setup = calendar?.setup_min;
   const checks = inspectionComparisons(plan.inputs, r);
   const max = Math.max(1, ...rows.map((m) => Math.abs(m.balance)));
   return (
@@ -145,6 +148,9 @@ function Stock({ plan }: { plan: Simulation }) {
         <section aria-label="Delivery calendar">
           <h3>Delivery calendar</h3>
           <p>Physical site · {displayValue(calendar.site)}</p>
+          {typeof setup === "number" && setup > 0 && (
+            <p dir="ltr">Setup takes {setup} {setup === 1 ? "minute" : "minutes"} per job on each station it uses.</p>
+          )}
           {r.calendar_hold ? (
             <p className="desk-warning">
               {r.calendar_hold} Check the site and transport time under Capacity and cost before comparing
@@ -156,6 +162,16 @@ function Stock({ plan }: { plan: Simulation }) {
                 ? "No confirmed arrival"
                 : "Modeled arrival · " + shiftCalendar(r.arrival_min)}
             </p>
+          )}
+          {gaps.length > 0 && (
+            <div className="desk-warning" dir="ltr">
+              <p>Check free minutes under Capacity and cost before relying on the schedule.</p>
+              <ul>
+                {gaps.map(({ station, detail }) => (
+                  <li key={station}><bdi>{station}</bdi> · {detail}</li>
+                ))}
+              </ul>
+            </div>
           )}
         </section>
       )}

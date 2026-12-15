@@ -245,6 +245,7 @@ export type SectorResult = {
   process_review?: boolean;
   reference_matches?: boolean;
   calendar_hold?: string;
+  overload_min?: Record<string, number | null>;
   arrival_min?: number | null;
   capacity?: CalendarResult & {
     required_minutes?: Record<string, number>;
@@ -744,6 +745,16 @@ export function metricText(metric: Metric) {
   if (money && money[1] !== "HHI") return exactMoney(metric.value, money[1]) + (money[2] ?? "");
   return metric.value + " " + metric.unit;
 }
+export function stationGaps(result: SectorResult) {
+  return Object.entries(result.overload_min ?? {}).flatMap(([station, minutes]) => {
+    if (minutes === 0) return [];
+    const detail = minutes == null
+      ? "Confirm job time and free minutes"
+      : minutes + (minutes === 1 ? " minute short" : " minutes short");
+    return [{ station, detail }];
+  });
+}
+
 export function shiftCalendar(value: number) {
   const pad = (n: number) => String(n).padStart(2, "0");
   return (

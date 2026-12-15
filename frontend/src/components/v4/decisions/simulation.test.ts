@@ -539,3 +539,15 @@ test("an occurrence is a link to a known component or assembly", async () => {
   editOccurrence(data, fields);
   assert.deepEqual(data.portfolio.occurrences, [{ id: "two", child: "assembly", parent: "station" }]);
 });
+
+test("station messages keep the reported shortfall separate from an unknown amount", async () => {
+  const { stationGaps } = await import("./simulation.ts");
+  assert.deepEqual(stationGaps({}), []);
+  assert.deepEqual(stationGaps({ overload_min: { mill: 0 } }), []);
+  const longName = "فحص · " + "検査".repeat(45);
+  assert.deepEqual(stationGaps({ overload_min: { mill: 10, operator: 1, [longName]: null, pack: 0 } }), [
+    { station: "mill", detail: "10 minutes short" },
+    { station: "operator", detail: "1 minute short" },
+    { station: longName, detail: "Confirm job time and free minutes" },
+  ]);
+});

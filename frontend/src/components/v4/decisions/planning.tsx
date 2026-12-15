@@ -637,7 +637,7 @@ function Model({
       )}
       {saved?.recheck_industrial && (
         <p className="desk-warning">
-          Recheck the source, lot and calendar site. Confirm that the shifts cover the proposed plant.
+          Recheck the source, lot and calendar site. Confirm the plant has enough free time for each job and its setup.
           Run the assumptions again and save a new version before comparing prices.
         </p>
       )}

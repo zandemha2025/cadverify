@@ -83,10 +83,11 @@ function controls({ inputs, sector }: Simulation) {
     const capacity = group(
       "Capacity and cost",
       readPath(inputs, ["spares", "calendar"])
-        ? "Use the physical site ID for these shifts. Check the windows and transport time before changing sites."
+        ? "Use the physical site ID for these shifts. Free minutes must cover job time and setup. Check transport time when changing sites."
         : "A unit threshold needs comparable terms, a baseline and known lot charges. Leave unknown prices blank.",
     );
     capacity(["spares", "calendar", "site"], "Capacity calendar site", "text", true);
+    capacity(["spares", "calendar", "setup_min"], "Setup minutes per job");
     capacity(["spares", "calendar", "transport_min"], "Transport minutes", "count");
     for (const key of Object.keys((readPath(inputs, ["spares", "free_minutes"]) as Inputs) ?? {}))
       capacity(["spares", "free_minutes", key], titleCase(key) + " free minutes", "count", true);

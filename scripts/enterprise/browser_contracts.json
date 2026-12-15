@@ -620,7 +620,12 @@
       "Five attached source files retain all digests and no write authority",
       "The trial price and route worksheet use separate charges for ten pieces",
       "Plant Z cannot use the closed site Y calendar for delivery or an on-demand price",
-      "A Z calendar with 25 minutes of transport restores arrival at minute 410 but no lot approval"
+      "A Z calendar with 25 minutes of transport restores arrival at minute 410 but no lot approval",
+      "Two mill setups block the on-demand price and leave the stock route unchanged",
+      "A single missing minute still withholds delivery",
+      "Exactly 370 free minutes restore the modeled arrival and on-demand total",
+      "Missing free time stays unknown even with an open shift",
+      "One extra setup minute on each of two jobs consumes two free minutes"
     ]
   },
   "assembly": {

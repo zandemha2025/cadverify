@@ -1311,7 +1311,7 @@
   "A07": {
     "title": "Feasible work centres",
     "source": "docs/enterprise/aramco.md#L42",
-    "shows": "The alternate plant needs its own calendar and transport time to recover arrival at minute 410.",
+    "shows": "Site Z needs its own shifts and 370 free mill minutes, including setup. At 369 minutes the on-demand total and arrival disappear.",
     "browser": [
       {
         "journey": "industrial",
@@ -1320,11 +1320,34 @@
       {
         "journey": "industrial",
         "label": "A Z calendar with 25 minutes of transport restores arrival at minute 410 but no lot approval"
+      },
+      {
+        "journey": "industrial",
+        "label": "Two mill setups block the on-demand price and leave the stock route unchanged"
+      },
+      {
+        "journey": "industrial",
+        "label": "A single missing minute still withholds delivery"
+      },
+      {
+        "journey": "industrial",
+        "label": "Exactly 370 free minutes restore the modeled arrival and on-demand total"
+      },
+      {
+        "journey": "industrial",
+        "label": "Missing free time stays unknown even with an open shift"
+      },
+      {
+        "journey": "industrial",
+        "label": "One extra setup minute on each of two jobs consumes two free minutes"
       }
     ],
     "tests": [
       "backend/tests/test_planning_calendar_site.py::test_the_second_plant_needs_its_own_calendar_even_when_both_are_qualified",
-      "backend/tests/test_planning_entered.py::test_workshop_only_books_explicitly_qualified_jobs_with_known_readiness"
+      "backend/tests/test_planning_entered.py::test_workshop_only_books_explicitly_qualified_jobs_with_known_readiness",
+      "backend/tests/test_planning_calendar_site.py::test_free_minutes_include_setup_once_per_job_and_station",
+      "backend/tests/test_planning_industrial_pg.py::test_an_arrival_that_omitted_setup_from_free_minutes_requires_a_new_review",
+      "frontend/src/components/v4/decisions/simulation.test.ts::station messages keep the reported shortfall separate from an unknown amount"
     ],
     "gap": "Compare plant calendars and transit assumptions with actual work center availability."
   },
