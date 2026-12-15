@@ -33,6 +33,7 @@ from typing import Optional
 from src.analysis.models import ProcessType
 from src.analysis.process_names import process_label, process_phrase
 from src.costing.rates import process_family
+from src.money import unit_dollars
 
 _PV_TO_PT = {pt.value: pt for pt in ProcessType}
 
@@ -177,7 +178,7 @@ def _side(est, lt, rng) -> dict:
     return {
         "process": est.process,
         "material": est.material,
-        "unit_cost_usd": round(est.unit_cost_usd, 2),
+        "unit_cost_usd": est.unit_cost_usd,
         "low_usd": round(lo, 2),
         "high_usd": round(hi, 2),
         "lead_low_days": lt.low_days if lt else None,
@@ -288,7 +289,6 @@ def make_vs_buy(estimates_by_pq: dict, quantities, leadtimes_by_key,
         # Aligns with the absent-decision shape (report_to_dict serializes None,
         # exactly as it does for GEOMETRY_INVALID / no-estimates).
         return None
-    cheapest_lo = ready_lo[0]
     in_house = dict(in_house or {})
     range_by_key = range_by_key or {}
 
@@ -321,9 +321,12 @@ def make_vs_buy(estimates_by_pq: dict, quantities, leadtimes_by_key,
         chosen = i_est if pick == "in_house" else o_est
         if chosen is None:  # prefer_in_house picks "outside" only when one is priced
             raise RuntimeError(f"outside picked at {q} with no outside route priced")
+        # An outside estimate for the same process has no second row in the estimate grid.
+        if o_est is not None and o_est.unit_cost_usd < cheapest.unit_cost_usd:
+            cheapest = o_est
         return chosen, cheapest, entry
 
-    make_now = pick_at(q_lo)[0]
+    make_now, cheapest_lo, _ = pick_at(q_lo)
 
     tools_hi = tool_ranked(q_hi)
     tool_champion = tools_hi[0] if tools_hi else None
@@ -362,7 +365,7 @@ def make_vs_buy(estimates_by_pq: dict, quantities, leadtimes_by_key,
         recommendation[q] = {
             "process": tier1.process,
             "material": tier1.material,
-            "unit_cost_usd": round(tier1.unit_cost_usd, 2),
+            "unit_cost_usd": tier1.unit_cost_usd,
             "dfm_ready": tier1.dfm_ready,
             "dfm_verdict": tier1.dfm_verdict,
             "lead_low_days": lead[0],
@@ -387,15 +390,15 @@ def make_vs_buy(estimates_by_pq: dict, quantities, leadtimes_by_key,
             if_redesigned[q] = {
                 "process": alt.process,
                 "material": alt.material,
-                "unit_cost_usd": round(alt.unit_cost_usd, 2),
+                "unit_cost_usd": alt.unit_cost_usd,
                 "caveat": _caveat(alt),
             }
         else:
             if_redesigned[q] = None
 
     note = _build_note(cheapest_lo, tool_champion, q_star, q_lo, q_hi,
-                       round(cheapest_lo.unit_cost_usd, 2),
-                       round(tool_champion.unit_cost_usd, 2) if tool_champion else None,
+                       cheapest_lo.unit_cost_usd,
+                       tool_champion.unit_cost_usd if tool_champion else None,
                        recommendation)
 
     # State the environment constraint in the note ONLY when it CHANGED the
@@ -406,7 +409,7 @@ def make_vs_buy(estimates_by_pq: dict, quantities, leadtimes_by_key,
     if excluded_pv and env_note:
         full_ready_lo = (make_ready_ranked(q_lo, pvs=all_pv)
                          or make_any_ranked(q_lo, pvs=all_pv))
-        env_moved = bool(full_ready_lo and full_ready_lo[0].process != cheapest_lo.process)
+        env_moved = bool(full_ready_lo and full_ready_lo[0].process != ready_lo[0].process)
     # The environment moved the headline route itself into another grade (Mild Steel →
     # AISI 4130 in sour service): the note says why its grade is that one.
     if env_note and env_regraded and make_now.process in env_regraded:
@@ -447,8 +450,8 @@ def _in_house_clause(options: dict) -> str:
     for q, o in sorted(options.items()):
         i, out = o["in_house"], o["outside"]
         side = (f"at {q:,}: in-house {process_phrase(i['process'])} on {i['machine']} "
-                f"${i['unit_cost_usd']:,.2f} each"
-                + (f", outside {process_phrase(out['process'])} ${out['unit_cost_usd']:,.2f} each"
+                f"{unit_dollars(i['unit_cost_usd'])} each"
+                + (f", outside {process_phrase(out['process'])} {unit_dollars(out['unit_cost_usd'])} each"
                    if out else ""))
         pick = ("in-house" if o["pick"] == "in_house" else "outside")
         bits.append(f"{side}; pick {pick} ({_BASIS_TEXT[o['basis']]})")
@@ -474,7 +477,7 @@ def _picks_by_quantity(recommendation: dict) -> str:
 def _build_note(make_now, tool_champion, q_star, q_lo, q_hi,
                 make_unit_lo, tool_unit_hi, recommendation) -> str:
     head = (f"Cheapest without tooling at {q_lo:,}: {process_phrase(make_now.process)} "
-            f"in {make_now.material}, ${make_unit_lo} each.")
+            f"in {make_now.material}, {unit_dollars(make_unit_lo)} each.")
     head += f" Cheapest way to make it as drawn, by quantity: {_picks_by_quantity(recommendation)}."
 
     if tool_champion is not None and q_star is not None and q_star > q_lo:
@@ -482,7 +485,7 @@ def _build_note(make_now, tool_champion, q_star, q_lo, q_hi,
         crossover_clause = (
             f" {tool} becomes cheaper than the cheapest route without tooling at about "
             f"{q_star:,.0f} parts. Batch sizes can move that point; compare the prices at "
-            f"your quantity. {tool} is ${tool_unit_hi} each at {q_hi:,}.")
+            f"your quantity. {tool} is {unit_dollars(tool_unit_hi)} each at {q_hi:,}.")
     else:
         crossover_clause = " No tooled process becomes cheaper in this comparison."
 
@@ -494,7 +497,7 @@ def _build_note(make_now, tool_champion, q_star, q_lo, q_hi,
         finished = float(tool_unit_hi) + fin["per_part_usd"] + fin["once_usd"] / q_hi
         crossover_clause += (
             f" {tool}'s price is a near-net blank without finish machining; finishing every face "
-            f"on a 3-axis mill would add about ${fin['per_part_usd']:,.2f} a part and "
+            f"on a 3-axis mill would add about {unit_dollars(fin['per_part_usd'])} a part and "
             f"${fin['once_usd']:,.2f} once (an upper bound), about ${finished:,.2f} each at {q_hi:,}.")
 
     tooling_clause = ""

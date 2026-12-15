@@ -141,6 +141,34 @@ def test_make_vs_buy_weighs_the_owned_route_at_each_quantity():
     assert "Owned machines:" in d.note
 
 
+def test_owned_and_shop_prices_keep_fractional_cents_through_the_pick():
+    from src.costing.decision import make_vs_buy
+
+    q = 100_000
+    for inside, outside, pick, basis in (
+        (0.0149, 0.004, "outside", "outside_cheaper"),
+        (0.014, 0.004, "in_house", "tie"),
+        (1.021, 1.00, "outside", "outside_cheaper"),
+        (1.020, 1.00, "in_house", "tie"),
+        (0.9799, 1.00, "in_house", "in_house_cheapest"),
+    ):
+        d = make_vs_buy(
+            {("fdm", q): _est("fdm", q, inside)}, [q], {("fdm", q): _lt(5, 6)},
+            in_house={"fdm": {"machine": "Printer", "count": 1}},
+            outside_twins={("fdm", q): (_est("fdm", q, outside), _lt(8, 10), None)},
+        )
+        assert d is not None
+        row, choice = d.options[q], d.recommendation[q]
+        assert (row["pick"], row["basis"]) == (pick, basis)
+        assert (row["in_house"]["unit_cost_usd"], row["outside"]["unit_cost_usd"]) == (inside, outside)
+        assert choice["unit_cost_usd"] == row[pick]["unit_cost_usd"]
+        assert choice["lead_high_days"] == (10 if pick == "outside" else 6)
+        assert choice.get("same_process_outside", False) == (pick == "outside")
+        if inside == 0.0149:
+            assert "$0.004 each" in d.note.split("Owned machines:", 1)[0]
+            assert "$0.0149 each" in d.note and "$0.00 each" not in d.note
+
+
 # ── on the real cost path ─────────────────────────────────────────────────────
 def test_an_owned_x1c_that_fits_puts_both_sides_on_the_answer():
     rep = _report(inventory=[_x1c()])
