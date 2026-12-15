@@ -265,6 +265,8 @@ export interface AnalysisDetail {
     filename: string;
     make_now_process: string | null;
     approval_status: string;
+    is_stale?: boolean;
+    supplier_basis_changed?: boolean;
     created_at: string;
   }>;
 }

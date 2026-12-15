@@ -3,6 +3,7 @@
 import { use, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
+import { approvalWarning } from "@/components/v4/records/standing";
 import { fetchAnalysis } from "@/lib/api";
 import type { AnalysisDetail, RepairResult } from "@/lib/api";
 import AnalysisDashboard from "@/components/AnalysisDashboard";
@@ -124,7 +125,7 @@ export default function AnalysisDetailPage({
                 <div>
                   <p className="font-medium text-foreground">{decision.filename}</p>
                   <p className="text-xs text-muted-foreground">
-                    {decision.make_now_process ?? "No make-now route"} · {decision.approval_status}
+                    {decision.make_now_process ?? "No make-now route"} · {approvalWarning(decision) ?? decision.approval_status}
                   </p>
                 </div>
                 <Button
