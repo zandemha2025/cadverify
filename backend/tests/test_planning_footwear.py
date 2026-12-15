@@ -4,6 +4,7 @@ import pytest
 from src.planning.contracts import ToolPlan
 from src.planning.evaluate import evaluate
 from src.planning.examples import preview_body
+from src.planning.tooling import needs_tooling_review
 
 
 def example():
@@ -93,3 +94,91 @@ def test_market_specific_records_cover_the_explicit_intersection_only():
     assert result(data)["plan"] == "review"
     reports[-1]["lot"] = "another lot"
     assert result(data)["plan"] == "hold"
+
+
+def test_a_different_market_cannot_cover_the_ordered_use_on_another_fixture():
+    data = example()
+    case = data["tooling"]
+    original = result(data)
+    for row in case["uses"]:
+        if row["size"] == "M" and row["market"] == "NA":
+            row["fixture"] = "F-03"
+
+    held = result(data)
+    assert held["plan"] == held["transfer_status"] == "hold"
+    assert held["fixture_gap"] == {"fixture": "F-02", "uses": ["MLNA"], "sizes": []}
+    assert held["pairs_possible"] is False and held["scope_eligible"] is False
+    assert not held["bid_comparable"] and held["converted_bid_cents"] is None
+    assert held["demand_by_size"] == {"S": 60, "M": 120}
+    assert held["ramp"] == original["ramp"] and held["affected_uses"] == []
+    for option in held["options"]:
+        assert not option["calendar"]["assignments"] and option["calendar"]["arrival_min"] is None
+    assert needs_tooling_review(case, original)
+    assert not needs_tooling_review(case, held)
+
+    case["demand"][1]["use_id"] = "MLEU"
+    restored = result(data)
+    assert restored["plan"] == restored["transfer_status"] == "review"
+    assert restored["options"][0]["calendar"]["arrival_min"] == 582
+    assert restored["pairs_possible"] and restored["bid_comparable"] and "fixture_gap" not in restored
+    assert not needs_tooling_review(case, restored)
+
+
+def test_an_order_without_demand_lines_still_needs_every_size_on_the_selected_tool():
+    data = example()
+    case = data["tooling"]
+    del case["demand"], case["ramp"]
+    for row in case["uses"]:
+        if row["size"] == "M":
+            row["fixture"] = "F-03"
+    held = result(data)
+    assert not held["pairs_possible"] and held["transfer_status"] == "hold"
+    assert held["fixture_gap"] == {"fixture": "F-02", "uses": [], "sizes": ["M"]}
+    assert all(option["calendar"]["arrival_min"] is None for option in held["options"])
+    assert not needs_tooling_review(case, held)
+
+
+def test_other_pairs_can_remain_on_another_fixture_during_the_transfer():
+    data = example()
+    case = data["tooling"]
+    for row in case["uses"]:
+        if row["market"] == "EU":
+            row["fixture"] = "F-03"
+    before = result(data)
+    assert before["transfer_status"] == "review" and before["pairs_possible"]
+    assert before["options"][0]["calendar"]["arrival_min"] == 582
+    assert before["use_count"] == 8 and "fixture_gap" not in before
+    case["transfer"]["insert"] = "C"
+    after = result(data)
+    assert after["affected_uses"] == ["MLNA", "MRNA", "SLNA", "SRNA"]
+    assert after["transfer_status"] == "hold" and "fixture_gap" not in after
+
+
+def test_the_demanded_left_use_cannot_borrow_a_right_side_from_another_fixture():
+    data = example()
+    case = data["tooling"]
+    next(row for row in case["uses"] if row["id"] == "MRNA")["fixture"] = "F-03"
+    held = result(data)
+    assert held["transfer_status"] == "hold" and not held["pairs_possible"]
+    assert held["fixture_gap"]["uses"] == ["MLNA"]
+    assert held["scope_eligible"] is False and not held["bid_comparable"]
+    assert all(not option["calendar"]["assignments"] for option in held["options"])
+    assert not needs_tooling_review(case, held)
+
+
+def test_matching_a_single_variant_cannot_validate_the_entire_usage_reference():
+    data = example()
+    case = data["tooling"]
+    for row in case["uses"]:
+        if row["size"] == "M":
+            row["fixture"] = "F-03"
+    use = case["uses"][0]
+    basis = {"usage": {
+        "site": case["facility"]["site"], "active": True, "version": 1,
+        "revision": use["revision"], "mesh_hash": use["mesh"],
+        "requirements": {"process": case["process"], "quantity": 180},
+    }}
+    checked = ToolPlan.model_validate(data).model_dump(exclude_unset=True)
+    report = evaluate("tooling", checked, basis)
+    assert not report["sector"]["reference_matches"]
+    assert {issue["code"] for issue in report["blockers"]} >= {"pair", "scope"}

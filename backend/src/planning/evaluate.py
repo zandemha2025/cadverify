@@ -268,6 +268,7 @@ def evaluate(sector: str, inputs: dict, basis: dict | None = None, *, frozen=Non
         totals["annual_gross_cents"] = None
     if sector == "tooling":
         result = tooling(case)
+        bound = bound and not result.get("fixture_gap")
         metrics = _tool_metrics(case, result)
         issues = list(result.get("blockers", []))
         if result.get("missing"):

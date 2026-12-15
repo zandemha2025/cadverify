@@ -201,7 +201,7 @@ async def test_prior_refurbishment_overbooking_requires_a_new_revision(planning,
     assert fresh["report"]["sector"]["options"][0]["calendar"]["arrival_min"] is None
 
 
-@pytest.mark.parametrize("change", ["week", "material", "receipt", "bid"])
+@pytest.mark.parametrize("change", ["week", "material", "receipt", "bid", "fixture"])
 async def test_prior_tooling_claims_are_readable_but_cannot_anchor_new_returns(planning, plant, change):
     owner = planning["owner"]
     body = {"sector": "tooling", "inputs": forecast()}
@@ -213,6 +213,10 @@ async def test_prior_tooling_claims_are_readable_but_cannot_anchor_new_returns(p
         case["calendar"].pop("material_ready")
     elif change == "receipt":
         case["transfer"].pop("receipts")
+    elif change == "fixture":
+        for use in case["uses"]:
+            if use["id"] in {"MLNA", "MRNA"}:
+                use["fixture"] = "F-03"
     else:
         case["bid"].pop("uses")
     saved = await api.post(owner, api.SCENARIOS, {**body, "title": "Historic tooling estimate"})
@@ -242,6 +246,16 @@ async def test_prior_tooling_claims_are_readable_but_cannot_anchor_new_returns(p
     assert (await owner.post(api.BASE + "/preview", json=request)).status_code == 409
     fresh = await api.post(owner, path + "/revisions", {"expected_version": 1, "inputs": saved["inputs"]})
     assert not fresh["stale"] and fresh["report"] == saved["report"]
+    if change == "fixture":
+        assert fresh["report"]["sector"]["fixture_gap"]["uses"] == ["MLNA"]
+        assert (await owner.get(path + "/packet")).status_code == 409
+        returns.update(version=2, input_sha256=fresh["input_sha256"], result_sha256=fresh["result_sha256"])
+        assert (await owner.post(api.BASE + "/preview", json=request)).status_code == 409
+        restored = await api.post(
+            owner, path + "/revisions", {"expected_version": 2, "inputs": forecast()}
+        )
+        assert not restored["stale"] and restored["report"] == prior["report"]
+        assert (await owner.get(path + "/packet")).status_code == 200
 
 
 async def test_untrusted_content_never_changes_identity_or_creates_a_real_claim(planning):

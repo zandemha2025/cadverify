@@ -3,7 +3,7 @@
 from collections import defaultdict
 
 from .common import allocate, blocker, unique
-from .family import demand, process_gaps, ramp
+from .family import demand, fixture_gap, pair_key, process_gaps, ramp
 from .material import material_review
 from .schedule import schedule
 
@@ -110,6 +110,8 @@ def needs_tooling_review(case, report):
     if needs_life_review(case, report):
         return True
     if report.get("pairs") and case.get("tool"):
+        if fixture_gap(case) != report.get("fixture_gap"):
+            return True
         eligibility = _facility(case["facility"], facility_request(case))
         if report.get("facility_status") != eligibility:
             return True
@@ -204,24 +206,7 @@ def _uses(case, tool):
     transfer = case.get("transfer") or {}
     fixture = transfer.get("fixture") or tool.get("fixture")
     for use in records.values():
-        ident = tuple(
-            use.get(k)
-            for k in (
-                "style",
-                "season",
-                "size_system",
-                "size",
-                "width",
-                "market",
-                "colorway",
-                "component",
-                "intent",
-                "revision",
-                "fixture",
-                "fixture_revision",
-                "unit",
-            )
-        )
+        ident = pair_key(use)
         if use.get("match", "id") != "id" or (
             "approved_fixtures" in use and tool["revision"] not in use["approved_fixtures"]
         ):
@@ -577,6 +562,10 @@ def tooling(case: dict) -> dict:
                 in_transit=True, available_cycles=0, cycle_sensitivity={"rating_only": 0, "with_service": 0}
             )
         uses = _uses(case, tool)
+        gap = fixture_gap(case)
+        if gap:
+            uses["pairs_possible"] = False
+            details.update(fixture_gap=gap, scope_eligible=False)
         missing, coverage, findings = material_review(case, site)
         transfer_missing = _missing_transfer(case)
         if transfer_missing:
@@ -594,7 +583,7 @@ def tooling(case: dict) -> dict:
             )
         bid = case.get("bid")
         bid_missing = _missing_bid(bid)
-        converted = _bid(bid, site, pairs, tool["revision"], case)
+        converted = None if gap else _bid(bid, site, pairs, tool["revision"], case)
         if bid is not None and bid_missing:
             details["bid_missing"] = bid_missing
             # The original starter showed an exchange calculation with neither field present.
@@ -619,9 +608,9 @@ def tooling(case: dict) -> dict:
             (
                 not uses["pairs_possible"] or uses["conflicts"],
                 "pair",
-                "Incomplete pair or conflicting unit.",
+                "The selected fixture does not cover the order." if gap else "Incomplete pair or conflicting unit.",
                 "Product data",
-                "Check side, cavity and market.",
+                "Check the fixture ID on each ordered use and size." if gap else "Check side, cavity and market.",
             ),
             (
                 uses["affected_uses"] or not received,
@@ -642,7 +631,7 @@ def tooling(case: dict) -> dict:
                 "Check material lot and edition.",
             ),
             (
-                bid and not comparable,
+                bid and not comparable and not gap,
                 "bid",
                 "Bid missing " + ", ".join(bid_missing) + "." if bid_missing else "Bid terms differ.",
                 "Buyer",
@@ -660,7 +649,7 @@ def tooling(case: dict) -> dict:
             report_findings=findings,
             evidence_status="hold" if missing else "review",
             transfer_status="review"
-            if eligibility == "review" and received and not uses["affected_uses"]
+            if eligibility == "review" and received and not gap and not uses["affected_uses"]
             else "hold",
             transfer_differences=sorted(
                 k

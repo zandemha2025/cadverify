@@ -241,7 +241,7 @@ async def _forecast(session, ctx, inputs, basis, head=None, *, replaying=False):
         not recorded.get("estimate_route")
         or not forecast.get("pairs")
         or "material_review" not in forecast
-        or (not replaying and needs_tooling_review(recorded, forecast))
+        or (not replaying and (forecast.get("fixture_gap") or needs_tooling_review(recorded, forecast)))
         or forecast.get("process_review")
         or not any(r["action"] == recorded["estimate_route"] for r in forecast.get("options", []))
         or anchor.inputs.get("returns")

@@ -5,6 +5,37 @@ from collections import Counter, defaultdict
 from .common import unique
 
 
+def pair_key(use):
+    """A left and right piece must describe the same variant and fixture revision."""
+    return tuple(
+        use.get(key)
+        for key in (
+            "size", "size_system", "style", "season", "width", "market", "colorway", "component",
+            "fixture", "fixture_revision", "revision", "intent", "unit",
+        )
+    )
+
+
+def fixture_gap(case):
+    """Find ordered uses without both sides on the selected tool. Preserve demand and due weeks."""
+    fixture = case.get("tool", {}).get("fixture")
+    if not fixture:
+        return None
+    requested = {row["use_id"] for row in case.get("demand", ())}
+    sides = defaultdict(set)
+    for use in case["uses"]:
+        if use["fixture"] == fixture:
+            sides[pair_key(use)].add(use["side"])
+    complete = {variant for variant, present in sides.items() if present == {"L", "R"}}
+    missing = sorted(set(case["accepted_pairs"]) - {variant[0] for variant in complete})
+    unmatched = sorted(
+        {use["id"] for use in case["uses"] if use["id"] in requested and pair_key(use) not in complete}
+    )
+    if missing or unmatched:
+        return {"fixture": fixture, "uses": unmatched, "sizes": missing}
+    return None
+
+
 def demand(case):
     due = Counter()
     if not case.get("demand"):
@@ -31,24 +62,7 @@ def demand(case):
         elif use.get("pieces_per_pair") != 2:
             invalid.add(rid)
         else:
-            key = tuple(
-                use.get(k)
-                for k in (
-                    "size",
-                    "size_system",
-                    "style",
-                    "season",
-                    "width",
-                    "market",
-                    "colorway",
-                    "component",
-                    "fixture",
-                    "fixture_revision",
-                    "revision",
-                    "intent",
-                )
-            )
-            pieces[(*key, row["week"])][use["side"]] += row["quantity"]
+            pieces[(*pair_key(use), row["week"])][use["side"]] += row["quantity"]
     for identity, sides in pieces.items():
         if sides["L"] != sides["R"]:
             invalid.add("unmatched pieces")
