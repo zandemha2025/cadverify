@@ -36,7 +36,7 @@ from src.costing.price_scope import (
     display_decision, eligible, excluded_from_price, is_outside_twin, omissions, priced_result, scoped_estimates,
 )
 from src.db.models import CostDecision, UsageEvent
-from src.money import positive_price, price_difference
+from src.money import line_dollars, positive_price, price_difference
 from src.services import share_links
 from src.services.share_service import generate_short_id
 
@@ -867,24 +867,28 @@ def _chosen_route_error(disposition: str, estimate: dict) -> str | None:
 
 
 async def _supplier_basis(session: AsyncSession, d: CostDecision, quantity: int | None) -> dict:
-    """What "Keep buying from our supplier" records: the quantity and today's price.
-
-    ``{"supplier": True, "quantity", "usd_each", "price_source"}``. The price is
-    the part's current price (typed on its Decision view, or from a catalog
-    run's parts list), or None when none is known: the outcome stands without
-    one, it just has no figure. For a first decision without an explicit
-    quantity, use the part's yearly quantity.
-    """
+    """Save the reviewed unit price and, when known, the supplier's original lot."""
     from src.services import part_context_service as pcs
+    from src.services.measurements import matching_lot
+    from src.services.signoff_service import supplier_basis_matches
 
     ctx = await pcs.get_context(session, d.org_id, d.mesh_hash) if d.mesh_hash else None
     price = getattr(ctx, "buy_price", None) if ctx is not None else None
     usd = price.get("usd_each") if isinstance(price, dict) else None
     if quantity is None and ctx is not None:
         quantity = getattr(ctx, "annual_volume", None)
-    return {"supplier": True, "quantity": int(quantity) if quantity else None,
-            "usd_each": float(usd) if isinstance(usd, (int, float)) and usd > 0 else None,
-            "price_source": price.get("source") if isinstance(price, dict) and usd else None}
+    # An equivalent price quoted in a new lot must not rewrite an existing approval.
+    if d.user_disposition == "supplier" and supplier_basis_matches(d.disposition_basis, quantity, price):
+        return d.disposition_basis
+    basis = {"supplier": True, "quantity": int(quantity) if quantity else None,
+             "usd_each": float(usd) if isinstance(usd, (int, float)) and usd > 0 else None,
+             "price_source": price.get("source") if isinstance(price, dict) and usd else None}
+    lot = matching_lot(usd, price) if positive_price(usd) else None
+    if lot:
+        basis["lot"] = lot
+        if type(quantity) is int and quantity > 0:
+            basis["order_usd"] = str(line_dollars(lot["price_usd"], quantity, lot["per"]))
+    return basis
 
 
 async def set_disposition_owned(

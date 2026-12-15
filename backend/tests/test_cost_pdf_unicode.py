@@ -305,6 +305,23 @@ def test_supplier_pdf_review_stays_private_and_keeps_an_independent_rate_warning
     assert "No price entered" in render_cost_html(decision)
 
 
+def test_supplier_pdf_shows_only_saved_lot_terms_in_the_internal_copy():
+    decision = _decision()
+    decision.user_disposition = "supplier"
+    basis = {"supplier": True, "quantity": 10000000, "usd_each": 1.0000001, "price_source": "you"}
+    decision.disposition_basis = basis
+    old = render_cost_html(decision)
+    assert "$1.0000001 each" in old and "Order total" not in old
+    basis.update(lot={"price_usd": 1000.0001, "per": 1000}, order_usd="10000001.00")
+    internal = render_cost_html(decision)
+    assert "$1,000.0001 per 1,000" in internal and "$10,000,001.00" in internal
+    assert "$1.0000001 each" in internal and "entered manually" in internal
+    external = render_cost_html(decision, outbound={})
+    assert all(value not in external for value in ("$1.0000001", "$1,000.0001", "$10,000,001.00", "entered manually"))
+    basis.update(usd_each=1 / 3, lot={"price_usd": 1, "per": 3}, order_usd="3333333.33")
+    assert "about $0.333333 each" in render_cost_html(decision)
+
+
 def test_supplier_price_and_prior_approval_are_readable_in_print(tmp_path):
     from src.services.cost_decision_service import governance_fields
 

@@ -57,6 +57,43 @@ async def test_explicit_supplier_recording_takes_the_new_price_and_reopens_revie
     audit_service.emit_event.assert_awaited_once()
 
 
+@pytest.mark.parametrize("source", ["you", "parts_list"])
+async def test_saved_supplier_lot_survives_equivalent_repricing_and_rounds_once(saved, source):
+    decision, ctx, db = saved
+    ctx.buy_price = pcs.normalize_buy_price({"price_usd": 1.005, "per": 7}, source=source)
+    unit = ctx.buy_price["usd_each"]
+    terms = {"usd_each": unit, "source": source}
+    await cd.set_disposition_owned(db, "check", 7, disposition="supplier", quantity=7, expected_supplier=terms)
+    assert decision.disposition_basis == {
+        "supplier": True, "quantity": 7, "usd_each": unit, "price_source": source,
+        "lot": {"price_usd": 1.005, "per": 7}, "order_usd": "1.01",
+    }
+    await cd.approve_owned(db, "check", 9)
+    ctx.buy_price.update(price_usd=2.01, per=14)
+    await cd.set_disposition_owned(db, "check", 7, disposition="supplier", quantity=7, expected_supplier=terms)
+    assert decision.approval_status == "approved"
+    assert decision.disposition_basis["lot"] == {"price_usd": 1.005, "per": 7}
+    await cd.set_disposition_owned(db, "check", 7, disposition="supplier", quantity=14, expected_supplier=terms)
+    assert decision.approval_status == "unreviewed"
+    assert decision.disposition_basis["order_usd"] == "2.01"
+    assert decision.disposition_basis["lot"] == {"price_usd": 2.01, "per": 14}
+
+
+async def test_supplier_lot_is_never_invented_or_backfilled(saved):
+    decision, ctx, db = saved
+    ctx.buy_price = {"price_usd": 0.4, "per": 100, "usd_each": 0.004, "source": "you"}
+    await cd.set_disposition_owned(db, "check", 7, disposition="supplier", quantity=100, note="Keep")
+    db.commit.assert_not_awaited()
+    assert "lot" not in decision.disposition_basis
+    decision.user_disposition = None
+    ctx.annual_volume = None
+    unknown = await cd._supplier_basis(db, decision, None)
+    assert unknown["lot"] == {"price_usd": 0.4, "per": 100} and "order_usd" not in unknown
+    for per in (1, 99):
+        ctx.buy_price["per"] = per
+        assert await cd._supplier_basis(db, decision, 100) == decision.disposition_basis
+
+
 async def test_first_supplier_recording_can_use_declared_volume(saved):
     decision, _, db = saved
     decision.user_disposition = None
