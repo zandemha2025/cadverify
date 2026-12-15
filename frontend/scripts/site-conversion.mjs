@@ -621,13 +621,8 @@ async function proveWorkspaceHold(mode) {
       ]);
       assert.equal(navigation?.status(), 200);
       assert.equal(access.status(), 200);
-      const policy = await access.json();
-      if (textUnavailable) {
-        assert.equal(policy.phone_verification_required, true);
-        assert.equal(policy.phone_verification_available, false);
-      } else {
-        assert.equal(policy.upload_mode, mode);
-      }
+      // Chromium can discard a response body across navigation. Require the policy's effect
+      // on the new document, including the reason, available actions and recovery.
       await main.getByRole("heading", {
         name: textUnavailable ? "Phone codes unavailable" : "Controlled uploads only", exact: true,
       }).waitFor();
