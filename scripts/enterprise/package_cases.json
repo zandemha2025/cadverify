@@ -904,7 +904,9 @@
       "backend/tests/test_pilot_report.py::test_all_parts_requires_priced_annual_quantities_before_reporting_yearly_savings",
       "backend/tests/test_catalog_bodies.py::test_unknown_and_parent_prices_stay_off_the_current_orders",
       "backend/tests/test_catalog_run_service.py::test_list_without_a_price_never_borrows_a_price_from_a_different_list",
-      "backend/tests/test_catalog_run_service.py::test_a_parent_lot_is_never_a_unit_price_for_each_body"
+      "backend/tests/test_catalog_run_service.py::test_a_parent_lot_is_never_a_unit_price_for_each_body",
+      "backend/tests/test_cost_pdf_unicode.py::test_low_cost_pdf_keeps_its_prices_in_print",
+      "backend/tests/test_cost_pdf_unicode.py::test_print_keeps_the_price_with_its_unit_next_to_a_long_redesign_note"
     ],
     "gap": "Compare frozen predictions with independent job records that include timing, yield and delivered cost."
   },

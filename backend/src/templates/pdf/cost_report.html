@@ -30,6 +30,7 @@
     .flag { color: #843c0c; font-weight: 600; }
     .muted { color: #666; }
     .pick { background: #eaf5ea; }
+    .pick .num, .pick .unit-price { white-space: nowrap; }
     .src { font-size: 8px; color: #555; }
     .avoid-break { page-break-inside: avoid; }
     .stale { background: #fdf3dc; border-left: 3px solid #8c5200; padding: 6px 8px; margin: 8px 0; color: #3d2600; }
@@ -208,7 +209,7 @@
         <td>{{ r.get('material') }}</td>
         <td class="num">{{ r.get('unit_cost_usd') | format_money(unit=true) }}/unit</td>
         <td>
-          {% if alt %}{{ alt.get('process') | process_name }} {{ alt.get('unit_cost_usd') | format_money(unit=true) }}/unit
+          {% if alt %}{{ alt.get('process') | process_name }} <span class="unit-price">{{ alt.get('unit_cost_usd') | format_money(unit=true) }}/unit</span>
             {% if alt.get('caveat') %}<span class="muted">({{ alt.get('caveat') }})</span>{% endif %}
           {% else %}&mdash;{% endif %}
         </td>

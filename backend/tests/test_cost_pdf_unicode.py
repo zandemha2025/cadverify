@@ -219,6 +219,30 @@ def test_low_cost_pdf_keeps_its_prices_in_print(tmp_path):
         assert amount in text
 
 
+def test_print_keeps_the_price_with_its_unit_next_to_a_long_redesign_note(tmp_path):
+    pdftotext = shutil.which("pdftotext")
+    if not pdftotext:
+        pytest.skip("pdftotext is required to check printed prices")
+    decision = _decision()
+    pick = {"process": "mjf", "material": "PA12 (Nylon 12)", "quantity": 10000, "unit_cost_usd": 2.4791}
+    other = {"process": "injection_molding", "unit_cost_usd": 2.24,
+             "caveat": "Requires a redesign before the order can be made. Validate the tool and final quote with the supplier."}
+    decision.result_json = {
+        "quantities": [10000],
+        "estimates": [pick],
+        "decision": {"recommendation": {"10000": pick}, "if_redesigned": {"10000": other}},
+    }
+    html = render_cost_html(decision).replace(
+        '"Helvetica Neue", Arial, sans-serif', '"DejaVu Sans", sans-serif',
+    )
+    path = tmp_path / "recommendation.pdf"
+    path.write_bytes(_render_cost_pdf_sync(decision, html))
+    text = subprocess.run([pdftotext, "-layout", str(path), "-"], check=True, capture_output=True, text=True).stdout
+    table = text.split("Recommended pick by quantity")[1].split("Per-Process Estimates")[0]
+    assert "$2.4791/unit" in table and "$2.24/unit" in table
+    _assert_print_margins(pdftotext, path)
+
+
 @pytest.mark.parametrize("unit,material", [(6000, 0.02), (6000.004, 0.024)])
 def test_cost_pdf_full_line_item_matrix_stays_inside_page(tmp_path, unit, material):
     pdftotext = shutil.which("pdftotext")
@@ -242,6 +266,10 @@ def test_cost_pdf_full_line_item_matrix_stays_inside_page(tmp_path, unit, materi
         '"Helvetica Neue", Arial, sans-serif', '"DejaVu Sans", sans-serif',
     )
     pdf_path.write_bytes(_render_cost_pdf_sync(decision, html))
+    _assert_print_margins(pdftotext, pdf_path)
+
+
+def _assert_print_margins(pdftotext, pdf_path):
     bounds = subprocess.run(
         [pdftotext, "-bbox", str(pdf_path), "-"],
         check=True, capture_output=True, text=True,
