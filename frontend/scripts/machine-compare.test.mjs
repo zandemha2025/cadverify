@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkComparison, checkOrderControls } from "./machine-compare.mjs";
+import { checkComparison, checkOrderControls, labelMachine } from "./machine-compare.mjs";
 
 const rate = (unit, machine, owned) => ({
   quantity: 100, process: "cnc_3axis", material: "6061-T6 Aluminum", unit_cost_usd: unit, owned_in_house: owned,
@@ -66,4 +66,23 @@ test("the full quantity picker must fit inside the visible comparison before and
     corrupt(changed);
     assert.throws(() => checkOrderControls(changed));
   }
+});
+
+test("a plant label changes only the display name and must survive the full comparison", () => {
+  const label = "Haas VF-2 · 台中 · ورشة ٤ · CNCMILL2026LINE03STATION027";
+  const source = {
+    catalog: [
+      { name: "Haas VF-2", process: "cnc_3axis", hourly_rate_usd: 75, materials: ["aluminum"] },
+      { name: "Haas VF-2SS", process: "cnc_3axis", hourly_rate_usd: 85 },
+    ],
+  };
+  const stamped = labelMachine(source, label);
+  assert.equal(source.catalog[0].name, "Haas VF-2");
+  assert.deepEqual(stamped.catalog, [{ ...source.catalog[0], name: label }, source.catalog[1]]);
+  assert.throws(() => labelMachine({ catalog: [] }, label));
+  assert.throws(() => labelMachine({ catalog: [...source.catalog, source.catalog[0]] }, label));
+  assert.throws(() => checkComparison(data, label));
+  const named = structuredClone(data);
+  named.rows[0][2] = label;
+  assert.equal(checkComparison(named, label), 20.97);
 });

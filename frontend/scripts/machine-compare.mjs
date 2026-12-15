@@ -5,7 +5,15 @@ import { expectedUnit } from "./first-cost.mjs";
 const mill = "Haas VF-2";
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 
-export function checkComparison({ quantity, before, now, rows, machine, note }) {
+export function labelMachine(response, label) {
+  const named = structuredClone(response);
+  const matches = named.catalog.filter(item => item.name === mill);
+  assert.equal(matches.length, 1);
+  matches[0].name = label;
+  return named;
+}
+
+export function checkComparison({ quantity, before, now, rows, machine, note }, expectedMachine = mill) {
   function quote(list) {
     const matching = list.filter(e => e.quantity === quantity && e.process === "cnc_3axis");
     assert.equal(matching.length, 1);
@@ -20,7 +28,7 @@ export function checkComparison({ quantity, before, now, rows, machine, note }) 
   function expect(label, prior, current) {
     assert.deepEqual(rows.filter(row => row[0] === label), [[label, prior, current]]);
   }
-  expect("Where it’s made", "Outside", mill);
+  expect("Where it’s made", "Outside", expectedMachine);
   expect("3-axis milling, each", expectedUnit(a.unit_cost_usd), expectedUnit(b.unit_cost_usd));
   for (const [label, key] of [["Machine time", "machine_cost"], ["Labor", "labor_cost"]]) {
     const driver = e => expectedUnit(e.drivers.find(d => d.name === key)?.value);
@@ -82,15 +90,25 @@ export async function checkMachineChange({ page, base, metal, proof, frame, fits
   const recheck = base + "/api/proxy/parts/" + metal.hash + "/recheck";
   const starting = new URLSearchParams({ record: metal.id, lens: "make", qty: "100", shop: "add" });
   await page.setViewportSize({ width: 1280, height: 900 });
+  // Stress the name through the catalog fixture. Save and price the machine on the real disposable API.
+  const label = "Haas VF-2 · 台中 · ورشة ٤ · CNCMILL2026LINE03STATION027";
+  const catalog = base + "/api/proxy/machine-inventory/catalog";
+  const tagMill = async route => {
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    await route.fulfill({ response, json: labelMachine(await response.json(), label) });
+  };
+  await page.route(catalog, tagMill);
   const response = await page.goto(base + part + "?" + starting, { waitUntil: "domcontentloaded" });
   assert.equal(response.status(), 200);
   await page.locator("a.src.s-file").filter({ hasText: "Review uses" }).waitFor({ state: "attached" });
   const dialog = page.getByRole("dialog", { name: "Make it about your shop" });
   const find = dialog.getByRole("searchbox", { name: "Find your machines" });
   await find.fill(mill);
-  const choice = dialog.locator("button.co").filter({ has: page.getByText(mill, { exact: true }) });
+  const choice = dialog.locator("button.co").filter({ has: page.getByText(label, { exact: true }) });
   await choice.click();
-  const materials = dialog.getByRole("group", { name: "Materials the " + mill + " cuts" });
+  await page.unroute(catalog, tagMill);
+  const materials = dialog.getByRole("group", { name: "Materials the " + label + " cuts" });
   await materials.getByRole("button", { name: "Aluminum", pressed: true }).waitFor();
   await fits();
   await frame("machine-add-1280");
@@ -146,12 +164,12 @@ export async function checkMachineChange({ page, base, metal, proof, frame, fits
   assert.deepEqual(record.result.estimates, report.estimates);
   assert.equal(record.result.verification.inventory_declared, true);
   const fit = record.result.verification.per_route.cnc_3axis;
-  assert.equal(fit.best_machine, mill);
+  assert.equal(fit.best_machine, label);
   assert(fit.machines_evaluated > 0);
   const sheet = page.locator('aside.nb-aha[aria-label="The answer"]');
   const toggle = sheet.getByRole("group", { name: "Compare" });
   const sizes = sheet.getByRole("group", { name: "Quantity" });
-  const machine = sheet.locator("button.mr").filter({ hasText: mill });
+  const machine = sheet.locator("button.mr").filter({ hasText: label });
   const evidence = [];
   for (const [width, quantity] of [[1280, 100], [320, 10000], [390, 100]]) {
     proof.current = "Compare the saved machine and outside prices at " + quantity + " on " + width;
@@ -167,6 +185,7 @@ export async function checkMachineChange({ page, base, metal, proof, frame, fits
     await frame("machine-before-" + width);
     await button(toggle, "Now").click();
     await machine.waitFor();
+    assert.equal(await sheet.locator(".lead em").textContent(), label);
     const now = await checkPicker(sizes);
     await fits();
     await frame("machine-now-" + width);
@@ -175,7 +194,7 @@ export async function checkMachineChange({ page, base, metal, proof, frame, fits
     const rows = await sheet.locator(".nb-cmp .cr:not(.hd)").evaluateAll(list =>
       list.map(row => [".k", ".b.num", ".a.num"].map(key => row.querySelector(key).firstChild.textContent.trim())));
     const each = checkComparison({ quantity, rows, machine: await machine.locator(".c.num").innerText(),
-      note: await sheet.locator(".nb-fine").innerText(), before: metal.estimates, now: record.result.estimates });
+      note: await sheet.locator(".nb-fine").innerText(), before: metal.estimates, now: record.result.estimates }, label);
     evidence.push({ width, quantity, each, controls: { opened, before, now } });
   }
 
@@ -196,6 +215,6 @@ export async function checkMachineChange({ page, base, metal, proof, frame, fits
   assert.deepEqual(writes, ["add"]);
   await fits();
   await frame("machine-decision-390");
-  proof.checks.push({ name: proof.current, machineComparisons: evidence, missingReceiptKeptOriginal: true,
+  proof.checks.push({ name: proof.current, machineComparisons: evidence, catalogLabel: label, missingReceiptKeptOriginal: true,
     checksUsed: report.recheck.checks_used, savedMachines: writes.length, samePart: true, reopened: true });
 }
