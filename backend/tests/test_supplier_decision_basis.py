@@ -332,6 +332,23 @@ def reviewer(saved, monkeypatch):
     return write
 
 
+@pytest.mark.parametrize("action,method,body", [("approve", "POST", {"note": "OK"}), ("reopen", "DELETE", None)])
+async def test_open_part_screen_receives_the_refresh_instruction(reviewer, action, method, body):
+    import json
+
+    from fastapi import Request
+    from src.api.errors import structured_http_error_handler
+
+    with pytest.raises(HTTPException) as exc:
+        await reviewer(action, body)
+    request = Request({"type": "http", "method": method, "path": "/api/v1/cost-decisions/check/approve", "headers": []})
+    response = await structured_http_error_handler(request, exc.value)
+    error = json.loads(response.body)
+    assert response.status_code == 409 and error["code"] == "decision_review_required"
+    assert error.get("detail") == error["message"]
+    assert "Refresh" in error["detail"]
+
+
 async def test_tab_open_before_update_cannot_approve_a_different_quantity(saved, reviewer):
     decision, _, db = saved
     assert decision.disposition_basis["quantity"] == 100
