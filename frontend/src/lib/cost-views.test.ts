@@ -525,4 +525,6 @@ test("a job shop recommendation carries its own price and delivery in a copied a
   const text = buildAnswerSummary(cost, null, workspaceSelection(cost, null, 0));
   assert.match(text, /job shop.*\$19\.73\/unit, 7-10 days/i);
   assert.doesNotMatch(text, /\$27\.84|lack a finished part price/);
+  pick.unit_cost_usd = 0.00245;
+  assert.match(buildAnswerSummary(cost, null, workspaceSelection(cost, null, 0)), /job shop.*\$0\.00245\/unit/i);
 });

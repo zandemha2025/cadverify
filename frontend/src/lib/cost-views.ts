@@ -16,6 +16,7 @@ import type {
 } from "@/lib/api";
 import type { CalibrationRate, CompareRow } from "@/components/glass-box";
 import { procLabel, verdictLabel, verdictTone } from "./status.ts";
+import { unitDollars } from "../components/v4/measurements.ts";
 import { crossoverSummary } from "./cost-decision.ts";
 import { routeScopedDfmVerdict } from "./dfm-scope.ts";
 import { routeDfmOutcome } from "./verify/derive.ts";
@@ -359,7 +360,7 @@ export function buildAnswerSummary(
       if (r && supportsPick(report, q, r)) {
         recommendation[String(q)] = r;
         lines.push(
-          `  qty ${q.toLocaleString()}: ${procLabel(r.process)}${r.same_process_outside ? " at a job shop" : ""} — $${r.unit_cost_usd.toFixed(2)}/unit${
+          `  qty ${q.toLocaleString()}: ${procLabel(r.process)}${r.same_process_outside ? " at a job shop" : ""} — ${unitDollars(r.unit_cost_usd)}/unit${
             r.lead_low_days != null && r.lead_high_days != null
               ? `, ${r.lead_low_days}-${r.lead_high_days} days`
               : ""
