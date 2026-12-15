@@ -7,7 +7,7 @@ Use the [71-package verification map](../../../../docs/enterprise/package-verifi
 * [RFQ release](release.md) covers HTTP access decisions on signed and public paths.
 * [Engineering checks](engineering.md) covers the pressure and body calculation boundaries.
 * [Assemblies](assembly.md) covers positioned bodies, material sources and the cost breakdown.
-* [Offers and inspections](imports.md) covers comparable offers, invoice units, changed supplier prices, separate reviewers and earlier receipts.
+* [Offers and inspections](imports.md) covers comparable offers, invoice units, changed supplier prices, approval after another editor changes the decision, separate reviewers and earlier receipts.
 * [Stock and pairs](quantities.md) covers member calculations, worksheet imports and the boundary around training records.
 * [First part](first-part.md) checks the public tour, account entry, a private upload, the first saved answer and workspace access.
 
