@@ -49,11 +49,11 @@ const pinnedCube = {
   recommendation: {
     1: ["fdm", 30.0],
     // labor 2.8321 + machine 0.6125 + material 0.1811 + one plate's setup 0.175
-    100: ["mjf", 3.8],
-    1000: ["mjf", 3.13],
-    2000: ["mjf", 2.92],
-    5000: ["mjf", 2.66],
-    10000: ["mjf", 2.48],
+    100: ["mjf", 3.8007],
+    1000: ["mjf", 3.1284],
+    2000: ["mjf", 2.9184],
+    5000: ["mjf", 2.6583],
+    10000: ["mjf", 2.4791],
   },
 };
 
@@ -305,6 +305,23 @@ function isProxyResponse(response, method, pathname) {
   return response.request().method() === method && url.pathname === `/api/proxy${pathname}`;
 }
 
+export function guidePrice(value) {
+  assert(Number.isFinite(value), "expected a finite unit price");
+  return "$" + value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+}
+
+export function checkGuideLines(rows, estimate) {
+  const label = `${estimate.process} qty ${estimate.quantity}`;
+  assert(rows.length > 0, `cost inputs CSV is missing ${label}`);
+  assert(rows.every((r) => r.unit_cost_usd.trim() && Number(r.unit_cost_usd) === estimate.unit_cost_usd),
+    `CSV unit cost drifted for ${label}`);
+  const total = rows.reduce((sum, line) => {
+    assert(line.line_usd.trim() && Number.isFinite(Number(line.line_usd)), `missing CSV amount for ${label}`);
+    return sum + Number(line.line_usd);
+  }, 0);
+  assert(approxEqual(total, estimate.unit_cost_usd, 1e-7), `CSV lines for ${label} add up to ${total}, expected ${estimate.unit_cost_usd}`);
+}
+
 function assertCostReport(report) {
   assert(report?.status === "OK", `cost status was ${report?.status || "missing"}`);
   assert(report.filename === "cube.step", `cost filename was ${report.filename}`);
@@ -374,12 +391,12 @@ function assertCostReport(report) {
     );
     assert(sourceEstimate, `quantity ${quantity} recommendation has no matching cost estimate`);
     assert(
-      approxEqual(sourceEstimate.unit_cost_usd, recommendation.unit_cost_usd, 0.001),
+      sourceEstimate.unit_cost_usd === recommendation.unit_cost_usd,
       `quantity ${quantity} recommendation price differs from its estimate`
     );
     const [expectedProcess, expectedUnitCost] = pinnedCube.recommendation[quantity];
     assert(recommendation.process === expectedProcess, `quantity ${quantity} process was ${recommendation.process}, expected ${expectedProcess}`);
-    assert(approxEqual(recommendation.unit_cost_usd, expectedUnitCost, 0.001), `quantity ${quantity} unit cost was ${recommendation.unit_cost_usd}, expected ${expectedUnitCost}`);
+    assert(recommendation.unit_cost_usd === expectedUnitCost, `quantity ${quantity} unit cost was ${recommendation.unit_cost_usd}, expected ${expectedUnitCost}`);
   }
 
   return {
@@ -960,7 +977,10 @@ async function main() {
       // Nothing of ours leaves: no price, no review state, no buyer warning.
       const supplierText = [supplierBrief, briefPdfText, zipText(entries, "line-items.csv"), zipText(entries, "package_manifest.json")].join("\n");
       for (const recommendation of Object.values(durableCostDetail.result.decision.recommendation)) {
-        assert(!supplierText.includes(`$${recommendation.unit_cost_usd.toFixed(2)}`), `the supplier's copy shows our price $${recommendation.unit_cost_usd.toFixed(2)}`);
+        const unit = recommendation.unit_cost_usd;
+        for (const price of [guidePrice(unit), `$${unit.toFixed(2)}`]) {
+          assert(!supplierText.includes(price), `the supplier's copy shows our price ${price}`);
+        }
       }
       assert(!/should-cost|crossover|unit cost/i.test(supplierText), "the supplier's copy carries our cost wording");
       assert(!supplierText.includes(packagedItem.decision.approval_status), "the supplier's copy carries the record's review state");
@@ -1032,7 +1052,8 @@ async function main() {
       for (const [quantity, [process, unitCost]] of Object.entries(pinnedCube.recommendation)) {
         assert(normalizedPdf.includes(String(quantity)), `should-cost PDF omitted quantity ${quantity}`);
         assert(normalizedPdf.includes(processWords[process]), `should-cost PDF omitted process ${processWords[process]}`);
-        assert(normalizedPdf.includes(`$${unitCost.toFixed(2)}/unit`), `should-cost PDF omitted $${unitCost.toFixed(2)}/unit`);
+        const price = `${guidePrice(unitCost)}/unit`;
+        assert(normalizedPdf.includes(price), `should-cost PDF omitted ${price}`);
       }
 
       const exported = JSON.parse(strFromU8(await saveDownload(/^JSON$/, `training-guide-cost-${runId}.json`)));
@@ -1059,9 +1080,8 @@ async function main() {
         const rows = costInputs.records.filter(
           (record) => record.process === estimate.process && record.material === estimate.material && Number(record.quantity) === estimate.quantity
         );
-        assert(rows.length > 0, `cost inputs CSV is missing ${estimate.process} qty ${estimate.quantity}`);
+        checkGuideLines(rows, estimate);
         const row = rows[0];
-        assert(approxEqual(Number(row.unit_cost_usd), estimate.unit_cost_usd, 0.001), `CSV unit cost drifted for ${estimate.process} qty ${estimate.quantity}`);
         assert(row.confidence_label === estimate.confidence.label, `CSV confidence label drifted for ${estimate.process} qty ${estimate.quantity}`);
         assert(row.confidence_validated.toLowerCase() === String(Boolean(estimate.confidence.validated)), `CSV validation flag drifted for ${estimate.process} qty ${estimate.quantity}`);
         assert(row.dfm_ready.toLowerCase() === String(Boolean(estimate.dfm_ready)), `CSV DFM flag drifted for ${estimate.process} qty ${estimate.quantity}`);
@@ -1073,9 +1093,6 @@ async function main() {
         for (const field of governanceColumns) {
           assert(row[field] === String(durableCostDetail[field] ?? ""), `CSV governance ${field} drifted for ${estimate.process} qty ${estimate.quantity}`);
         }
-        // The lines foot to the unit cost to the cent (bef4a28f).
-        const footed = rows.reduce((sum, line) => sum + Number(line.line_usd), 0);
-        assert(approxEqual(footed, estimate.unit_cost_usd, 0.005), `CSV lines for ${estimate.process} qty ${estimate.quantity} add up to ${footed.toFixed(2)}, not ${estimate.unit_cost_usd}`);
       }
 
       return {
