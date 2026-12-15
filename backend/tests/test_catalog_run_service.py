@@ -466,6 +466,31 @@ def test_listed_materials_keep_their_grade_and_unpriced_ones_say_so():
     assert cr.read_material("Brass C360")["note"] == "Brass C360 isn't priced in ScaleCAD yet"
 
 
+@pytest.mark.parametrize("price,unit", [
+    ("12,40", 12.4), ("1.234,56", 1234.56), ("0,025", 0.025), ("0.025 USD", 0.025),
+    ("$1,234.50", 1234.5), ("1,250 / 100", 12.5), ("US$ 4.20", 4.2), ("1 250,00 per C", 12.5),
+])
+def test_list_price_separators_do_not_change_the_order_of_magnitude(price, unit):
+    text = f"CAD;qty;current price\na.step;1,200;{price}\n"
+    row, = cr.read_parts_list(text)
+    assert (row["quantity"], row["current_price_usd"]) == (1200, unit)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("price", "1$2"), ("price", "1USD2"), ("price", "1 2"), ("price", "1,,2"), ("price", "1_2"),
+    ("qty", "1,5"), ("qty", "1_2"), ("qty", "1.0000000000000001"), ("qty", "1,0,00"),
+    ("per", "1,5"), ("per", "/"), ("per", "per"), ("per", "1,,2"),
+])
+def test_list_rejects_broken_number_groups_instead_of_joining_digits(field, value):
+    cells = {"qty": "10", "price": "20", "per": "each", field: value}
+    text = "file;qty;price;per\na.step;" + ";".join(cells.values()) + "\n"
+    with pytest.raises(cr.PartsListError) as err:
+        cr.read_parts_list(text)
+    error, = err.value.problems
+    assert error["column"] == {"qty": "quantity", "price": "current price", "per": "per"}[field]
+    assert error["value"] == value
+
+
 def test_a_current_price_column_is_read_per_part_in_dollars():
     rows = cr.parse_parts_list('file,qty,current price,per\na.step,10,"$1,250.00",100\nb.step,5,12.4 / 10,\nc.step,1,$3,\nd.step,1,,\n')
     assert [(r["current_price_usd"], r["current_price"]) for r in rows] == [

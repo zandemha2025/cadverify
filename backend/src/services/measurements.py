@@ -1,6 +1,6 @@
 """Dollar amounts shared by the job comparison, parts list and buyer report."""
 import re
-from decimal import Decimal, ROUND_HALF_UP, localcontext
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 
 
 def currency_columns(headers: list[str]) -> list[int]:
@@ -11,6 +11,27 @@ def currency_columns(headers: list[str]) -> list[int]:
 
 def declares_usd(value: str) -> bool:
     return value.strip().upper() in ("USD", "US DOLLAR", "US DOLLARS")
+
+
+def cell_number(raw: str, *, dollars: bool = False) -> Decimal:
+    """Accept one complete number. Only remove separators in groups of three."""
+    s = " ".join(raw.split())
+    if dollars:
+        s = re.sub(r"^(?:US\$|USD|\$) *| *USD$", "", s, count=1, flags=re.I)
+    if re.fullmatch(r"[-+]?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?", s):
+        s = s.replace(",", "")
+    elif re.fullmatch(r"[-+]?[1-9]\d{0,2}(?:\.\d{3})+,\d+", s):
+        s = s.replace(".", "").replace(",", ".")
+    elif re.fullmatch(r"[-+]?[1-9]\d{0,2}(?: \d{3})+(?:[.,]\d+)?", s):
+        s = s.replace(" ", "").replace(",", ".")
+    elif re.fullmatch(r"[-+]?(?:\d+,\d{1,2}|0,\d+)", s):
+        s = s.replace(",", ".")
+    if not re.fullmatch(r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?", s):
+        raise ValueError("Check the digits and number separators.")
+    try:
+        return Decimal(s)
+    except InvalidOperation:
+        raise ValueError("The number is out of range.") from None
 
 
 def amount_text(x: float, *, detailed: bool = False) -> str:

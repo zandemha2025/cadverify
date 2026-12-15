@@ -40,7 +40,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.analysis.models import ProcessType
-from src.services.measurements import currency_columns, declares_usd
+from src.services.measurements import cell_number, currency_columns, declares_usd
 from src.services.xml_guard import declares_dtd
 
 MAX_ROWS = 5000
@@ -520,18 +520,12 @@ def parse_number(raw: str, *, field: Optional[str] = None) -> Optional[float]:
     s = (raw or "").strip()
     if not s:
         return None
-    if field in (None, "cost"):
-        s = re.sub(r"(?i)\$|\busd\b", "", s)
     if field is None:
         s = re.sub(r"(?i)(?:h|hrs?|hours?)$", "", s)
-    s = re.sub(r"\s", "", s)
-    if re.fullmatch(r"[-+]?\d{1,3}(,\d{3})+(\.\d+)?", s):
-        s = s.replace(",", "")
-    elif re.fullmatch(r"[-+]?\d{1,3}(\.\d{3})+,\d+", s):
-        s = s.replace(".", "").replace(",", ".")
-    elif re.fullmatch(r"[-+]?\d+,\d{1,2}", s):
-        s = s.replace(",", ".")
-    v = float(s)
+    number = cell_number(s, dollars=field in (None, "cost"))
+    if field == "quantity" and number != number.to_integral_value():
+        raise ValueError("Quantity must be a whole number.")
+    v = float(number)
     if not math.isfinite(v):
         raise ValueError("not a finite number")
     return v

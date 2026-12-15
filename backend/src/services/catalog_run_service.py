@@ -43,7 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.costing.price_scope import eligible, priced_result
 from src.db.models import Analysis, Batch, BatchItem, CostDecision
 from src.services.direct_upload_service import DirectUploadPreparationValidationError
-from src.services.measurements import currency_columns, declares_usd, headline_saving, unit_dollars
+from src.services.measurements import cell_number, currency_columns, declares_usd, headline_saving, unit_dollars
 from src.services.parts_list_specs import SPEC_COLUMN_NAMES, plain_cell, spec_columns
 
 MATERIAL_CLASSES = ("polymer", "aluminum", "steel", "stainless", "titanium")
@@ -152,7 +152,7 @@ _PRICE_HEADERS = ("current price", "current_price", "current unit price", "curre
                   "current_price_usd_each")
 _PER_HEADERS = ("per", "price per", "price_per", "per qty", "price unit", "pricing unit", "price uom")
 MAX_PRICE_USD = 10_000_000
-_EACH_WORDS = {"", "each", "ea", "ea.", "pc", "pcs", "piece", "pieces", "unit", "units", "part", "1"}
+_EACH_WORDS = {"each", "ea", "ea.", "pc", "pcs", "piece", "pieces", "unit", "units", "part", "1"}
 # What purchasing writes in a price or quantity cell it doesn't know yet: read as blank.
 _NOT_KNOWN_WORDS = {"-", "--", "—", "–", "n/a", "na", "n.a.", "tbd", "tba", "tbc", "?", "none", "unknown",
                     "quote", "rfq", "on request", "poa", "call"}
@@ -230,13 +230,15 @@ def _parse_per(raw: str, row_num: int) -> int:
     if len(written) > MAX_SHORT_CELL_CHARS:
         raise CellError(row_num, "per", written[:MAX_SHORT_CELL_CHARS] + "…",
                         f"is longer than {MAX_SHORT_CELL_CHARS} characters", PER_ACCEPTED)
-    t = re.sub(r"^(per|/)\s*", "", written.lower()).replace(",", "")
-    if t in _EACH_WORDS:
+    t = re.sub(r"^(per|/)\s*", "", written.lower())
+    if not written or t in _EACH_WORDS:
         return 1
     if t in ("c", "hundred"):
         return 100
     if t in ("thousand", "k"):
         return 1000
+    if re.fullmatch(r"[1-9]\d{0,2}(?:,\d{3})+", t):
+        t = t.replace(",", "")
     if t.isdecimal() and 1 <= int(t) <= MAX_QUANTITY:
         return int(t)
     raise CellError(row_num, "per", raw.strip(), "must be each or a number of parts, like 100", PER_ACCEPTED)
@@ -257,9 +259,8 @@ def _parse_price(raw: str, per_raw: str, row_num: int) -> tuple[Optional[float],
     split = _split_per(s)
     if split:
         s, per_text = split
-    t = re.sub(r"(?i)usd|us\$|\$", "", s).replace(",", "").replace(" ", "")
     try:
-        v = float(t)
+        v = float(cell_number(s, dollars=True))
     except ValueError:
         raise CellError(row_num, "current price", raw.strip(), "isn't a number in US dollars", PRICE_ACCEPTED)
     if not (0 < v <= MAX_PRICE_USD):
@@ -282,14 +283,16 @@ def _header_index(headers: list[str], names: Iterable[str]) -> Optional[int]:
 
 
 def _parse_qty(raw: str, row_num: int) -> Optional[int]:
-    s = (raw or "").strip().replace(",", "").replace("_", "")
+    s = (raw or "").strip()
     if not s or _not_known(s):
         return None
+    if re.fullmatch(r"[1-9]\d{0,2}(?:_\d{3})+", s):
+        s = s.replace("_", "")
     try:
-        v = float(s)
+        v = cell_number(s)
     except ValueError:
         raise CellError(row_num, "quantity", raw.strip(), "isn't a number", QUANTITY_ACCEPTED)
-    if not (1 <= v <= MAX_QUANTITY) or v != int(v):  # "inf" and "nan" fail the range first
+    if not (1 <= v <= MAX_QUANTITY) or v != v.to_integral_value():
         raise CellError(row_num, "quantity", raw.strip(), f"must be a whole number from 1 to {MAX_QUANTITY:,}",
                         QUANTITY_ACCEPTED)
     return int(v)

@@ -347,6 +347,15 @@ def test_unreadable_files_say_what_to_do():
         svc.read_table("evil.xlsx", buf.getvalue())
 
 
+@pytest.mark.parametrize("qty,price", [
+    ("10", "1$2"), ("10", "1 2"), ("10", "1 USD 2"), ("10", "1_2"), ("1 2", "50"),
+    ("1.0000000000000001", "50"),
+])
+def test_invoice_does_not_join_separate_digits_or_round_fractional_quantities(qty, price):
+    _, _, (row,) = _rows(f"file,qty,process,cost each\nhousing.step,{qty},turning,{price}\n")
+    assert row.status == "error"
+
+
 def test_numbers_and_dates():
     assert svc.parse_number("1,234.50") == 1234.5
     assert svc.parse_number("12,5") == 12.5
