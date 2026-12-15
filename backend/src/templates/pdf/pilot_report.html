@@ -176,6 +176,12 @@
   {% endif %}
 
   <h2>Decisions recorded</h2>
+  {% if r.signoffs and r.signoffs.recorded %}
+  <p>{{ r.signoffs.signed_off }} of {{ r.signoffs.recorded }} signed off.{% if r.signoffs.out_of_date %} {{ r.signoffs.out_of_date }} out of date.{% endif %}</p>
+  {% if r.signoffs.recorded > r.decisions|length %}
+  <p class="muted">Showing {{ r.decisions|length }} of {{ r.signoffs.recorded }} decisions, {% if r.signoffs.out_of_date %}with out-of-date sign-offs first{% else %}newest first{% endif %}.</p>
+  {% endif %}
+  {% endif %}
   {% if r.decisions %}
   <table>
     <thead><tr><th>Part</th><th>Decision</th><th>By</th><th>Date</th><th>Note</th><th>Signed off</th></tr></thead>

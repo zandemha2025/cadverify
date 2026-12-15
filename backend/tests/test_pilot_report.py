@@ -104,7 +104,7 @@ def test_model_savings_require_two_eligible_routes_at_the_same_quantity():
 
 
 def test_the_template_leads_with_the_answer_and_never_splits_a_row():
-    html = pr.render_html({
+    report = {
         "organization": "Ridgeline Fluid Systems", "generated_at": "2026-10-22T17:22:00+00:00",
         "scope": {"kind": "run", "created_at": "2026-10-22", "parts_list": {"name": "list.csv"}},
         "answer": ANSWER, "headline": pr.answer_words(ANSWER, True),
@@ -123,7 +123,8 @@ def test_the_template_leads_with_the_answer_and_never_splits_a_row():
         "accuracy": {"parts": 1, "enough": False, "min_parts": 8, "hours": {"n": 0}, "cost": {"n": 0},
                      "per_process": []},
         "accuracy_shown": False, "accuracy_rows": [], "calibration": None, "caveats": [],
-    })
+    }
+    html = pr.render_html(report)
     lead = html.index("Make 20 parts in-house: save $398,445 a year")
     assert lead < html.index("<h2>Sorted</h2>")
     assert "28 of 29 checked; 1 not checked" in html and "RFS-21047" in html
@@ -135,6 +136,15 @@ def test_the_template_leads_with_the_answer_and_never_splits_a_row():
     assert "Descriptive comparisons require 8 parts." in html
     assert "a fair picture" not in html
     assert "median error" not in html
+    assert "1 of 1 signed off." in html and "Showing 1 of" not in html
+    decisions = report["decisions"]
+    item = decisions[0]
+    signoff = {**item["signoff"], "stale": True, "stale_reason": "supplier_basis_changed"}
+    long_report = pr.decision_section([{**item, "signoff": signoff}] * 51)
+    printed = pr.render_html({**report, **long_report})
+    assert "51 of 51 signed off. 51 out of date." in printed
+    assert "Showing 50 of 51 decisions" in printed and "out-of-date sign-offs first" in printed
+    assert printed.count("Out of date: the supplier price") == 50
 
 
 def test_each_pilot_row_uses_its_own_saved_price_for_the_same_geometry():

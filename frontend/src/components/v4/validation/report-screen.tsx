@@ -419,7 +419,12 @@ export function ReportScreen({ run }: { run: string | null }) {
       <h2>Decisions recorded</h2>
       {rep.signoffs && rep.signoffs.recorded ? (
         <p className="rp">
-          {rep.signoffs.signed_off} of {rep.signoffs.recorded} signed off{rep.signoffs.out_of_date ? `, ${rep.signoffs.out_of_date} of them now out of date: what they were signed off on has changed` : ""}.
+          {rep.signoffs.signed_off} of {rep.signoffs.recorded} signed off.{rep.signoffs.out_of_date ? ` ${rep.signoffs.out_of_date} out of date.` : ""}
+        </p>
+      ) : null}
+      {rep.signoffs && rep.signoffs.recorded > rep.decisions.length ? (
+        <p className="rp muted">
+          Showing {rep.decisions.length} of {rep.signoffs.recorded} decisions, {rep.signoffs.out_of_date ? "with out-of-date sign-offs first" : "newest first"}.
         </p>
       ) : null}
       {rep.decisions.length ? (
