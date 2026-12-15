@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyEdits, describeImpact, metricText, minor, shiftCalendar, type Metric } from "./simulation.ts";
+import { applyEdits, calendarSlots, describeImpact, metricText, minor, shiftCalendar, type Metric } from "./simulation.ts";
 
 test("preserve an unknown price and reject fractional cents or a stale field", () => {
   const example = { price: null, offers: [{ fee: 1020 }], site: "X" };
@@ -582,4 +582,30 @@ test("a planner can reach and correct the fixture for one pair without moving th
   assert.equal(corrected.tooling.uses[103].fixture, "F-02");
   assert.deepEqual(corrected.tooling.uses.slice(0, 102), inputs.tooling.uses.slice(0, 102));
   assert.equal(inputs.tooling.uses[103].fixture, other);
+});
+
+test("each scheduled size carries setup once even when transferred in several batches", () => {
+  const result = {
+    assignments: [
+      { id: "M", setup_min: 135, start: 0, end: 403, resources: ["machine", "tool"], batches: [
+        { start: 0, end: 235, units: 50 }, { start: 235, end: 335, units: 50 }, { start: 335, end: 403, units: 34 },
+      ] },
+      { id: "S", setup_min: 15, start: 403, end: 552, resources: ["machine", "tool"], batches: [
+        { start: 403, end: 518, units: 50 }, { start: 518, end: 552, units: 17 },
+      ] },
+    ],
+    unbooked: [],
+  };
+  const rows = calendarSlots(result);
+  assert.deepEqual(rows.map(r => r.setup_min), [135, 0, 0, 15, 0]);
+  assert.deepEqual(rows.map(r => r.end - r.start), [235, 100, 68, 115, 34]);
+  assert.ok(rows.every(r => r.setup_min <= r.end - r.start));
+  assert.equal(rows.reduce((n, r) => n + r.end - r.start, 0), 552);
+  const later = calendarSlots({ ...result, assignments: [
+    { id: "A", start: 0, end: 12000, resources: ["tool"], setup_min: 10, batches: [
+      { start: 0, end: 20, units: 1 }, { start: 11990, end: 12000, units: 1 },
+    ] },
+    { id: "B", start: 12000, end: 12020, resources: ["tool"], setup_min: 12 },
+  ] });
+  assert.deepEqual(later.filter(r => r.start >= 10080).map(r => r.setup_min), [0, 12]);
 });

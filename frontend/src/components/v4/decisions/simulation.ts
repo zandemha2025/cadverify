@@ -814,16 +814,28 @@ export function describeImpact(before: CalendarResult, after: CalendarResult) {
   return changes;
 }
 
+/** Each job uses setup in its first transfer batch, even if later batches fall in another week. */
+export function calendarSlots(result: CalendarResult) {
+  return result.assignments.flatMap(job => {
+    const batches = job.batches?.length ? job.batches : [job];
+    return batches.map(({ start, end }, index) => ({
+      id: job.id,
+      resources: job.resources,
+      start,
+      end,
+      setup_min: index === 0 ? (job.setup_min ?? 0) : 0,
+      batch: batches.length > 1 ? `Batch ${index + 1} of ${batches.length}` : null,
+    }));
+  });
+}
+
 export function calendarWeeks(result: CalendarResult, portfolio?: Inputs) {
   const spans: number[][] = [];
   const add = (start: unknown, end: unknown) => {
     if (typeof start === "number" && typeof end === "number" && end > start)
       spans.push([Math.floor(start / 10080), Math.floor((end - 1) / 10080)]);
   };
-  for (const row of result.assignments) {
-    if (row.batches?.length) for (const batch of row.batches) add(batch.start, batch.end);
-    else add(row.start, row.end);
-  }
+  for (const row of calendarSlots(result)) add(row.start, row.end);
   for (const rows of Object.values((portfolio?.calendars ?? {}) as Record<string, number[][]>))
     for (const [a, b] of rows) add(a, b);
   for (const row of rowsAt(portfolio, ["commitments"])) add(row.start, row.end);

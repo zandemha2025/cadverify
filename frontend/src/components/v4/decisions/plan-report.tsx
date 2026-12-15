@@ -17,6 +17,7 @@ import {
   fixtureChecks,
   inspectionComparisons,
   invoiceComparison,
+  calendarSlots,
   calendarWeeks,
   type Inputs,
   type EditField,
@@ -515,15 +516,7 @@ function Schedule({
   const weeks = calendarWeeks(result, portfolio);
   const current = weeks.includes(week) ? week : (weeks[0] ?? 0);
   const start = current * 10080;
-  const rows = result.assignments
-    .flatMap((job) =>
-      (job.batches?.length ? job.batches : [job]).map((batch) => ({
-        ...job,
-        start: batch.start,
-        end: batch.end,
-      })),
-    )
-    .filter((a) => a.start < start + 10080 && a.end > start);
+  const rows = calendarSlots(result).filter((a) => a.start < start + 10080 && a.end > start);
   const jobs = new Map(rowsAt(portfolio, ["jobs"]).map((job) => [job.id, job]));
   const limit = Math.max(480, ...rows.map((a) => Math.min(a.end - start, 10080)));
   const changes = prior ? describeImpact(prior, result) : [];
@@ -597,7 +590,7 @@ function Schedule({
                 </p>
               )}
               <small>
-                {row.resources.join(" · ")} · {row.end - row.start} min
+                {row.batch && row.batch + " · "}{row.resources.join(" · ")} · {row.end - row.start} min
                 {row.setup_min ? " including " + row.setup_min + " min setup" : ""}
               </small>
             </li>
