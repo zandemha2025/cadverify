@@ -11,10 +11,25 @@
       {
         "journey": "scoped",
         "label": "A transposed response cannot swap plant prices"
+      },
+      {
+        "journey": "transition",
+        "label": "Two annual lots show the price behind each rounded site amount"
+      },
+      {
+        "journey": "transition",
+        "label": "The demand download adds the same two site amounts as the screen"
+      },
+      {
+        "journey": "transition",
+        "label": "An unpriced unit has no dollar total on screen or in the annual row"
       }
     ],
     "tests": [
-      "backend/tests/test_usage_transition_pg.py::test_batch_atomic_scoped_prices_replay_and_stale_history"
+      "backend/tests/test_usage_transition_pg.py::test_batch_atomic_scoped_prices_replay_and_stale_history",
+      "backend/tests/test_usage_transition_pg.py::test_source_review_acknowledges_a_cent_difference_at_equal_volume",
+      "backend/tests/test_usage_transition_pg.py::test_two_independent_lots_survive_the_portfolio_download",
+      "frontend/src/components/v4/decisions/annual-spend.test.ts::an unpriced order is not free and partial totals name their coverage"
     ],
     "gap": "Match real plant and project assignments to the customer's revision and access rules."
   },

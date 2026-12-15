@@ -158,7 +158,10 @@
     "minimum": 34,
     "required": [
       "Frozen policy rejects writes",
-      "Browser receives exact assembly units and cents"
+      "Browser receives exact assembly units and cents",
+      "Two annual lots show the price behind each rounded site amount",
+      "The demand download adds the same two site amounts as the screen",
+      "An unpriced unit has no dollar total on screen or in the annual row"
     ],
     "artifact": "replayed.png"
   },

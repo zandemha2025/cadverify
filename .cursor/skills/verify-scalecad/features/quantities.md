@@ -44,3 +44,9 @@ In the [portfolio check](../../../../scripts/enterprise/planning-portfolio-brows
 Open **Reconcile inventory and four routes** in the [planning exercise](../../../../scripts/enterprise/planning-browser.mjs). The first line reports $30 of local spend. Give component three the same amount, origin and reference. The declared subtotal stays $60, while **Documented local spend** shows $0. Open both reasons in `origin-repeated-320`. Give the new line a distinct reference. With release on day 12, expiry on day 11 restores only the first $30. Validity through day 12 permits $60. Check `origin-corrected`. No official local content score follows from this exercise.
 
 The [database check](../../../../backend/tests/test_planning_industrial_pg.py) retains the original revision and rejects its inflated packet with HTTP 409. After correcting the references, only the new version may supply the updated packet.
+
+## Match annual prices to a download
+
+In the [demand and migration check](../../../../scripts/enterprise/transition-browser.mjs), replay the migration journal. Compare the largest assembly count with `max-demand.png` and its downloaded row. Select 2033. Both sites have seven units at $1.005 per seven. Check that each shows $1.01 and that the total and download both show $2.02. Inspect the two site names, lot prices and amounts in `annual-lots-320.png` in right-to-left layout and at 390 and 1280 pixels.
+
+Select 2034. Look for **1 unit · Price unknown** on the row and the total in `annual-unknown-320.png`. Confirm the downloaded row has a null amount and no units contributed to priced demand. In the [source review tests](../../../../backend/tests/test_usage_transition_pg.py), keep the volume fixed and change the amount by one cent. Require an explanation before the mapping can proceed.
