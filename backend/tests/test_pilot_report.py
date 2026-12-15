@@ -133,6 +133,15 @@ def test_the_template_leads_with_the_answer_and_never_splits_a_row():
     assert "tr { page-break-inside: avoid; break-inside: avoid; }" in html
     assert "<td>Dana Ruiz</td>" in html and "at 120" in html
     assert "$0.004" in html and "$0.025" in html and "$2,100.00" in html
+    assert "Estimated cost differences" in html and "Parts list" in html
+    assert "Only prices you provide count toward the savings total." in html
+    assert "Saving at quantity" not in html and "Biggest wins" not in html
+    modeled = {**report["wins"][0], "vs": "model", "outside_process": "cnc_3axis"}
+    for source, name in [("model", "ScaleCAD estimate,"), ("you", "Entered manually"), (None, "Source unavailable")]:
+        comparison = pr.render_html({**report, "wins": [{**modeled, "vs": source}]})
+        assert name in comparison and "$2,100.00" in comparison
+    tie = pr.render_html({**report, "wins": []})
+    assert "No lower in-house cost to show." in tie and "No in-house part has both" not in tie
     # One actual is counted, not judged.
     assert "Descriptive comparisons require 8 parts." in html
     assert "a fair picture" not in html

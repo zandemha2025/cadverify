@@ -5,7 +5,7 @@
  * many parts, sorted into make in-house / buy outside / needs a new machine /
  * can't be made; the machine hours (by machine) and material (by grade) the
  * in-house parts need, and the machines you don't have; the
- * biggest wins; decisions recorded and who recorded them; and how close
+ * cost differences, recorded decisions, authors and how close
  * ScaleCAD came to your actuals, with the caveats. Print from the browser, or
  * download the PDF the server renders from the same figures.
  */
@@ -375,7 +375,7 @@ export function ReportScreen({ run }: { run: string | null }) {
         </>
       ) : null}
 
-      <h2>Biggest wins</h2>
+      <h2>Estimated cost differences</h2>
       {rep.wins.length ? (
         <>
           <div className="val-wide">
@@ -391,10 +391,10 @@ export function ReportScreen({ run }: { run: string | null }) {
                     In-house each
                   </th>
                   <th scope="col" className="r">
-                    Buy each
+                    Outside each
                   </th>
                   <th scope="col" className="r">
-                    Saving at quantity
+                    Difference at quantity
                   </th>
                 </tr>
               </thead>
@@ -410,7 +410,10 @@ export function ReportScreen({ run }: { run: string | null }) {
                     <td className="r num">{moneyWord(w.in_house_each)}</td>
                     <td className="r num">
                       {moneyWord(w.outside_each)}
-                      <small>{w.vs === "model" || !w.vs ? `ScaleCAD estimate, ${methodWord(w.outside_process)}` : "what you pay"}</small>
+                      <small>
+                        {w.vs === "model" ? `ScaleCAD estimate, ${methodWord(w.outside_process)}`
+                          : w.vs === "parts_list" ? "Parts list" : w.vs === "you" ? "Entered manually" : "Source unavailable"}
+                      </small>
                     </td>
                     <td className="r num">{moneyWord(w.saving_total)}</td>
                   </tr>
@@ -418,10 +421,10 @@ export function ReportScreen({ run }: { run: string | null }) {
               </tbody>
             </table>
           </div>
-          <p className="foot">Your machine at its running rate against what you pay today where you gave a price, else against ScaleCAD’s estimate of the cheapest outside route at the same quantity.</p>
+          <p className="foot">We show up to five parts that cost less to make in-house. Only prices you provide count toward the savings total. ScaleCAD’s outside estimates are for comparison.</p>
         </>
       ) : (
-        <p className="rp muted">No in-house part has both an in-house and an outside price to compare.</p>
+        <p className="rp muted">No lower in-house cost to show. A comparison needs both prices at the same quantity.</p>
       )}
 
       <h2>Decisions recorded</h2>
