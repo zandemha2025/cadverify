@@ -191,6 +191,7 @@ export async function checkMachineChange({ page, base, metal, proof, frame, fits
   const sizes = sheet.getByRole("group", { name: "Quantity" });
   const machine = sheet.locator("button.mr").filter({ hasText: label });
   const evidence = [];
+  const desktopCards = [];
   for (const [width, quantity] of [[1280, 100], [320, 10000], [390, 100]]) {
     proof.current = "Compare the saved machine and outside prices at " + quantity + " on " + width;
     await page.setViewportSize({ width, height: width === 1280 ? 900 : 780 });
@@ -217,6 +218,18 @@ export async function checkMachineChange({ page, base, metal, proof, frame, fits
       machine: await machine.locator(".c.num").innerText(),
       note: await sheet.locator(".nb-fine").innerText(), before: metal.estimates, now: record.result.estimates }, label);
     evidence.push({ width, quantity, each, controls: { opened, before, now } });
+    if (width === 1280) {
+      for (const edge of [1181, 1440]) {
+        proof.current = "Check the card and all three dimensions at " + edge;
+        await page.setViewportSize({ width: edge, height: 900 });
+        const view = await checkPicker(sizes, true);
+        assert.equal(view.width, edge);
+        assert.equal(view.ticketPrice, now.ticketPrice);
+        await fits();
+        await frame("machine-card-" + edge);
+        desktopCards.push(view);
+      }
+    }
   }
 
   proof.current = "Leave the comparison and reopen the same private result";
@@ -236,6 +249,6 @@ export async function checkMachineChange({ page, base, metal, proof, frame, fits
   assert.deepEqual(writes, ["add"]);
   await fits();
   await frame("machine-decision-390");
-  proof.checks.push({ name: proof.current, machineComparisons: evidence, catalogLabel: label, missingReceiptKeptOriginal: true,
+  proof.checks.push({ name: proof.current, machineComparisons: evidence, desktopCards, catalogLabel: label, missingReceiptKeptOriginal: true,
     checksUsed: report.recheck.checks_used, savedMachines: writes.length, samePart: true, reopened: true });
 }
