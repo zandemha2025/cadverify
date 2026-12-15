@@ -31,7 +31,14 @@ Use the same generated Micro.step file in the [signed import](../../../../script
 7. In the [classic record journey](../../../../scripts/e2e/p7-role-failure-journey-runner.mjs), inspect the frame ending in `classic-supplier-review.png`. An empty price is a choice only after a successful read. Cancel, check that the draft survived and finish the review with **Make outside**.
 8. Run the [51-decision case](../../../../backend/tests/test_actuals_history_pg.py). The oldest approval needs review. It should lead the 50 visible rows and count toward the totals for all 51. In the [PDF cache test](../../../../backend/tests/test_supplier_decision_basis.py), verify that a changed price produces a warning and restoring the exact terms recovers the original document.
 
-All three refusals return HTTP 409. Check the response’s top-level `code` and the next action on screen. The [decision request](../../../../frontend/src/lib/decision-review.ts) sends the two displayed timestamps as `expected_review`. A new supplier choice includes the reviewed amount and source as `expected_supplier`. Recheck **Decide**, **Records**, classic detail and a saved **Verify** result when changing those fields. Older clients can omit these fields. The browser checks cover changes between reading and saving in a disposable workspace. Simultaneous writes and older clients need separate checks.
+All three refusals return HTTP 409. Check the response’s top-level `code` and the next action on screen. The [decision request](../../../../frontend/src/lib/decision-review.ts) sends the two displayed timestamps as `expected_review`. A new supplier choice includes the reviewed amount and source as `expected_supplier`. Recheck **Decide**, **Records**, classic detail and a saved **Verify** result when changing those fields. Older clients can omit these fields. The browser checks cover changes between reading and saving in a disposable workspace.
+
+### When two people save at once
+
+* In [the overlapping approval test](../../../../backend/tests/test_part_specs_api.py), the member and administrator both read the same order for 50 parts with no supplier price. Run both orders. If the member saves first, check that the new note is unsigned. If the administrator signs first, check that the reviewed note and signature stay together. The delayed request must return 409 in both cases. Compare the saved timestamps with the successful response.
+* In the [catalog import cases](../../../../backend/tests/test_actuals_history_pg.py), let the buyer save $0.004 and 25 parts per year before the import can save $0.05 and 100. Check the source as well as both numbers. Run once with an empty context and once with an earlier price in the worker’s memory. A finish change from Type III to Type II must still retire the previous estimate, even if the worker previously read Type II.
+
+These tests cover the specified orderings. They leave other simultaneous edits and older clients untested.
 
 ## Inspection reviews
 

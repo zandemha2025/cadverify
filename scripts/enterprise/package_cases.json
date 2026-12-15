@@ -888,7 +888,10 @@
       "frontend/src/lib/decision-review.test.ts::every explicit supplier decision echoes the amount and source shown, including a known empty price",
       "backend/tests/test_supplier_decision_basis.py::test_a_signer_must_review_a_replacement_decision_even_at_the_same_price",
       "backend/tests/test_supplier_decision_basis.py::test_recording_requires_the_supplier_terms_the_buyer_reviewed",
-      "backend/tests/test_supplier_decision_basis.py::test_an_unpriced_choice_does_not_pick_up_a_price_entered_in_another_tab"
+      "backend/tests/test_supplier_decision_basis.py::test_an_unpriced_choice_does_not_pick_up_a_price_entered_in_another_tab",
+      "backend/tests/test_part_specs_api.py::test_an_edit_and_approval_cannot_both_win_on_the_same_review",
+      "backend/tests/test_actuals_history_pg.py::test_catalog_import_keeps_the_buyers_newer_price_and_yearly_quantity",
+      "backend/tests/test_actuals_history_pg.py::test_catalog_spec_review_compares_the_last_committed_finish"
     ],
     "gap": "Compare frozen predictions with independent job records that include timing, yield and delivered cost."
   },
