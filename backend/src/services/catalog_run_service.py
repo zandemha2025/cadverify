@@ -43,7 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.costing.price_scope import eligible, priced_result
 from src.db.models import Analysis, Batch, BatchItem, CostDecision
-from src.money import headline_saving, line_dollars, unit_dollars
+from src.money import headline_saving, line_dollars, positive_price, unit_dollars
 from src.services.direct_upload_service import DirectUploadPreparationValidationError
 from src.services.measurements import (
     MAX_PRICE_USD, cell_number, currency_columns, declares_usd, matching_lot, price_per_part,
@@ -815,6 +815,10 @@ def derive_part_row(
         "signoff": None,
         "record_out_of_date": False,
     }
+    if (row["listed"] and isinstance(buy_price, dict) and buy_price.get("source") == "parts_list"
+            and positive_price(buy_price.get("usd_each"))
+            and (price is None or price["usd_each"] != buy_price["usd_each"])):
+        row["saved_list_price_differs"] = True
     if decision is not None and governance:
         from src.services.signoff_service import signoff_for_rows
 
@@ -1039,14 +1043,12 @@ def current_price(meta: Optional[dict], stored: Optional[dict]) -> Optional[dict
     listed = _num(meta.get("current_price_usd"))
     manual = saved.get("source") == "you"
     matched = meta.get("row") is not None or "current_price_usd" in meta
-    if not manual and listed is not None and math.isfinite(listed) and listed > 0:
+    if not manual and positive_price(listed):
         unit = listed
         lot = matching_lot(unit, meta.get("current_price_lot"))
         out = {"usd_each": unit, "source": "parts_list",
                "text": meta.get("current_price") or f"{unit_dollars(unit)} each"}
-    elif previous is not None and math.isfinite(previous) and previous > 0 and (
-        manual or (not matched and saved.get("source") == "parts_list")
-    ):
+    elif positive_price(previous) and (manual or (not matched and saved.get("source") == "parts_list")):
         unit = previous
         lot = matching_lot(unit, saved)
         out = {"usd_each": unit, "source": saved["source"],

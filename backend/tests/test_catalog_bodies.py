@@ -143,6 +143,7 @@ async def test_unknown_and_parent_prices_stay_off_the_current_orders(world):
     rows = {r["quantity"]: r for r in board["rows"]}
     assert len(board["rows"]) == 2 and set(rows) == {20, 100}
     assert rows[100]["part_key"] == key and rows[20]["body"]["file_key"] == parent
+    assert rows[100]["saved_list_price_differs"] and not rows[20].get("saved_list_price_differs")
     assert all(r["listed"] and r["cost_decision_id"] and r["current_price"] is None for r in rows.values())
     assert board["answer"]["with_price"] == 0 and board["answer"]["saving_usd"] is None
     lines = list(csv.DictReader(io.StringIO((await _get(app, url + ".csv")).text)))
@@ -157,5 +158,6 @@ async def test_unknown_and_parent_prices_stay_off_the_current_orders(world):
     after = (await _get(app, url)).json()
     assert after["answer"]["with_price"] == 1
     block_row = next(r for r in after["rows"] if r["part_key"] == key)
+    assert not block_row.get("saved_list_price_differs")
     assert block_row["current_price"]["source"] == "you"
     assert block_row["current_price"]["usd_each"] == 4800

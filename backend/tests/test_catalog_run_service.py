@@ -886,6 +886,7 @@ def test_list_without_a_price_never_borrows_a_price_from_a_different_list(cell):
         row = cr.derive_part_row(item=ITEM, analysis=None, decision=decision, meta=meta, machines=MACHINES,
                                  default_quantity=10, buy_price=prior)
         assert row["current_price"] is None and row["saving"] is None
+        assert row["saved_list_price_differs"] is True
         assert row["bucket"] == "in_house"
         answer = cr.make_or_buy_answer([row])
         assert answer["with_price"] == 0 and answer["saving_usd"] is None
@@ -940,3 +941,19 @@ def test_a_parent_lot_is_never_a_unit_price_for_each_body():
     entry["parent_mesh_hash"] = "a"
     assert split({"a": lot})[0]["current_price"] is None
     assert parent["current_price_usd"] == 100 and parent["current_price_lot"]["per"] == 10
+
+def test_run_flags_a_different_saved_list_price_without_exposing_unrelated_amounts():
+    decision = _in_house_decision(_opt(20, 16, 30))
+    for stored, listed, warn in [
+        (None, None, False), (None, 34, False), ({"source": "you", "usd_each": 24}, None, False),
+        ({"source": "parts_list", "usd_each": 34}, 34, False),
+        ({"source": "parts_list", "usd_each": 24}, 34, True),
+        ({"source": "parts_list", "usd_each": 0}, 34, False),
+    ]:
+        row = cr.derive_part_row(item=ITEM, analysis=None, decision=decision,
+                                 machines=MACHINES, default_quantity=10,
+                                 meta={"row": 3, "current_price_usd": listed}, buy_price=stored)
+        assert row.get("saved_list_price_differs", False) is warn
+        if warn:
+            assert row["current_price"]["usd_each"] == 34
+            assert row["saving"] == {"each": 14, "total": 140, "vs": "parts_list"}
