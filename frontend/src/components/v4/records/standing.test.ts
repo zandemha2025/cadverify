@@ -38,3 +38,14 @@ test("buy price changes leave other parts, in-house choices and prior engineerin
   assert.equal(updated.signoff, held.signoff);
   assert.equal(currentlyApproved(afterSupplierPrice(updated, "bracket", { usd_each: 0.004, source: "you" })), false);
 });
+
+test("stale rates keep a restored supplier price in review without erasing an engineering hold", () => {
+  const old = { ...signed, rates: { out_of_date: true },
+    signoff: { ...signed.signoff!, stale: true, stale_reason: "rates_changed", stale_at: "2026-04-04" } };
+  assert.equal(currentlyApproved(old), false);
+  const changed = afterSupplierPrice(old, "bracket", null);
+  assert.equal(changed.signoff, old.signoff);
+  const restored = afterSupplierPrice(changed, "bracket", { usd_each: 0.004, source: "you" });
+  assert.equal(currentlyApproved(restored), false);
+  assert.equal(restored.signoff, old.signoff);
+});

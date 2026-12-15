@@ -232,3 +232,61 @@ async def test_part_context_upsert_read_and_isolation():
     # Release the async engine bound to THIS test's event loop (repo convention —
     # asyncpg pools are loop-bound; the next async PG test rebuilds it).
     await eng.dispose_engine()
+
+
+@_requires_pg
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cached", [False, True])
+async def test_catalog_import_preserves_the_buyers_newer_price_and_volume(monkeypatch, cached):
+    from sqlalchemy import delete
+    from ulid import ULID
+
+    from src.db.engine import get_session_factory
+    from src.db.models import Organization
+    from src.jobs.batch_tasks import _declare_list_facts
+    from src.services import part_context_service as svc, usage_access
+    from src.services.analysis_service import compute_mesh_hash
+
+    org = str(ULID())
+    data = b"synthetic bracket"
+    key = compute_mesh_hash(data)
+    factory = get_session_factory()
+    async with factory.begin() as setup:
+        setup.add(Organization(id=org, name="Synthetic", slug=f"catalog-test-{org.lower()}"))
+
+    try:
+        async with factory() as worker:
+            if cached:
+                # Keep a reference to the ORM object from an earlier transaction in the batch.
+                old = await svc.upsert_context(worker, org, key, {
+                    "buy_price": svc.normalize_buy_price({"usd_each": 0.02}, source="parts_list"),
+                })
+                await worker.commit()
+                assert old.annual_volume is None
+
+            lock = usage_access.lock_key
+            edited = False
+
+            async def buyer_first(session, *parts):
+                nonlocal edited
+                if session is worker and parts == ("mesh", org, key) and not edited:
+                    async with factory.begin() as buyer:
+                        await svc.upsert_context(buyer, org, key, {"annual_volume": 25, "buy_price": {"usd_each": 0.004}})
+                    edited = True
+                await lock(session, *parts)
+
+            monkeypatch.setattr(usage_access, "lock_key", buyer_first)
+            await _declare_list_facts(worker, org, 1, "synthetic-run", data, {"current_price_usd": 0.05, "quantity": 100})
+            assert edited
+            if cached:
+                assert old.annual_volume == 25
+
+        async with factory() as check:
+            row = await svc.get_context(check, org, key)
+            assert row.annual_volume == 25
+            assert row.buy_price["source"] == "you" and row.buy_price["usd_each"] == 0.004
+            assert await svc.buy_prices_for(check, org, [key, key, "missing"]) == {key: row.buy_price}
+            assert await svc.buy_prices_for(check, str(ULID()), [key]) == {}
+    finally:
+        async with factory.begin() as cleanup:
+            await cleanup.execute(delete(Organization).where(Organization.id == org))

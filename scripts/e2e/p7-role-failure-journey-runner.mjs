@@ -969,6 +969,65 @@ asyncio.run(main())
     return res.body;
   }
 
+  async checkClassicApprovalWarnings(page, approved) {
+    const lists = [20, 100].map(limit => targetUrl(`/api/proxy/cost-decisions?limit=${limit}`));
+    const matches = url => lists.includes(url.href);
+    const history = page.locator("tbody tr").filter({ has: page.locator(`a[href="/cost-decisions/${approved.id}"]`) });
+    const pick = page.getByRole("checkbox", { name: `Include ${approved.filename} in the RFQ package`, exact: true });
+    const row = page.locator("tbody tr").filter({ has: pick });
+    const supplier = {
+      user_disposition: "supplier", user_disposition_label: "Keep buying from our supplier", supplier_basis_changed: true,
+      disposition_basis: { supplier: true, quantity: approved.disposition_basis.quantity, usd_each: 6.2, price_source: "you" },
+    };
+    const rates = { rates: { priced: 0, current: 1, out_of_date: true, text: "Priced at rates v0. Your rates are v1." } };
+    for (const [name, patch, warning] of [
+      ["supplier", supplier, /^This will be an internal draft/],
+      ["rates", rates, /^Rates changed after pricing/],
+    ]) {
+      const seen = new Set();
+      const preview = async route => {
+        if (route.request().method() !== "GET") return route.fallback();
+        const response = await route.fetch({ maxRedirects: 0 });
+        if (!response.ok()) return route.fulfill({ response });
+        const json = await response.json();
+        const decision = json.cost_decisions.find(d => d.id === approved.id);
+        if (decision?.approved_at === approved.approved_at && decision.approval_status === "approved" &&
+            !decision.is_stale && !decision.supplier_basis_changed && !decision.rates?.out_of_date) {
+          Object.assign(decision, patch);
+          seen.add(route.request().url());
+        }
+        return route.fulfill({ response, json });
+      };
+      await page.route(matches, preview);
+      try {
+        await this.goto("/cost-decisions", "classic-history-" + name, { page, settleMs: 0 });
+        await history.getByText("Stale", { exact: true }).waitFor();
+        await this.shot("classic history " + name, true, page);
+        await this.goto("/rfq-packages", "classic-rfq-" + name, { page, settleMs: 0 });
+        await row.getByText("stale", { exact: true }).waitFor();
+        await row.getByText("Previously approved", { exact: true }).waitFor();
+        await pick.check();
+        await page.getByText(warning).waitFor();
+        assert(await page.getByRole("button", { name: "Generate package (1)", exact: true }).isEnabled(), "Draft generation must stay available");
+        assert(seen.size === lists.length, "Both lists must use the approved fixture");
+        await this.shot("classic rfq " + name, true, page);
+      } catch (error) {
+        await this.shot("classic preview failure " + name, true, page).catch(() => {});
+        throw error;
+      } finally {
+        await page.unroute(matches, preview);
+        await page.reload({ waitUntil: "domcontentloaded" });
+      }
+      await row.getByText("approved", { exact: true }).waitFor();
+      assert(!await pick.isChecked(), "Reload must clear the selection");
+    }
+    const fresh = await this.fetchGovernanceDecision(approved.id);
+    assert(fresh.approved_at === approved.approved_at && fresh.disposition_updated_at === approved.disposition_updated_at,
+      "List previews changed the saved decision");
+    this.evidence.classicListPreviews = { displayOnly: true, supplierChanged: true, ratesChanged: true, approvalUnchanged: true };
+    await this.goto(`/cost-decisions/${approved.id}`, "classic-original-approval", { page, settleMs: 0 });
+  }
+
   async runCostDecisionGovernance() {
     if (!this.primary) {
       this.recordSkip("cost-decision governance journey", "no authenticated primary session was available");
@@ -1075,6 +1134,7 @@ asyncio.run(main())
       assert(approved.approved_at, "API approval timestamp missing");
       assert(approved.approval_note === governanceApprovalNote, "approval note did not round-trip");
 
+      await this.checkClassicApprovalWarnings(page, approved);
       await page.getByRole("button", { name: /^Reopen$/i }).click();
       await page.waitForFunction(
         () => /Unreviewed|Awaiting analyst signoff/i.test(document.body.innerText),

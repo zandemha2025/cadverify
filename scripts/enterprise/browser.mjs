@@ -85,7 +85,8 @@ try {
     throw e;
   } finally {
     await context.close();
-    await writeFile(out + "/checks.json", JSON.stringify({checks, problems}, null, 2));
+    // Publish only named fixture checks and counts. Browser errors can contain temporary links.
+    await writeFile(out + "/checks.json", JSON.stringify({checks, problemCount: problems.length}, null, 2));
   }
   assert.deepEqual(problems, []);
 } finally {

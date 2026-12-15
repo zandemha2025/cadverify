@@ -334,3 +334,14 @@ test("a held approval is history in both Recent and Review", () => {
   assert.equal(review?.short, "0 approved");
   assert.match(review?.title ?? "", /2 records need attention/);
 });
+
+test("a previous approval needs review when rates or the estimate change", () => {
+  for (const change of [{ rates: { out_of_date: true } }, { is_stale: true }]) {
+    const old = rec({ approval_status: "approved", user_disposition_label: "Keep buying from our supplier", ...change });
+    const [recent] = recentRows([old]);
+    assert.match(recent.sub, /out of date$/);
+    const queue = buildQueue({ ...EMPTY, records: [old] }).find(item => item.key === "review");
+    assert.equal(queue?.short, "0 approved");
+    assert.equal(queue?.parts[0].href, recent.href);
+  }
+});

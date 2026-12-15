@@ -2050,7 +2050,7 @@ function DecideHallmark({
   const supplierQty = saved?.id ? (recordedBasis?.supplier ? recordedBasis.quantity : null) : localSupplierQty;
   const selectedIsRecorded = selection.exact && (decision === "supplier"
     ? !changed && supplierQty === selection.quantity
-    : recordedBasis?.quantity === est?.quantity && recordedBasis?.process === est?.process && recordedBasis?.material === est?.material);
+    : recordedBasis?.quantity === selection.quantity && recordedBasis?.process === est?.process && recordedBasis?.material === est?.material);
   const decidedLabel = costDispositionLabel(decision);
   const [loadingSaved, setLoadingSaved] = useState(Boolean(saved?.id));
   const [saving, setSaving] = useState<
@@ -2062,6 +2062,9 @@ function DecideHallmark({
   const [draft, setDraft] = useState<string | null>(null);
   const persistedDispositionNote = saved?.id ? record?.disposition_note ?? "" : localNote;
   const dispositionNote = draft ?? persistedDispositionNote;
+  const reviewing = selection.exact && reviewQuantity === selection.quantity;
+  const noteLocked = !decision || !selectedIsRecorded || reviewing || loadingSaved || !!saving || !!saveError
+    || dispositionNote.trim() === persistedDispositionNote.trim();
   const active = useRef(false);
   // Real, verbatim id of the persisted cost-decision artifact (never the design's
   // fixture "V-0117"). A short handle for the line; the full record opens in Records.
@@ -2114,7 +2117,7 @@ function DecideHallmark({
     action: "select" | "note" | "withdraw" = "select",
     terms?: SupplierTerms,
   ) => {
-    if (loadingSaved || saving || saveError) return;
+    if (loadingSaved || saving || saveError || (action === "note" && noteLocked)) return;
     if (action === "select" && (!selection.exact || (key === "inhouse" && inhouseError))) {
       toast(!selection.exact ? "Select a computed quantity before recording an outcome" : inhouseError!);
       return;
@@ -2240,9 +2243,9 @@ function DecideHallmark({
         )}
       </div>
 
-      {saved?.id && record && selection.exact && reviewQuantity === selection.quantity && (
+      {reviewing && record && record.id === saved?.id && (
         <SupplierReview
-          recordId={saved.id}
+          recordId={record.id}
           meshHash={record.mesh_hash}
           quantity={selection.quantity}
           approved={record.approval_status === "approved"}
@@ -2339,14 +2342,7 @@ function DecideHallmark({
             type="button"
             data-testid="verify-disposition-note-save"
             aria-busy={saving === "note"}
-            disabled={
-              !decision ||
-              loadingSaved ||
-              Boolean(saving) ||
-              Boolean(saveError) ||
-              reviewQuantity === selection.quantity ||
-              dispositionNote.trim() === persistedDispositionNote
-            }
+            disabled={noteLocked}
             onClick={() =>
               decision &&
               void choose(
@@ -2355,7 +2351,7 @@ function DecideHallmark({
                 "note"
               )
             }
-            style={{ border: `1px solid ${C.hair}`, borderRadius: 999, padding: "7px 13px", background: "transparent", color: C.ink, fontFamily: "inherit", fontSize: 11.5, cursor: !decision || loadingSaved || saving || saveError || dispositionNote.trim() === persistedDispositionNote ? "not-allowed" : "pointer", opacity: !decision || loadingSaved || saving || saveError || dispositionNote.trim() === persistedDispositionNote ? 0.5 : 1 }}
+            style={{ border: `1px solid ${C.hair}`, borderRadius: 999, padding: "7px 13px", background: "transparent", color: C.ink, fontFamily: "inherit", fontSize: 11.5, cursor: noteLocked ? "not-allowed" : "pointer", opacity: noteLocked ? 0.5 : 1 }}
           >
             Save note
           </button>

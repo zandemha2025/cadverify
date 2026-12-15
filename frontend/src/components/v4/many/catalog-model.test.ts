@@ -5,6 +5,9 @@ import {
   answerText,
   bucketBreakdown,
   compareLine,
+  catalogSaving,
+  catalogTotal,
+  listPriceWarning,
   countLine,
   machinesText,
   rowName,
@@ -411,4 +414,36 @@ test("while a run goes, rows waiting their turn say Queued and only rows being c
   const brass = row({ bucket: "checking", status: "pending", material: { declared: "C360 brass", class: null, note: "C360 brass isn't priced in ScaleCAD yet", name: null, mass_kg_each: null, mass_basis: null } });
   assert.equal(rowNotPricedLine(brass), "Not priced yet: C360 brass. Checking finds problems; it won’t give a price.");
   assert.equal(rowNotPricedLine(going), null);
+});
+
+test("zero, negative, missing and withheld prices cannot advertise a saving", () => {
+  const make = { process: "cnc_3axis", machine: "Mill", unit_cost_usd: 0.01, low_usd: null, high_usd: null };
+  const buy = { unit_cost_usd: 1.005 / 7, source: "parts_list" as const, text: "$1.005 per 7", process: null, same_process: false };
+  const saving = { each: (1.005 - 0.07) / 7, total: 0.94, vs: "parts_list" as const };
+  const part = row({ make, buy, saving, quantity: 7, unit_cost_usd: 0.01, total_cost_usd: 0.07 });
+  assert.equal(partLine(part).price, "$0.01 each · $0.07 for 7");
+  assert.equal(catalogSaving(part)?.total, 0.94);
+  assert.equal(catalogTotal(0.94), "$0.94");
+  assert.equal(catalogSaving({ ...part, bucket: "outside" }), null);
+  assert.equal(catalogSaving({ ...part, make: { ...make, unit_cost_usd: 0.50 } }), null);
+  assert.equal(compareLine(part), "Make $0.01 on your Mill · Buy $0.143571, your parts list's price · saves $0.133571 each");
+  for (const price of [0, -2, NaN, Infinity]) {
+    assert.equal(partLine(row({ unit_cost_usd: price })).price, "—");
+    assert.equal(compareLine({ ...part, buy: { ...buy, unit_cost_usd: price } }), "Make $0.01 on your Mill");
+    assert.equal(compareLine({ ...part, make: { ...make, unit_cost_usd: price } }), "Buy $0.143571, your parts list's price");
+    assert.doesNotMatch(compareLine({ ...part, saving: { ...saving, each: price } })!, /saves/);
+  }
+  assert.equal(compareLine({ ...part, price_withheld: "Finish incomplete" }), null);
+  assert.equal(partLine({ ...part, price_withheld: "Finish incomplete" }).price, "Withheld: Finish incomplete");
+  assert.doesNotMatch(compareLine({ ...part, tie: true })!, /saves/);
+  assert.doesNotMatch(compareLine({ ...part, buy: null })!, /saves/);
+  assert.doesNotMatch(compareLine({ ...part, buy: { ...buy, source: "model" } })!, /saves/);
+});
+
+test("a matched list row explains why the previous list price was excluded", () => {
+  const current = { usd_each: 0.025, source: "parts_list" as const, text: "$2.50 per 100", lot: { price_usd: 2.5, per: 100 } };
+  assert.equal(listPriceWarning(row({ current_price: current })), null);
+  const different = row({ current_price: current, saved_list_price_differs: true });
+  assert.match(listPriceWarning(different)!, /differs from this list.*excludes the saved list price/);
+  assert.match(listPriceWarning({ ...different, current_price: null })!, /no current price.*excludes the saved list price/);
 });

@@ -412,6 +412,19 @@ test("compare tables: change across quantity, one column per rate set", () => {
   assert.equal(rates[0].cells[1].unit, null);
 });
 
+test("history preserves older records and warns when the approved terms changed", () => {
+  const old = { id: "prior", filename: "clip.step", file_type: "step", label: null, make_now_process: "fdm",
+    crossover_qty: null, quantities: [100], created_at: "2026-10-18T05:00:22Z", is_public: false, share_url: null, approval_status: "approved" };
+  const rows = historyRows([
+    { ...old, id: "new", supplier_basis_changed: true },
+    { ...old, rates: { priced: 1, current: 2, out_of_date: true, text: "Rates changed" } },
+    { ...old, id: "current" },
+  ], "new");
+  assert.deepEqual(rows.map(r => [r.id, r.tag, r.chip]), [
+    ["new", "Out of date", "c-warn"], ["prior", "Out of date", "c-warn"], ["current", "Approved", "c-ok"],
+  ]);
+});
+
 test("history rows and the copied summary use the engine's own numbers", () => {
   const rows = historyRows([
     { id: "a", filename: "x", file_type: "iges", label: null, make_now_process: "wire_edm", crossover_qty: null, quantities: [1, 10, 10000], created_at: "2026-10-18T05:00:22Z", is_public: false, share_url: null, approval_status: "unreviewed" },

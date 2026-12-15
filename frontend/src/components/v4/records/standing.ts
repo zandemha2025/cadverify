@@ -5,6 +5,7 @@ import type { CostDispositionBasis } from "../../../lib/cost-disposition";
 /** A prior approval remains in the audit record after the price stops being current. */
 export type Standing = {
   is_stale?: boolean;
+  rates?: { out_of_date: boolean } | null;
   supplier_basis_changed?: boolean;
   stale_reason?: string | null;
   approval_status?: string | null;
@@ -16,7 +17,7 @@ export function priceHeld(record: Standing): boolean {
 
 export function priorStatus(record: Standing): "Quarantined" | "Out of date" | null {
   if (priceHeld(record)) return "Quarantined";
-  return record.is_stale ? "Out of date" : null;
+  return record.is_stale || record.rates?.out_of_date ? "Out of date" : null;
 }
 
 /** A supplier price change affects the signature, while the CAD estimate can still be used. */
@@ -51,7 +52,7 @@ export function afterSupplierPrice<T extends CostDecisionGovernance & { mesh_has
   return {
     ...record,
     supplier_basis_changed: changed,
-    signoff: !signoff || record.is_stale ? signoff : {
+    signoff: !signoff || priorStatus(record) ? signoff : {
       ...signoff, stale: changed, stale_reason: changed ? "supplier_basis_changed" : null, stale_at: null,
     },
   };

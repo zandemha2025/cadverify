@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkComparison, checkOrderControls, labelMachine } from "./machine-compare.mjs";
+import { checkAnnualQuote, checkDecisionLayout, checkComparison, checkOrderControls, checkRetainedPrice, labelMachine } from "./machine-compare.mjs";
 
 const rate = (unit, machine, owned) => ({
   quantity: 100, process: "cnc_3axis", material: "6061-T6 Aluminum", unit_cost_usd: unit, owned_in_house: owned,
@@ -113,4 +113,66 @@ test("a plant label changes only the display name and must survive the full comp
   const named = structuredClone(data);
   named.rows[0][2] = label;
   assert.equal(checkComparison(named, label), 20.97);
+});
+
+test("a saved machine retry reuses the same part without another upload, charge or machine save", () => {
+  const missing = { process: "investment_casting", finish_machining_excluded: { per_part_usd: 3 } };
+  const receipt = {
+    hash: "part-a", writes: ["add", "recheck", "recheck"],
+    report: {
+      saved: { id: "new" }, recheck: { source: "kept", mesh_hash: "part-a", checks_used: 0 },
+      estimates: [...data.now, missing],
+    },
+    record: {
+      id: "new", is_public: false, mesh_hash: "part-a",
+      result: { material_class: "aluminum", estimates: [...data.now, { ...missing, route_complete: false, missing_operations: ["finish_machining"] }] },
+    },
+  };
+  checkRetainedPrice(receipt);
+  for (const corrupt of [
+    v => { v.writes.splice(1, 0, "upload"); },
+    v => { v.writes.push("add"); },
+    v => { v.writes.push("recheck"); },
+    v => { v.report.recheck.checks_used++; },
+    v => { v.report.recheck.source = "upload"; },
+    v => { v.report.recheck.mesh_hash = "part-b"; },
+    v => { v.record.mesh_hash = "part-b"; },
+    v => { v.record.id = "old"; },
+    v => { v.record.is_public = true; },
+    v => { v.record.result.estimates[0] = data.before[0]; },
+    v => { v.record.result.estimates[1].missing_operations = []; },
+  ]) {
+    const changed = structuredClone(receipt);
+    corrupt(changed);
+    assert.throws(() => checkRetainedPrice(changed));
+  }
+});
+
+test("after opening the saved decision on a phone, all five tabs clear the answer", () => {
+  const view = {
+    tabs: ["Process", "Cost", "Specs", "In-house", "Decision"].map(label =>
+      ({ label, gutter: 4, height: 44, lines: 1, reachable: true })),
+    selected: "Decision", bottom: 100, top: 112, height: 780,
+  };
+  checkDecisionLayout(view);
+  // 390px phone. A fixed bar from 714 to 768 covered the start of the sheet.
+  assert.throws(() => checkDecisionLayout({ ...view, bottom: 768, top: 665 }), /overlap/);
+  for (const change of [{ gutter: 0.6 }, { height: 41 }, { reachable: false }, { lines: 2 }]) {
+    const broken = structuredClone(view);
+    Object.assign(broken.tabs[3], change);
+    assert.throws(() => checkDecisionLayout(broken));
+  }
+  assert.throws(() => checkDecisionLayout({ ...view, selected: "In-house" }));
+  assert.throws(() => checkDecisionLayout({ ...view, top: 900 }));
+});
+
+test("annual savings must use the price at the declared demand, even if the selected part is cheaper", () => {
+  const estimates = [rate(37.9956, 1, true), { ...rate(33.1107, 1, true), quantity: 1000 }];
+  const preview = "Making it on your mill at $37.9956 each saves $62.0044 each against what you pay.";
+  const annual = "Making it on your mill at $33.1107 each saves $66.8893 each against what you pay, $66,889.30 a year for 1,000 parts.";
+  checkAnnualQuote(preview, estimates, 100);
+  checkAnnualQuote(annual, estimates, 1000);
+  assert.throws(() => checkAnnualQuote(preview + " $62,004.40 a year for 1,000 parts.", estimates, 100));
+  assert.throws(() => checkAnnualQuote(annual.replace("66,889.30", "62,004.40"), estimates, 1000));
+  assert.throws(() => checkAnnualQuote(preview, estimates, 1000));
 });

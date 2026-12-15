@@ -10,7 +10,7 @@ interface Props {
   recordId: string;
   meshHash: string | null | undefined;
   quantity: number;
-  approved?: boolean;
+  approved: boolean;
   busy: boolean;
   onConfirm: (terms: SupplierTerms) => void;
   onCancel: () => void;

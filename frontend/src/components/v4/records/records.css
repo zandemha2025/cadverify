@@ -20,20 +20,18 @@
 .ob .hero2 .big{width:88px;height:88px;border-radius:14px;background:rgba(20,24,31,.035);display:grid;place-items:center;color:var(--ink3)}
 .ob .hero2 p{margin:0;font-size:13.5px;line-height:1.4;color:var(--ink2)}
 .ob .idl{font-family:var(--font-geist-mono),ui-monospace,monospace;font-size:12px;color:var(--ink3);overflow-wrap:anywhere}
+.ob .rc-outcome{flex-wrap:wrap;gap:4px 12px;overflow-wrap:anywhere}
 .ob .row2{display:grid;grid-template-columns:110px minmax(0,1fr);gap:8px;padding:4px 12px}
 .ob .row2>span{align-self:center;font-size:12.5px;color:var(--ink2)}
 .ob .row2 select{height:36px;padding:0 8px;border:1px solid var(--rule2);border-radius:10px;background:#fff;font-size:13.5px;min-width:0;width:100%}
 .ob .rc-sheet .btn.back-to-rows{display:none}
 @media (max-width:900px){.ob .rc-sheet .btn.back-to-rows{display:inline-flex;margin-bottom:8px}}
-/* Let long machine names and prices wrap while retaining the native keyboard and touch picker. */
-.ob .rc-sheet .route-select{position:relative;color:var(--ink);font-size:13.5px}
-.ob .rc-sheet .route-select select{position:absolute;inset:0;height:100%;opacity:0;cursor:pointer}
-.ob .rc-sheet .route-detail{display:block;min-height:36px;padding:8px 28px 8px 9px;border:1px solid var(--rule2);border-radius:10px;overflow-wrap:anywhere;pointer-events:none}
-.ob .rc-sheet .route-select::after{content:"";position:absolute;right:12px;top:calc(50% - 5px);width:7px;height:7px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(45deg);pointer-events:none}
-.ob .rc-sheet .route-select select:focus-visible+.route-detail{outline:2px solid var(--file);outline-offset:2px}
-@media (max-width:600px){
-.ob .rc-sheet .row2{grid-template-columns:minmax(0,1fr);gap:4px}
-}
+/* Native route options stay keyboard accessible. The visible selection can wrap. */
+.ob .row2>.rc-route{position:relative;display:grid;align-items:center;min-height:44px;min-width:0;padding:8px 30px 8px 10px;border:1px solid var(--rule2);border-radius:10px;background:#fff;font-size:13.5px;line-height:1.4;color:var(--ink);overflow-wrap:anywhere}
+.ob .rc-route::after{content:"";position:absolute;right:13px;top:calc(50% - 5px);width:7px;height:7px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);pointer-events:none}
+.ob .rc-route select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.ob .rc-route:has(:focus-visible){outline:2px solid var(--file);outline-offset:2px}
+.ob .rc-route:has(:disabled){opacity:.65}
 .ob .seg4{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:6px 12px 2px}
 .ob .opt{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:8px;min-height:40px;padding:6px 12px;border-radius:12px;border:1px solid rgba(20,24,31,.14);background:#fff;font-size:13.5px;font-weight:500;cursor:pointer;transition:background-color 150ms ease,border-color 150ms ease,transform 160ms var(--ease)}
 .ob .opt:active{transform:scale(.97)}
@@ -265,6 +263,8 @@
 .ob .lrow.ev>span:nth-child(3){grid-column:2;grid-row:1}
 .ob .lrow.ev .dur{grid-column:2;grid-row:2}
 .ob .lrow.ev>.chip{grid-column:3;grid-row:2;justify-self:end}
+.ob .rc-sheet .row2{grid-template-columns:minmax(0,1fr);gap:4px}
+.ob .rc-sheet .row2>select{height:44px}
 .ob .seg4{grid-template-columns:1fr}
 .ob .mp{grid-template-columns:36px minmax(0,1fr) 92px;gap:8px;padding:10px 8px}
 .ob .mp .th{width:36px;height:36px}

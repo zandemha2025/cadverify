@@ -328,3 +328,18 @@ def test_serialize_context_provenance_user():
         "annual_volume": 12000,
         "provenance": "user",
     }
+
+
+@pytest.mark.asyncio
+async def test_bulk_buy_prices_skip_missing_rows_and_empty_batches():
+    from unittest.mock import AsyncMock, Mock
+
+    session = AsyncMock()
+    assert await svc.buy_prices_for(session, "org-a", []) == {}
+    session.execute.assert_not_awaited()
+    price = {"source": "you", "usd_each": 0.004}
+    result = Mock()
+    result.all.return_value = [("a", price), ("b", None), ("c", "invalid")]
+    session.execute.return_value = result
+    assert await svc.buy_prices_for(session, "org-a", ["a", "a", "b", "c"]) == {"a": price, "c": {}}
+    session.execute.assert_awaited_once()

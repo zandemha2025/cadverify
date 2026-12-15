@@ -101,6 +101,17 @@ async def test_portfolio_exposes_resolved_demand_even_without_a_price(monkeypatc
         assert row["annualized_unit_cost"] is None
 
 
+def test_annual_cost_multiplies_the_persisted_rate_before_rounding():
+    result = _cost_result()
+    point = {"process": "cnc_3axis", "material": "6061", "unit_cost_usd": 7.1636, "dfm_ready": True}
+    result["decision"]["recommendation"]["12000"] = point
+    result["estimates"].append({**point, "quantity": 12_000})
+    annual = svc.annualization_at_quantity(result, 12_000)
+    assert annual["annualized_cost_usd"] == 85_963.20
+    assert annual["annualized_unit_cost"]["usd"] == 7.1636
+    assert annual["annualized_savings_usd"] is None
+
+
 def _two_routes(usd, alternative, qty):
     now = {"process": "cnc_3axis", "material": "6061", "unit_cost_usd": usd, "dfm_ready": True}
     change = {"process": "casting", "material": "A356", "unit_cost_usd": alternative,

@@ -92,9 +92,10 @@ function GovernancePanel({
   const inhouseError = inhouseDispositionError(decision.result, outcomeEstimate);
   const persistedDispositionNote = decision.disposition_note ?? "";
   const dispositionNoteDirty =
-    dispositionNote.trim() !== persistedDispositionNote;
+    dispositionNote.trim() !== persistedDispositionNote.trim();
 
-  const approvalLocked = Boolean(savingDisposition) || differentQuantity || dispositionNoteDirty || reviewingSupplier;
+  const noteLocked = Boolean(savingDisposition || saving || decision.supplier_basis_changed) || differentQuantity || reviewingSupplier;
+  const approvalLocked = noteLocked || dispositionNoteDirty || !!warning;
 
   useEffect(() => {
     setDispositionNote(decision.disposition_note ?? "");
@@ -106,7 +107,7 @@ function GovernancePanel({
     terms?: SupplierTerms,
   ) {
     if (!canMutate || saving || savingDisposition) return;
-    if (action === "note" && differentQuantity) return;
+    if (action === "note" && noteLocked) return;
     if (action === "choice" && next === "supplier" && !terms) {
       setDispositionError(null);
       setReviewingSupplier(true);
@@ -151,7 +152,7 @@ function GovernancePanel({
   }
 
   async function approve() {
-    if (!canMutate || approvalLocked || warning) return;
+    if (!canMutate || approvalLocked) return;
     setSaving("approve");
     try {
       const patch = await approveCostDecision(decision.id, decision, note);
@@ -200,9 +201,13 @@ function GovernancePanel({
               <div className="space-y-1 text-sm" role="status">
                 {recordedQty !== null ? (
                   <>
-                    <p>Return to the saved quantity to edit the note or approve the outcome.</p>
+                    <p>Return to the saved quantity to edit the note or approve the outcome.{dispositionNoteDirty && " Returning discards your unsaved outcome note."}</p>
                     <Button type="button" size="sm" variant="secondary" disabled={Boolean(saving || savingDisposition)}
-                      onClick={() => { setReviewingSupplier(false); setOutcomeQty(recordedQty); }}>
+                      onClick={() => {
+                        setReviewingSupplier(false);
+                        setOutcomeQty(recordedQty);
+                        setDispositionNote(persistedDispositionNote);
+                      }}>
                       Show saved outcome
                     </Button>
                   </>
@@ -279,7 +284,7 @@ function GovernancePanel({
                   id="outcome-quantity"
                   value={outcomeQty}
                   onChange={(e) => { setReviewingSupplier(false); setOutcomeQty(Number(e.target.value)); }}
-                  disabled={Boolean(savingDisposition || saving)}
+                  disabled={Boolean(savingDisposition || saving) || !quantities.length}
                 >
                   {quantities.map((q) => <option key={q} value={q}>{q.toLocaleString("en-US")}</option>)}
                 </select>
@@ -320,7 +325,7 @@ function GovernancePanel({
                   size="sm"
                   variant="ghost"
                   data-testid="record-disposition-withdraw"
-                  disabled={Boolean(savingDisposition || saving)}
+                  disabled={Boolean(savingDisposition || saving) || reviewingSupplier}
                   loading={savingDisposition === "withdraw"}
                   onClick={() => void saveDisposition(null, "withdraw")}
                 >
@@ -386,11 +391,7 @@ function GovernancePanel({
                   size="sm"
                   variant="secondary"
                   data-testid="record-disposition-note-save"
-                  disabled={
-                    !decision.user_disposition ||
-                    !dispositionNoteDirty || differentQuantity || reviewingSupplier ||
-                    Boolean(savingDisposition || saving)
-                  }
+                  disabled={!decision.user_disposition || !dispositionNoteDirty || noteLocked}
                   loading={savingDisposition === "note"}
                   onClick={() =>
                     decision.user_disposition &&
@@ -448,14 +449,14 @@ function GovernancePanel({
           </p>
         )}
 
-        {decision.is_stale && (
+        {(decision.is_stale || decision.rates?.out_of_date) && (
           <div className="flex gap-2 rounded-[var(--radius-sm)] border border-warn-border bg-warn-bg p-3 text-sm text-warn">
             <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
             <div>
               <p className="font-medium">Re-cost before relying on this record.</p>
               <p className="mt-1 text-xs">
-                {decision.stale_reason ?? "Governed assumptions changed"} ·{" "}
-                {formatDate(decision.stale_at)}
+                {decision.rates?.out_of_date ? decision.rates.text : decision.stale_reason ?? "Governed assumptions changed"}
+                {decision.stale_at && ` · ${formatDate(decision.stale_at)}`}
               </p>
             </div>
           </div>

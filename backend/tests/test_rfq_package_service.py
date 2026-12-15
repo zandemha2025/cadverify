@@ -442,3 +442,110 @@ async def test_create_package_saves_the_requesters_unit(monkeypatch):
     for task in set(svc._WARM_TASKS) - before:
         await task
     assert svc.precompute_cost_pdf.call_args.args[2] == "in"
+
+
+def _signed_supplier_order(monkeypatch, price=.004, source="you"):
+    from src.services import part_context_service
+
+    decision = _decision(approval_status="approved", user_disposition="supplier",
+                         approved_at=datetime.now(timezone.utc))
+    decision.disposition_basis = {"supplier": True, "quantity": 100, "usd_each": .004, "price_source": "you"}
+    session = AsyncMock()
+    session.add = MagicMock()
+    session.execute.return_value = _Result(rows=[decision])
+    monkeypatch.setattr(svc, "resolve_org", AsyncMock(return_value=decision.org_id))
+    monkeypatch.setattr(svc, "_manifest_match", AsyncMock(return_value=None))
+    monkeypatch.setattr(svc, "_run_facts", AsyncMock(return_value={"quantity": 250}))
+    monkeypatch.setattr(svc, "_part_context", AsyncMock(return_value={"annual_volume": 1200}))
+    prices = {decision.mesh_hash: {"usd_each": price, "source": source}} if price else {}
+    monkeypatch.setattr(part_context_service, "buy_prices_for", AsyncMock(return_value=prices))
+    buyer = AuthedUser(user_id=11, api_key_id=0, key_prefix="session", role="analyst")
+    return session, buyer, decision
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("quantity,price,source,held", [
+    (100, .004, "you", False),
+    (500, .004, "you", True),
+    (None, .004, "you", True),
+    (100, .0049, "you", True),
+    (100, .004, "parts_list", True),
+    (100, None, None, True),
+])
+async def test_package_keeps_a_supplier_signoff_with_its_order(monkeypatch, quantity, price, source, held):
+    session, buyer, decision = _signed_supplier_order(monkeypatch, price, source)
+    options = svc.RfqPackageOptions(quantities={decision.ulid: quantity})
+    package = await svc.create_package(session, buyer, [decision.ulid], options)
+    assert package.stale_count == int(held)
+    line, = package.items_json
+    assert line["decision"]["is_stale"] is held
+    assert line["request"]["quantity"] == quantity
+    assert line["request"]["quantity_source"] == ("package" if quantity else None)
+    assert line["request"]["yearly_volume"] is None
+    assert ("supplier_basis_changed" in {w["code"] for w in package.warnings_json}) is held
+    assert all(key not in json.dumps(line) for key in ("buy_price", "price_source", "disposition_basis"))
+
+
+@pytest.mark.asyncio
+async def test_package_preview_and_quick_build_use_the_signed_order_before_annual_demand(monkeypatch):
+    session, buyer, decision = _signed_supplier_order(monkeypatch)
+    preview, = await svc.preview_items(session, buyer, [decision.ulid], cad=False)
+    package = await svc.create_package(session, buyer, [decision.ulid], svc.RfqPackageOptions())
+    line, = package.items_json
+    for request in (preview, line["request"]):
+        assert (request["quantity"], request["quantity_source"]) == (100, "supplier_order")
+        assert request["yearly_volume"] == 1200
+    assert package.stale_count == 0 and line["decision"]["is_stale"] is False
+    part, = svc.supplier_view(package, package.items_json)["parts"]
+    assert (part["quantity"], part["yearly_volume"]) == (100, 1200)
+    assert "supplier_order" not in json.dumps(part)
+
+
+@pytest.mark.asyncio
+async def test_supplier_order_and_enterprise_release_rules_must_both_still_match(monkeypatch):
+    from src.services import release_programs, tenant_controls, usage_access
+
+    session, _, d = _signed_supplier_order(monkeypatch)
+    price = {"usd_each": .004, "source": "you"}
+    session.execute.return_value = _Result(rows=[
+        (d.ulid, d.approved_at, d.mesh_hash, None, "supplier", d.disposition_basis, price),
+    ])
+    blocked = AsyncMock(return_value=False)
+    controlled = AsyncMock(return_value=set())
+    allowed = AsyncMock(return_value={d.mesh_hash: "pilot"})
+    monkeypatch.setattr(tenant_controls, "external_blocked", blocked)
+    monkeypatch.setattr(usage_access, "is_controlled_many", controlled)
+    monkeypatch.setattr(release_programs, "rules_for", AsyncMock(return_value={"restricted"}))
+    monkeypatch.setattr(release_programs, "public_programs", allowed)
+    line = {"decision": {"id": d.ulid, "approval_status": "approved", "is_stale": False},
+            "part_context": {"program": "Pilot"}, "request": {"quantity": 100}}
+    package = RfqPackage(ulid="pkg", org_id=d.org_id, created_at=d.approved_at, items_json=[line], item_count=1)
+    assert await svc.releasable(session, [package]) == {"pkg"}
+    price["source"] = "parts_list"
+    assert await svc.releasable(session, [package]) == set()
+    price["source"] = "you"
+    line["request"]["quantity"] = 500
+    assert await svc.releasable(session, [package]) == set()
+    line["request"]["quantity"] = 100
+    for policy, denied in ((controlled, {d.mesh_hash}), (allowed, {d.mesh_hash: "other"}), (blocked, True)):
+        initial = policy.return_value
+        policy.return_value = denied
+        assert await svc.releasable(session, [package]) == set()
+        policy.return_value = initial
+        assert await svc.releasable(session, [package]) == {"pkg"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", [
+    {"approval_status": "unreviewed"},
+    {"approved_at": None},
+    {"stale_at": datetime(2020, 1, 1, tzinfo=timezone.utc)},
+    {"disposition_basis": {"supplier": True, "quantity": True}},
+    {"disposition_basis": {"quantity": 100}},
+])
+async def test_package_does_not_prefill_a_missing_or_outdated_supplier_signature(monkeypatch, change):
+    session, buyer, decision = _signed_supplier_order(monkeypatch)
+    for field, value in change.items():
+        setattr(decision, field, value)
+    preview, = await svc.preview_items(session, buyer, [decision.ulid], cad=False)
+    assert (preview["quantity"], preview["quantity_source"]) == (1200, "yearly_volume")

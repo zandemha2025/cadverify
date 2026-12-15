@@ -9,6 +9,8 @@ import { STLExporter } from "three/addons/exporters/STLExporter.js";
 import { checkPublicPage, checkNoFileControls, checkPasswordSignup, watchPublicFiles } from "../../scripts/e2e/public-site-journey.mjs";
 import { checkWorkerAnswer, checkWorkerReturn } from "./first-worker.mjs";
 import { checkMachineChange } from "./machine-compare.mjs";
+import { checkCatalogPricing } from "./catalog-pricing.mjs";
+import { checkRecordedOrder } from "../../scripts/e2e/cost-governance-draft-validation.mjs";
 import { checkDirectReturn } from "./direct-return.mjs";
 import { checkFinishedPrice, expectedUnit, finishedEstimate, readSavedDecision } from "./first-cost.mjs";
 import { assertAccount, expectStatus } from "./workspace-privacy.mjs";
@@ -1672,12 +1674,14 @@ try {
       await checkWorkerReturn({ page, base, proof, frame, fits, select, unobstructed, file: makePart("Collar.stl", 43) });
       await checkDirectReturn({ page, base, proof, frame, fits, select, unobstructed, savedPrice, file: makePart("Collar B.stl", 47) });
       await checkMachineChange({ page, base, metal, proof, frame, fits });
+      await checkRecordedOrder({ page, base, metal, proof, frame, fits });
+      await checkCatalogPricing({ page, base, metal, proof, frame, fits });
       assert.deepEqual(posts.slice(start).filter(path => [signup, validate, cost].includes(path)), [validate, cost, cost, validate, cost]);
       assert.deepEqual(errors, []);
       proof.passed = true;
     } catch (error) {
-      proof.failed = { type: error.name, at: error.stack?.match(/(?:site-conversion|first-cost|first-worker|direct-return|machine-compare)\.mjs:\d+:\d+/g) };
-      if (new URL(page.url()).origin === base && /^\/app($|\/check$|\/part\/|\/parts\/compare$)/.test(new URL(page.url()).pathname)) {
+      proof.failed = { type: error.name, at: error.stack?.match(/(?:site-conversion|first-cost|first-worker|direct-return|machine-compare|cost-governance-draft-validation|catalog-pricing)\.mjs:\d+:\d+/g) };
+      if (new URL(page.url()).origin === base && /^\/app($|\/check$|\/part\/|\/parts\/(?:compare$|records\/)|\/many\/|\/records)/.test(new URL(page.url()).pathname)) {
         await frame("finished-failure").catch(() => {});
       }
       console.error(proof.current, proof.failed);

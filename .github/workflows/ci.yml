@@ -621,6 +621,13 @@ jobs:
             ${{ runner.temp }}/identity-proof/result.json
             ${{ runner.temp }}/supplier-proof/base.txt
             ${{ runner.temp }}/supplier-proof/control.log
+            ${{ runner.temp }}/supplier-proof/stored.json
+            ${{ runner.temp }}/supplier-proof/checks.json
+            ${{ runner.temp }}/supplier-proof/quote-*.png
+            ${{ runner.temp }}/supplier-proof/receipt-*.png
+            ${{ runner.temp }}/supplier-proof/consent-*.png
+            ${{ runner.temp }}/supplier-proof/failure.png
+            ${{ runner.temp }}/supplier-proof/*.webm
             ${{ runner.temp }}/supplier-proof/weldment-controls.json
             ${{ runner.temp }}/supplier-proof/planning-controls.json
             ${{ runner.temp }}/supplier-proof/fusion/results.json

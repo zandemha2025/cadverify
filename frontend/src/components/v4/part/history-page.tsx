@@ -22,7 +22,7 @@ import { readVerification } from "@/lib/verify/verification";
 import { computeMeshHash } from "@/lib/verify/part-context";
 import { estimateInterval } from "@/lib/cost-range";
 import { CAD_ACCEPT } from "../pending-file";
-import { currentlyApproved, priorStatus } from "../records/standing";
+import { approvalWarning, currentlyApproved, priorStatus } from "../records/standing";
 import { hasFinishedPrice, isOutsideTwin, recommendedEstimate, supportsPick, toolingCrossover } from "./operation-coverage";
 import { R } from "../routes";
 import { Content, ConfirmButton, Empty, Failed, Loading, cx } from "../ui";
@@ -32,7 +32,7 @@ import { loadPartMesh, recheckStored } from "./api";
 import { completedCheck, readPartPrice } from "./checked-record";
 import { invalidateSavedParts } from "../home/cache";
 import { listMachines, ownedProcessesFrom } from "@/lib/verify/machine-api";
-import { MATERIAL_CLASS_LABEL, costLines, days, dimsText, methodName, money, openingQty, qtyWord, savedMeasures, shortId, trimNum } from "./model";
+import { MATERIAL_CLASS_LABEL, costLines, days, dimsText, methodName, money, openingQty, qtyWord, savedMeasures, shortId } from "./model";
 import type { ViewerController } from "./viewer";
 import "./part.css";
 
@@ -561,6 +561,10 @@ function HistorySheet({ partKey, yearly }: { partKey: string; yearly: number | n
     return () => { current = false; };
   }, [open, details, partKey]);
   const outcomes = rows.filter((r) => r.user_disposition).length;
+  const hasApproval = rows.some((row) => {
+    const detail = details[row.id];
+    return !priorStatus(row) && currentlyApproved(detail && detail !== "error" ? detail : row);
+  });
   return (
     <aside className="sheet" aria-label="Decision history">
       <div className="top">
@@ -575,7 +579,7 @@ function HistorySheet({ partKey, yearly }: { partKey: string; yearly: number | n
           <div className="fig">
             <span>Outcomes recorded</span>
             <b className="num">{outcomes}</b>
-            <small>{rows.some(currentlyApproved) ? "some approved" : "none approved"}</small>
+            <small>{hasApproval ? "some approved" : "none approved"}</small>
           </div>
         </div>
       </div>
@@ -604,6 +608,7 @@ function HistorySheet({ partKey, yearly }: { partKey: string; yearly: number | n
                 const qs = [...(r.quantities ?? [])].sort((a, b) => a - b);
                 const q = openingQty(qs, yearly);
                 const previous = (det && priorStatus(det)) || priorStatus(r);
+                const warning = previous ?? approvalWarning(det ?? r);
                 const pick = previous ? null : det?.result.decision?.recommendation?.[String(q)];
                 const rec = pick && det && supportsPick(det.result, q, pick) ? pick : null;
                 const est = rec && det ? recommendedEstimate(det.result.estimates, q, rec) : null;
@@ -616,12 +621,12 @@ function HistorySheet({ partKey, yearly }: { partKey: string; yearly: number | n
                       <span>
                         <b>{when(r.created_at)}</b>
                         <small>
-                          {[cls ? MATERIAL_CLASS_LABEL[cls] ?? cls : null, method ?? (det ? "no route priced" : null), qs.length ? `At ${qtyWord(q)}` : null, previous].filter(Boolean).join(" · ")}
+                          {[cls ? MATERIAL_CLASS_LABEL[cls] ?? cls : null, method ?? (det && !previous ? "no route priced" : null), qs.length ? `At ${qtyWord(q)}` : null].filter(Boolean).join(" · ")}
                         </small>
                       </span>
-                      <span className={`chip ${previous ? "c-warn" : r.user_disposition ? "c-ok" : r.make_now_process ? "c-unk" : "c-bad"}`}>
+                      <span className={`chip ${warning ? "c-warn" : r.user_disposition ? "c-ok" : r.make_now_process ? "c-unk" : "c-bad"}`}>
                         <i />
-                        {previous ?? (r.user_disposition ? DISPOSITION[r.user_disposition] ?? r.user_disposition : r.make_now_process ? "No outcome" : "Not priced")}
+                        {warning ?? (r.user_disposition ? DISPOSITION[r.user_disposition] ?? r.user_disposition : r.make_now_process ? "No outcome" : "Not priced")}
                       </span>
                       <span className="c num">{rec ? money(rec.unit_cost_usd) : ""}</span>
                     </button>
@@ -636,7 +641,7 @@ function HistorySheet({ partKey, yearly }: { partKey: string; yearly: number | n
                         ) : (
                           <>
                             <span className="num" style={{ color: "var(--ink2)" }}>
-                              {rec ? `${method}, ${rec.material} · ${money(rec.unit_cost_usd)} a part at ${qtyWord(q)}` : "No route priced"} · {currentlyApproved(det) ? "approved" : "unreviewed"}
+                              {rec ? `${method}, ${rec.material} · ${money(rec.unit_cost_usd)} a part at ${qtyWord(q)}` : "No route priced"} · {warning ? "supplier terms changed" : currentlyApproved(det) ? "approved" : "unreviewed"}
                             </span>
                             <span className="num" style={{ color: "var(--ink3)" }}>
                               {rec && isOutsideTwin(rec)

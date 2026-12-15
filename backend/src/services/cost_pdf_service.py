@@ -88,6 +88,21 @@ def _format_money(value, *, unit=False) -> str:
         return str(value)
 
 
+def _quoted_dollars(value) -> str:
+    """Keep saved cents exact even when a large order exceeds float precision."""
+    try:
+        amount = Decimal(str(value))
+    except ArithmeticError:
+        return "N/A"
+    if not amount.is_finite():
+        return "N/A"
+    whole, _, fraction = f"{amount:,f}".partition(".")
+    fraction = fraction.rstrip("0")
+    if len(fraction) > 12:
+        return "about " + unit_dollars(float(amount))
+    return f"${whole}.{fraction.ljust(2, '0')}"
+
+
 def _footed(estimate) -> dict:
     from src.costing.footing import printed_items
 
@@ -120,6 +135,7 @@ def _pdf_text(value) -> str:
 
 _jinja_env.filters["format_number"] = _format_number
 _jinja_env.filters["format_money"] = _format_money
+_jinja_env.filters["quoted_dollars"] = _quoted_dollars
 _jinja_env.filters["footed"] = _footed
 _jinja_env.filters["line_keys"] = _line_keys
 _jinja_env.filters["line_name"] = _line_name

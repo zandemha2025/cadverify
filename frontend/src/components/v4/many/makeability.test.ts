@@ -50,6 +50,14 @@ test("cost labels show the quantity and say withheld, never a made-up number", (
   assert.equal(costLabel(row({ unit_cost: null })), "—");
 });
 
+test("batch and triage preserve fractional cents on saved, outside and owned prices", () => {
+  assert.equal(costLabel(row({ unit_cost: { qty: 100, usd: 0.004 } })), "$0.004 at 100");
+  const quote = { qty: 100, basis: "record" as const, in_house: false, usd: 0.0149 };
+  assert.equal(costLabel(row({ verdict: "makeable_outsource_only", at_quantity: quote })), "$0.0149 at 100");
+  const owned = { process: "cnc_3axis", machine: "Haas VF-2", material: "Aluminum", usd: 0.000025 };
+  assert.equal(costLabel(row({ at_quantity: { ...quote, owned } })), "$0.000025 at 100");
+});
+
 test("on your machines names your machine and prices at the part's quantity (oo-14)", () => {
   const r = row({
     recommended_route: { process: "sheet_metal", material: "5052 Aluminum (Sheet)" },

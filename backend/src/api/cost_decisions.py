@@ -429,7 +429,7 @@ async def export_cost_csv(
 ) -> Response:
     """The CSV of cost inputs (ce-14): one row per cost line, with the hours, rates, kg and
     $/kg behind it, the record id, when it was checked and exported, the rate card it was
-    priced at and whether it's out of date. Lines foot to the unit cost to the cent."""
+    priced at and whether it's out of date. Lines retain the precision of the unit cost."""
     d = await svc.get_owned(session, decision_id, user.user_id)
     svc.require_usable_price(d)
     from src.services.rate_card_basis import basis_for

@@ -68,9 +68,10 @@ export interface BoardRow {
   name?: string;
   /** On the parts list (its quantity, material and price are the list's). */
   listed?: boolean;
-  /** What you pay today for one, and where the price came from. */
+  /** A prior list price exists but does not apply to this matched row. */
   saved_list_price_differs?: boolean;
-  current_price?: { usd_each: number; source: "you" | "parts_list"; text: string } | null;
+  tie?: boolean;
+  current_price?: { usd_each: number; source: "you" | "parts_list"; text: string; lot?: { price_usd: number; per: number } } | null;
   /** The cheapest route on a machine of yours at the part's quantity. */
   make?: { process: string | null; machine: string | null; material?: string | null; unit_cost_usd: number; low_usd: number | null; high_usd: number | null } | null;
   /** What buying it costs: your price, else the cheapest outside price. */
@@ -144,7 +145,7 @@ export interface RunAnswer {
   make_cost_usd: number | null;
   /** Parts recorded "Make outside" or "Keep buying from our supplier": counted in buy. */
   decided_buy?: number;
-  /** Within 2% of what you pay: either way, no saving (counted in buy, never in the saving). */
+  /** Within 2% of what you pay or one cent, whichever is larger: no saving (counted in buy, never in the saving). */
   ties?: number;
   /** Of those not sorted, the parts in a material ScaleCAD doesn't price yet, once per material (op-03). */
   not_priced?: number;
@@ -298,6 +299,27 @@ export function money(n: number | null | undefined, digits = 2): string {
   return `${n < 0 && v.replace(/[0.,]/g, "") !== "" ? "−" : ""}$${v}`;
 }
 
+export function positivePrice(n: number | null | undefined): n is number {
+  return finite(n) && n > 0;
+}
+
+export function catalogTotal(n: number | null | undefined): string {
+  return positivePrice(n) ? money(n, Number.isInteger(n) ? 0 : 2) : "—";
+}
+
+export function listPriceWarning(r: BoardRow): string | null {
+  if (!r.saved_list_price_differs) return null;
+  const why = positivePrice(r.current_price?.usd_each) ? "The price saved on this part differs from this list." : "This list has no current price.";
+  return why + " This run excludes the saved list price.";
+}
+
+export function catalogSaving(r: BoardRow) {
+  if (r.bucket !== "in_house" || r.price_withheld || r.tie || !r.saving || !r.buy || r.buy.source !== r.saving.vs) return null;
+  if (!r.make || !positivePrice(r.make.unit_cost_usd) || !positivePrice(r.buy.unit_cost_usd)) return null;
+  if (r.make.unit_cost_usd >= r.buy.unit_cost_usd) return null;
+  return positivePrice(r.saving.each) && positivePrice(r.saving.total) ? r.saving : null;
+}
+
 export function procName(p: string | null | undefined): string {
   return p ? processName(p) : "—";
 }
@@ -356,12 +378,9 @@ export function partLine(r: BoardRow, machines: BoardMachine[] = []): PartLine {
   }
   else if (r.bucket === "outside" && r.route?.process) ownership = `Not owned · ${aMachine(r.route.process)} would be an acquisition`;
   let price = "—";
-  if (finite(r.unit_cost_usd)) {
+  if (!r.price_withheld && positivePrice(r.unit_cost_usd)) {
     price = `${unitDollars(r.unit_cost_usd)} each`;
-    if (finite(r.total_cost_usd) && q > 1) {
-      const total = money(r.total_cost_usd, Number.isInteger(r.total_cost_usd) ? 0 : 2);
-      price += ` · ${total} for ${q.toLocaleString("en-US")}`;
-    }
+    if (positivePrice(r.total_cost_usd) && q > 1) price += ` · ${catalogTotal(r.total_cost_usd)} for ${q.toLocaleString("en-US")}`;
   } else if (r.price_withheld) price = `Withheld: ${r.price_withheld}`;
   return { time, material, ownership, price };
 }
@@ -421,18 +440,19 @@ function priceFrom(source: string | null | undefined): string {
  * "Buy $4.00, your price", with the saving when it's against what you pay today. Null when neither side is priced.
  */
 export function compareLine(r: BoardRow): string | null {
-  const make = r.make ?? (r.could_make ? { unit_cost_usd: r.could_make.unit_cost_usd, machine: r.could_make.machine, process: r.could_make.process } : null);
+  if (r.price_withheld) return null;
+  const make = r.make ?? r.could_make;
   const buy = r.buy;
-  if (!make && !buy) return null;
   const bits: string[] = [];
-  if (make) bits.push(`Make ${unitDollars(make.unit_cost_usd)} on your ${make.machine ?? procName(make.process)}`);
-  if (buy) {
+  if (make && positivePrice(make.unit_cost_usd)) bits.push(`Make ${unitDollars(make.unit_cost_usd)} on your ${make.machine ?? procName(make.process)}`);
+  if (buy && positivePrice(buy.unit_cost_usd)) {
     const method = buy.process ? ` (${procName(buy.process).toLowerCase()}${buy.same_process ? ", same process" : ""})` : "";
     const from = buy.source === "model" ? `outside estimate${method}` : priceFrom(buy.source);
     bits.push(`Buy ${unitDollars(buy.unit_cost_usd)}${from ? `, ${from}` : ""}`);
   }
-  if (r.saving) bits.push(r.saving.each >= 0 ? `saves ${unitDollars(r.saving.each)} each` : `costs ${unitDollars(-r.saving.each)} more each, inside the estimate's range`);
-  return bits.join(" · ");
+  const saving = catalogSaving(r);
+  if (saving) bits.push(`saves ${unitDollars(saving.each)} each`);
+  return bits.length ? bits.join(" · ") : null;
 }
 
 /** The run's name: its ZIP's, else its parts list's (older runs kept only that), else "Catalog run". */
@@ -490,7 +510,7 @@ export function answerText(board: Board | null): { head: string; sub: string; mi
   const n = (k: number, one: string, many = `${one}s`) => `${k.toLocaleString("en-US")} ${k === 1 ? one : many}`;
   const year = board.has_list ? " a year" : "";
   let head: string;
-  if (a.saving_usd != null && a.saving_parts) {
+  if (positivePrice(a.saving_usd) && a.saving_parts) {
     const parts = a.make === 1 ? "this part" : a.make === a.saving_parts ? `these ${n(a.make, "part")}` : n(a.make, "part");
     const digits = Math.abs(a.saving_usd) < 1000 && !Number.isInteger(a.saving_usd) ? 2 : 0;
     head = `Make ${parts} in-house: save ${money(a.saving_usd, digits)}${year} against what you pay today${a.make_without_price ? ` (on the ${a.saving_parts} with a current price)` : ""}`;
@@ -499,7 +519,7 @@ export function answerText(board: Board | null): { head: string; sub: string; mi
   else if (a.checking) head = `Checking ${n(a.checking, "part")}: the answer fills in as each one finishes`;
   else head = a.parts ? "No part could be decided yet" : "No parts yet";
   const rest: string[] = [];
-  if (a.saving_usd != null && a.saving_parts) rest.push(`Buy ${a.buy}`);
+  if (positivePrice(a.saving_usd) && a.saving_parts) rest.push(`Buy ${a.buy}`);
   if (a.ties) rest.push(`${n(a.ties, "tie")} with no saving (within ${TIE_PCT}% or one cent of your price)`);
   if (a.new_machine) rest.push(`${a.new_machine} need a new machine`);
   // A part that can't be made as drawn is answered (op-28); the rest that aren't
@@ -613,7 +633,7 @@ export function totalsText(t: BucketTotal | undefined): string {
   if (finite(t.hours)) bits.push(`${hoursText(t.hours)}${cover(t.hours_parts)}`);
   if (finite(t.used_kg) && t.used_parts) bits.push(`${massText(t.used_kg)}${cover(t.used_parts)}`);
   else if (finite(t.mass_kg)) bits.push(`${massText(t.mass_kg)}${cover(t.mass_parts)}`);
-  if (finite(t.cost_usd)) bits.push(`${money(t.cost_usd, 0)}${cover(t.cost_parts)}`);
+  if (positivePrice(t.cost_usd)) bits.push(`${catalogTotal(t.cost_usd)}${cover(t.cost_parts)}`);
   return bits.join(" · ");
 }
 

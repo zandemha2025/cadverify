@@ -227,7 +227,8 @@ async def buy_prices_for(session: AsyncSession, org_id: str, part_keys: Iterable
         select(PartContext.mesh_hash, PartContext.buy_price)
         .where(PartContext.org_id == org_id, PartContext.mesh_hash.in_(keys), PartContext.buy_price.isnot(None))
     )).all()
-    return {h: p for h, p in rows if isinstance(p, dict)}
+    # Unreadable prices must fail review. Only a missing price can match an unpriced order.
+    return {h: p if isinstance(p, dict) else {} for h, p in rows if p is not None}
 
 
 async def list_contexts(session: AsyncSession, org_id: str) -> list:

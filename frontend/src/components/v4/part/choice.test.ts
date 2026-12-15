@@ -207,6 +207,7 @@ test("an outdated supplier choice cannot sign the current terms or overwrite a n
   const option: DecideOption = { id: "supplier", kind: "supplier", label: "Keep buying", sub: "", cost: 0.004, priceSource: "you", off: false, route: null };
   const saved = { user_disposition: "supplier", approval_status: "approved",
     disposition_basis: { supplier: true, quantity: 100, usd_each: 0.004, price_source: "you" } } as CostDecisionGovernance;
+  assert.throws(() => decisionBody(saved, { ...option, off: true }, 100, "Check"), /current supplier price/);
   assert.deepEqual(decisionBody(saved, option, 100, "Check"), { disposition: "supplier", note: "Check" });
   const expected_supplier = { usd_each: 0.004, source: "you" };
   for (const changed of [{ ...saved, supplier_basis_changed: true }, { ...saved, disposition_basis: null }]) {

@@ -14,6 +14,8 @@ import { API_BASE } from "@/lib/api-base";
 import { apiProblemDetail } from "@/lib/api-recovery";
 import { ConfirmButton } from "../ui";
 import { rememberGovernance } from "../records/api";
+import { supplierOrder } from "../records/supplier-order";
+import { approvalWarning } from "../records/standing";
 import { staleText } from "../records/words";
 import "./specs.css";
 
@@ -86,13 +88,15 @@ export function SignOff({ id, gov, onChange }: { id: string | null; gov: CostDec
   const [err, setErr] = React.useState<string | null>(null);
   if (!id || !gov?.user_disposition) return null;
   const so = gov.signoff ?? null;
+  const supplier = supplierOrder(gov);
   const signed = gov.approval_status === "approved";
-  const stale = !!gov.is_stale;
+  const stale = !!approvalWarning(gov);
   const can = !!r?.can_sign_off;
   // The quantity the outcome was recorded at: what the sign-off is for (op-08).
   const at = gov.disposition_basis?.quantity ? ` · at ${gov.disposition_basis.quantity.toLocaleString("en-US")} ${gov.disposition_basis.quantity === 1 ? "part" : "parts"}` : "";
 
   const run = async (method: "POST" | "DELETE") => {
+    if (busy || (method === "POST" && (stale || !can))) return;
     setBusy(true);
     setErr(null);
     try {
@@ -120,10 +124,17 @@ export function SignOff({ id, gov, onChange }: { id: string | null; gov: CostDec
           <span style={{ color: "var(--ink3)" }}>Not signed off · {r ? r.label.toLowerCase() : "…"} sign off</span>
         )}
       </div>
+      {supplier && (
+        <div dir="ltr" style={{ overflowWrap: "anywhere" }}>
+          <b>{supplier.k}</b> · {supplier.v} · {supplier.s}
+        </div>
+      )}
       {stale ? (
         <div className="stale" role="note">
-          <b style={{ fontWeight: 600 }}>{signed ? "Out of date since it was signed off" : "Out of date"}:</b> {outOfDateText(gov.stale_reason)}
-          {gov.stale_at ? ` (${when(gov.stale_at)})` : ""}. Check the part again{signed ? " and sign off the new record" : " before signing off"}.
+          <b style={{ fontWeight: 600 }}>{signed ? "Out of date since it was signed off" : "Out of date"}:</b>{" "}
+          {gov.supplier_basis_changed
+            ? "The supplier price or source changed. Review the current terms and record the decision again before signing off."
+            : <>{outOfDateText(gov.stale_reason)}{gov.stale_at ? ` (${when(gov.stale_at)})` : ""}. Check the part again{signed ? " and sign off the new record" : " before signing off"}.</>}
         </div>
       ) : null}
       {!signed && !stale && can ? (

@@ -119,7 +119,7 @@ The same browser job compares a saved row against what a person reads. Keep the 
 
 ### Add a machine to the same part
 
-In the hosted [machine comparison](../../../../frontend/scripts/machine-compare.mjs), start with the saved aluminum part and no machines. The catalog fixture adds Chinese and Arabic text and a long asset number to one mill’s name. Its capabilities and rates stay unchanged. Save the mill once. If the first response has no saved result, keep the old record and offer a retry. The retry uses the stored file and no additional check.
+In the hosted [machine comparison](../../../../frontend/scripts/machine-compare.mjs), start with the saved aluminum part and no machines. On pull requests the catalog fixture adds Chinese and Arabic text and a long asset number to one mill’s name. On main use its ordinary catalog name. Its capabilities and rates stay unchanged. Save the mill once. If the first response has no saved result, keep the old record and offer a retry. The retry uses the stored file and no additional check.
 
 Open `finished-price.json`. Under `machineComparisons`, check the button positions before selecting a quantity and again in **Before** and **Now**. All six order sizes must fit inside the panel. Each button must be at least 44 pixels high and receive a click at its center. A page that fits the window can still hide the last quantity inside a panel.
 
@@ -144,6 +144,16 @@ Use the same revision in both hosted jobs. The classic runner serves the earlier
 
 * In the classic runner, open the saved steel and polymer estimates at 100 pieces. Check $7.2657 against $5.193 and a difference of −$2.0727. At 5,000 and 12,000, only one side has a price. Look for the missing comparisons in `saved-prices-320.png` and `saved-prices-1440.png`. Check $85,963.20 a year for 12,000 steel parts at $7.1636.
 * In the signed journey, open the program after rechecking the desk organizer. Compare the program card, total and member row in `programs-v4-320.png` and `programs-v4-1440.png`. At 25 parts and $51.4365 each, all three should say $1,285.91 a year.
+
+### Approve the order you compared
+
+Follow **Decide** and reload the saved result. At 320 and 390 pixels the five controls must sit above the decision with room for each label. Inspect both `machine-decision-*` frames.
+
+In the isolated decision, change only the context returned by one read. The price is $200 per two parts with annual demand of 1,000. At 100, check the per-part saving and the absence of an annual claim. Choose **Show 1,000**. Compare the saving to the stored 1,000-part estimate at both widths. Inspect `annual-before-320` and `annual-matched-*`. Remove the override and reload the original $12.40 per two.
+
+Review that supplier price at 320 pixels and save the order for 100 parts. At 320 and 1280 pixels change quantities before signing. Expect approval and note saving to stay disabled. Restore the order and compare the note, quantity, source, $6.20 unit price, lot and $620.00 total with the saved record. Approve at 1280 pixels. Reopen the signed result at both widths. Check `approval-guard-*`, `approval-restored-*`, `approval-order-*`, `approval-route-*` and `approval-signed-*`. The route must show the entire selected name and respond to keyboard focus. Keep the long multilingual fields for pull requests and ordinary catalog names and notes for the main push.
+
+In `catalog-pricing.mjs` the board uses synthetic rows linked to the disposable decision. Compare the line amounts, totals and approval warnings at both widths. Open the saved decision on mobile and the print summary on desktop. Inspect the `catalog-*` frames. Check the database-backed catalog tests separately for imported prices and parent lots.
 
 ### Check an uneven range
 

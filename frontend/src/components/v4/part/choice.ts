@@ -81,6 +81,7 @@ export function decisionBody(gov: CostDecisionGovernance | null | undefined, opt
   const outcome = { disposition: option.kind, note };
   if (isRecordedOption(gov, option, q)) return outcome;
   if (option.kind === "supplier") {
+    if (option.off) throw new Error("Check the current supplier price before recording this choice.");
     const price = option.cost == null && option.priceSource == null ? null : { usd_each: option.cost, source: option.priceSource ?? null };
     return { ...outcome, quantity: q, expected_supplier: supplierTermsSeen(price) };
   }

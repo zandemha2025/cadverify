@@ -8,9 +8,18 @@ import {
   isCostDisposition,
   inhouseDispositionError,
   costDispositionBasisLabel,
+  recordedSupplierPrice,
   isBuyOutcome,
 } from "./cost-disposition.ts";
 import type { CostReport, CostEstimate } from "./api";
+
+test("a supplier outcome includes the saved lot and order when both were recorded", () => {
+  const terms = { usd_each: 1.0000001, price_source: "parts_list" as const,
+    lot: { price_usd: 1000.0001, per: 1000 }, order_usd: "10000001.00" };
+  assert.equal(recordedSupplierPrice(terms), "$1.0000001 each · parts list · $1,000.0001 per 1,000 · $10,000,001.00 total");
+  assert.equal(recordedSupplierPrice({ ...terms, lot: undefined }), "$1.0000001 each · parts list");
+  assert.equal(recordedSupplierPrice({ ...terms, order_usd: "1e7" }), "$1.0000001 each · parts list · $1,000.0001 per 1,000");
+});
 
 test("disposition keys and labels stay exact", () => {
   assert.equal(COST_DISPOSITION_NOTE_MAX_LENGTH, 1000);
@@ -30,12 +39,16 @@ test("keep buying from our supplier is a buy outcome with no route of ScaleCAD's
   assert.equal(isBuyOutcome("inhouse"), false);
   const basis = { supplier: true, quantity: 800, usd_each: 89.82, price_source: "parts_list" } as never;
   assert.equal(costDispositionBasisLabel(basis), "From your supplier · $89.82 each · parts list · qty 800");
+  assert.equal(costDispositionBasisLabel({ supplier: true, quantity: 20_000, usd_each: 0.014513, price_source: "you" } as never),
+    "From your supplier · $0.014513 each · entered manually · qty 20,000");
   for (const [amount, price] of [[0.004, "$0.004"], [0.025, "$0.025"], [0.000001, "$0.000001"]] as const) {
     const saved = { supplier: true, quantity: 100000, usd_each: amount };
     assert.equal(costDispositionBasisLabel({ ...saved, price_source: "you" } as never),
       `From your supplier · ${price} each · entered manually · qty 100,000`);
-    assert.equal(costDispositionBasisLabel(saved as never), `From your supplier · ${price} each · qty 100,000`);
+    assert.equal(costDispositionBasisLabel(saved as never), `From your supplier · ${price} each · source not recorded · qty 100,000`);
   }
+  assert.equal(recordedSupplierPrice({ usd_each: 0.0000015, price_source: "parts_list" }),
+    "$0.0000015 each · parts list");
   assert.equal(costDispositionBasisLabel({ supplier: true, quantity: null, usd_each: null } as never), "From your supplier · no price entered");
 });
 

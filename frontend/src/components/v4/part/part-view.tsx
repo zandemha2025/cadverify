@@ -260,6 +260,9 @@ export function PartView({
         showPartAnswer(current ? onAnswerFocus : undefined);
       }
     }
+    if (l === "decide" && window.matchMedia("(max-width:900px)").matches) {
+      showPartAnswer();
+    }
     if (l === "cost" && window.matchMedia("(max-width:900px)").matches) {
       // The chart follows the part on small screens. Take the visitor straight to its order sizes.
       requestAnimationFrame(() => {
@@ -450,7 +453,7 @@ export function PartView({
   return (
     <PartProvider value={value}>
       <FixProvider value={fx.value}>
-      <main className={cx("world pv", lens === "cost" && !costOff && !interrupted && !!data.cost && qs.length > 0 && "price-view")} aria-label={data.fileName}>
+      <main className={cx("world pv", lens === "decide" && !fixOn && !bodiesOn && "decision-view", lens === "cost" && !costOff && !interrupted && !!data.cost && qs.length > 0 && "price-view")} aria-label={data.fileName}>
         <section className={cx("stage", showNo3d && "flat", lens === "make" && !fixOn && "process-view")} aria-label="The part">
           <div className="floor" />
           <div className="hud">
@@ -669,6 +672,15 @@ export function PartView({
         </section>
         {fixOn ? <FixStage has3d={has3d} part="key" /> : null}
 
+        <nav className="dial" aria-label="Questions about this part">
+          <span className="ind" style={{ transform: `translateX(calc(${li * 100}% * var(--dial-direction, 1)))` }} aria-hidden="true" />
+          {LENSES.map(([k, label, sub]) => (
+            <button key={k} type="button" className={cx(k === lens && !bodiesOn && "on")} aria-pressed={k === lens && !bodiesOn} onClick={() => pickLens(k)}>
+              {label}
+              <small>{sub}</small>
+            </button>
+          ))}
+        </nav>
         <aside className="sheet" aria-label="The answer" tabIndex={-1} onFocusCapture={revealField}>
           {/* Switching questions about this part must not discard its unsaved requirements. */}
           <div key={data.key ?? data.fileName} style={{ display: lens === "use" && !fixOn && !bodiesOn ? "contents" : "none" }}>
@@ -698,15 +710,6 @@ export function PartView({
           {fixOn || bodiesOn ? null : <AskDock />}
         </aside>
 
-        <nav className="dial" aria-label="Questions about this part">
-          <span className="ind" style={{ transform: `translateX(calc(${li * 100}% * var(--dial-direction, 1)))` }} aria-hidden="true" />
-          {LENSES.map(([k, label, sub]) => (
-            <button key={k} type="button" className={cx(k === lens && !bodiesOn && "on")} aria-pressed={k === lens && !bodiesOn} onClick={() => pickLens(k)}>
-              {label}
-              <small>{sub}</small>
-            </button>
-          ))}
-        </nav>
         {overlay}
         {fx.value.ask ? <AskDialog file={file} /> : null}
       </main>

@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import * as binding from "../../../lib/workspace-binding.ts";
 import * as recovery from "../../../lib/api-recovery.ts";
+import * as standing from "../records/standing.ts";
 import * as review from "../../../lib/decision-review.ts";
 import * as outcome from "../fix/repair-outcome.ts";
 import * as jobs from "./kept-job-model.ts";
@@ -45,6 +46,7 @@ function session(reply: (url: string, init: RequestInit) => Response) {
     "@/lib/api-base": { API_BASE: "/api/proxy" },
     "@/lib/api-recovery": recovery,
     "../../../lib/decision-review.ts": review,
+    "./standing": standing,
     "../fix/repair-outcome": outcome,
     "./kept-job-model": jobs,
     "../work/work-bar": {
@@ -217,4 +219,23 @@ test("Records sends the version that was read and surfaces a conflicting decisio
     ["/api/proxy/cost-decisions/one/approve", "DELETE", { expected_review: stamp }],
   ]);
   s.assertBound();
+});
+
+test("a changed supplier price invalidates only the affected cached approvals", async () => {
+  const s = session(url => Response.json({
+    id: url.split("/").at(-1), mesh_hash: url.endsWith("unrelated") ? "other" : "piece",
+    approval_status: "approved", user_disposition: "supplier",
+    disposition_basis: { supplier: true, quantity: 50, usd_each: 0.014513, price_source: "parts_list" },
+  }));
+  const ids = ["one", "two", "unrelated"];
+  s.records.useRecords(ids);
+  await new Promise(resolve => setImmediate(resolve));
+  s.records.rememberSupplierPrice("piece", { usd_each: 0.014513, source: "you" });
+  const rows = s.records.useRecords(ids);
+  assert.deepEqual(Array.from(rows, row => !!row.detail?.supplier_basis_changed), [true, true, false]);
+  assert.equal(rows[0].detail?.disposition_basis?.price_source, "parts_list");
+  s.records.rememberSupplierPrice("piece", { usd_each: 0.014513, source: "parts_list" });
+  assert.equal(s.records.useRecords(ids)[0].detail?.supplier_basis_changed, false);
+  s.records.rememberSupplierPrice("piece", null);
+  assert.equal(s.records.useRecords(ids)[0].detail?.supplier_basis_changed, true);
 });

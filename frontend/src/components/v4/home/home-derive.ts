@@ -371,7 +371,7 @@ export function recentRows(records: RecordRow[] | null, now: Date = new Date(), 
       return { id: r.id, file: r.label || r.filename, sub: "Price quarantined · recheck required", time: shortWhen(r.created_at, now), href: R.record(r.id) };
     }
     const way = r.make_now_process ? wayName(r.make_now_process) : "No price";
-    const state = r.is_stale ? "out of date" : r.supplier_basis_changed ? "supplier terms changed" : r.user_disposition_label
+    const state = priorStatus(r) ? "out of date" : r.supplier_basis_changed ? "supplier terms changed" : r.user_disposition_label
       ? `decided: ${r.user_disposition_label.toLowerCase()}`
       : r.approval_status === "approved"
         ? "approved"

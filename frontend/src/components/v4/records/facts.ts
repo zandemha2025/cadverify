@@ -230,6 +230,10 @@ export type RecordStatus = { label: string; tone: Tone };
 
 export { priceHeld };
 
+export function outOfDate(record: Standing): boolean {
+  return !!approvalWarning(record);
+}
+
 export function statusOf(r: RecordStanding): RecordStatus {
   const prior = approvalWarning(r);
   if (prior) return { label: prior, tone: "warn" };

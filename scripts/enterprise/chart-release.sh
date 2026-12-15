@@ -27,7 +27,7 @@ draw() {
     done
 }
 
-draw Release release NoReleaseWithoutReview Broken RetireLink CheckArchive
+draw Release release NoReleaseWithoutReview Broken CheckTerms RetireLink CheckArchive
 draw NamedRelease named NamedCurrentOnly CheckIdentity CheckAgain CheckDuplicate CheckTarget CheckSlot
 draw ReleaseAuthority authority IndependentAndCurrent CheckReviewer CheckIssuer CheckCurrent CheckEvidence CheckPractice CheckSeen CheckGrant CheckRoute CheckExpiry CheckBinding
 draw Fabrication fabrication ExactAssemblyOnly CheckGrade CheckAssembly CheckManifest CheckBreakdown CheckAmount CheckOperations CheckFresh

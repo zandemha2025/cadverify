@@ -98,10 +98,16 @@
       {% set basis = governance.get('disposition_basis') %}
       &middot; <strong>Outcome basis:</strong>
       {% if basis.get('supplier') %}
-        {% if basis.get('quantity') %}{{ basis.quantity }} part{% if basis.quantity != 1 %}s{% endif %} &middot; {% else %}Quantity not recorded &middot; {% endif %}
+        {% if basis.get('quantity') %}{{ basis.quantity | format_number }} part{% if basis.quantity != 1 %}s{% endif %} &middot; {% else %}Quantity not recorded &middot; {% endif %}
         {% if basis.get('usd_each') is not none %}
-          {{ basis.usd_each | format_money(unit=true) }} each
+          {% if basis.get('lot') %}
+            {{ basis.lot.price_usd | quoted_dollars }} per {{ basis.lot.per | format_number }} &middot;
+          {% endif %}
+          {{ basis.usd_each | quoted_dollars }} each
           {% if basis.get('price_source') == 'parts_list' %} &middot; parts list{% elif basis.get('price_source') == 'you' %} &middot; entered manually{% endif %}
+          {% if basis.get('lot') and basis.get('order_usd') %}
+            &middot; <strong>Order total</strong> {{ basis.order_usd | quoted_dollars }}
+          {% endif %}
         {% else %}No price entered{% endif %}
       {% else %}
         {{ basis.get('process') | process_name }} / {{ basis.get('material') | pdf_text }} / quantity {{ basis.get('quantity') }}

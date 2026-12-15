@@ -665,7 +665,7 @@ export interface PackagePreviewItem {
   material: string | null;
   quantity: number | null;
   process?: string | null;
-  quantity_source: "package" | "outside_route" | "yearly_volume" | "run" | "record" | null;
+  quantity_source: "package" | "supplier_order" | "outside_route" | "yearly_volume" | "run" | "record" | null;
   yearly_volume: number | null;
   specs: string[];
   /** Our price and the engine's pick at that quantity, for the buyer (null when that quantity wasn't priced). */

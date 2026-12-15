@@ -11,8 +11,9 @@
  */
 import * as React from "react";
 import Link from "next/link";
-import { unitDollars } from "../measurements";
 import { R } from "../routes";
+import { unitDollars } from "../measurements";
+import { rowSignoffLine } from "./row-specs";
 import { Empty, Loading } from "../ui";
 import { errorText } from "./common";
 import { fetchBoard } from "./catalog-api";
@@ -21,6 +22,9 @@ import { useUnits } from "../units/use-units";
 import { inText } from "../units/units";
 import {
   answerText,
+  catalogSaving,
+  listPriceWarning,
+  positivePrice,
   machinesText,
   money,
   procName,
@@ -47,18 +51,26 @@ const qty = (n: number) => n.toLocaleString("en-US");
 
 /** Part number and description first (what a plant manager knows the part by), the file under them. */
 function Who({ r }: { r: BoardRow }) {
+  const warning = listPriceWarning(r);
+  const signoff = rowSignoffLine(r);
   const head = [r.part_number, r.description].filter(Boolean).join(" · ");
   return (
     <td>
       {head || rowName(r)}
       {head ? <small>{rowName(r)}</small> : null}
+      {warning ? <small>{warning}</small> : null}
+      {signoff?.tone === "warn" ? <small>{signoff.text}</small> : null}
     </td>
   );
 }
 
+function unitPrice(r: BoardRow, price: number | null | undefined): string {
+  return !r.price_withheld && positivePrice(price) ? unitDollars(price) : "—";
+}
+
 function priceSource(r: BoardRow): string {
   const b = r.buy;
-  if (!b) return "";
+  if (r.price_withheld || !b || !positivePrice(b.unit_cost_usd)) return "";
   if (b.source === "you") return "your price";
   if (b.source === "parts_list") return "parts list";
   return b.process ? `${procName(b.process).toLowerCase()} outside, model` : "model";
@@ -105,7 +117,6 @@ export function CatalogSummary({ batchId }: { batchId: string }) {
   const newMachine = by("new_machine");
   const undecided = rows.filter((r) => ["cant_make", "not_checked", "not_sorted", "checking"].includes(r.bucket));
   const machines = board.machines.map((m) => (m.count && m.count > 1 ? `${m.count} × ${m.name}` : m.name)).join(", ");
-  const saving = (r: BoardRow) => (r.saving ? money(r.saving.total) : "—");
   return (
     <main className="cp" aria-label="Catalog run summary">
       <div className="cp-bar cp-noprint">
@@ -169,13 +180,13 @@ export function CatalogSummary({ batchId }: { batchId: string }) {
                       {r.route?.machine ?? procName(r.route?.process)}
                       <small>{r.material.name ?? ""}</small>
                     </td>
-                    <td className="r num">{unitDollars(r.make?.unit_cost_usd ?? r.unit_cost_usd)}</td>
+                    <td className="r num">{unitPrice(r, r.make?.unit_cost_usd ?? r.unit_cost_usd)}</td>
                     <td className="r num">
-                      {r.buy ? unitDollars(r.buy.unit_cost_usd) : "—"}
+                      {unitPrice(r, r.buy?.unit_cost_usd)}
                       {r.buy ? <small>{priceSource(r)}</small> : null}
-                      {r.buy && r.make && r.buy.unit_cost_usd < r.make.unit_cost_usd ? <small>a tie: inside the make estimate’s range</small> : null}
+                      {r.tie ? <small>Tie with no saving</small> : null}
                     </td>
-                    <td className="r num">{saving(r)}</td>
+                    <td className="r num">{money(catalogSaving(r)?.total)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -207,8 +218,8 @@ export function CatalogSummary({ batchId }: { batchId: string }) {
                     <Who r={r} />
                     <td className="r num">{qty(r.quantity)}</td>
                     <td className="r num">
-                      {unitDollars(r.buy?.unit_cost_usd ?? r.unit_cost_usd)}
-                      <small>{priceSource(r) || (r.route?.process ? `${procName(r.route.process).toLowerCase()}, model` : "")}</small>
+                      {unitPrice(r, r.buy?.unit_cost_usd ?? r.unit_cost_usd)}
+                      <small>{priceSource(r) || (!r.price_withheld && positivePrice(r.unit_cost_usd) && r.route?.process ? `${procName(r.route.process).toLowerCase()}, model` : "")}</small>
                     </td>
                     <td>{r.reason ? inText(r.reason, unit) : "—"}</td>
                   </tr>

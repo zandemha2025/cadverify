@@ -39,7 +39,7 @@ import {
 } from "./api";
 import { normalizeSpecs, specLines } from "../part/specs";
 import { Confirm, FileIcon, Glyph, LoadFailed, NoneYet, NotFound, RecSheet, RecWorld, Skeleton, useToast } from "./common";
-import { groupByPart } from "./facts";
+import { groupByPart, outOfDate } from "./facts";
 import { builtCad, cadNotice, isDraft, mergePreview, omittedCad, previewCad, previewCounts } from "./package-cad";
 import { QTY_FROM, pickerLine } from "./package-words";
 import { num, plural, short, stampUtc } from "./words";
@@ -280,10 +280,10 @@ export function PackagesScreen() {
                 {shown.map((r) => {
                   const on = picked.has(r.id);
                   const line = pickerLine(r, listed.byId.get(r.id));
-                  const flags = r.is_stale ? " · out of date" : "";
+                  const flags = outOfDate(r) ? " · out of date" : "";
                   return (
                     <div className={cx("pkrow", on && "on")} key={r.id}>
-                      <button type="button" className="pkbtn" role="checkbox" aria-checked={on} aria-label={`Include ${r.filename}, ${line.what}, #${short(r.id)}`} onClick={() => toggle(r.id)}>
+                      <button type="button" className="pkbtn" role="checkbox" aria-checked={on} aria-label={`Include ${r.filename}, ${line.what}${flags}, #${short(r.id)}`} onClick={() => toggle(r.id)}>
                         <span className="box" aria-hidden="true" />
                         <span className="th" aria-hidden="true">
                           <Glyph size={20} />
@@ -447,7 +447,7 @@ function Builder({
   ].filter(Boolean) : [];
   const noQty = chosen.filter((r) => !qtyOf(r.id).trim()).length;
   const notApproved = chosen.filter((r) => r.approval_status !== "approved").length;
-  const stale = chosen.filter((r) => r.is_stale).length;
+  const stale = chosen.filter(outOfDate).length;
 
   const build = async () => {
     if (off) return;

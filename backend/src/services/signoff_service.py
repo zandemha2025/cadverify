@@ -119,15 +119,18 @@ def signoff_view(gov: dict, names: dict) -> Optional[dict]:
     }
 
 
-def supplier_basis_matches(basis: object, quantity: int, current_price: Optional[dict]) -> bool:
+def supplier_basis_matches(basis: object, quantity: int | None, current_price: Optional[dict]) -> bool:
     """An unpriced choice can still match, but a missing basis cannot prove a match."""
     if not isinstance(basis, dict) or basis.get("supplier") is not True:
         return False
-    if type(basis.get("quantity")) is not int or basis["quantity"] != quantity or quantity <= 0:
+    if (type(quantity) is not int or quantity <= 0 or type(basis.get("quantity")) is not int
+            or basis["quantity"] != quantity):
         return False
     amount, source = basis.get("usd_each"), basis.get("price_source")
     if current_price is None:
         return amount is None and source is None and "usd_each" in basis and "price_source" in basis
+    if not isinstance(current_price, dict):
+        return False
     for value in (amount, current_price.get("usd_each")):
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) or value <= 0:
             return False

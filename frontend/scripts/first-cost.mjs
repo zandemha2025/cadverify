@@ -1097,8 +1097,10 @@ async function checkTypedPrice({ page, base, metal, proof, frame, fits, visit })
     await form.waitFor({ state: "hidden" });
     assert.equal(writes, 0);
     for (const [width, amount, parts, each, label] of [
-      [1440, 1.005, 7, 0.14357142857142857, "$1.005 per 7 ($0.143571 each)"],
+      [1440, 1.005, 7, 0.14357142857142857, "$1.005 per 7 (about $0.143571 each)"],
       [320, 0.004, 1, 0.004, "$0.004 each"],
+      // Restore the real lot through the editor before the machine and approval checks.
+      [1280, 12.4, 2, 6.2, "$12.40 per 2 ($6.20 each)"],
     ]) {
       await page.setViewportSize({ width, height: width === 320 ? 765 : 900 });
       await openAmount(savedAmount, savedCount);

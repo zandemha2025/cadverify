@@ -5,21 +5,21 @@ description: Check ScaleCAD review authority, named delivery and anonymous relea
 
 # Verify supplier access
 
-Use disposable local data. Keep invitation IDs, cookies and public links out of retained screenshots. These checks confer no authority to contact a supplier or publish a package.
+Use disposable data on a hosted runner. Keep invitation IDs, cookies and public links out of retained screenshots. These checks confer no authority to contact a supplier or publish a package.
 
 ## Reproduce
 
 1. At the repository root run `scripts/enterprise/prove.sh`. It checks the digest of TLC 1.7.4. Set `TLA2TOOLS` to an offline copy or use the default Java 11+, curl and shasum setup.
-2. In the printed evidence directory, read `fixed.log`, `named.log` and `authority.log`. Require no errors and an empty queue in all three. Each of eighteen broken configurations must violate its own invariant.
+2. In the printed evidence directory, read `fixed.log`, `named.log` and `authority.log`. Require no errors and an empty queue in all three. Each of the nineteen broken configurations for those three models must violate its own invariant.
 3. Set `PROOF` to that directory. Generate the charts with PStack statechart.
 
 ```sh
 cd "$PROOF"
-for cfg in Release Broken RetireLink CheckArchive NamedRelease CheckIdentity CheckAgain CheckDuplicate CheckTarget CheckSlot \
+for cfg in Release Broken CheckTerms RetireLink CheckArchive NamedRelease CheckIdentity CheckAgain CheckDuplicate CheckTarget CheckSlot \
   ReleaseAuthority CheckReviewer CheckIssuer CheckCurrent CheckEvidence CheckPractice CheckSeen CheckGrant CheckRoute CheckExpiry CheckBinding
 do
   case "$cfg" in
-    Release|Broken|RetireLink|CheckArchive) model=Release; view=release ;;
+    Release|Broken|CheckTerms|RetireLink|CheckArchive) model=Release; view=release ;;
     NamedRelease|CheckIdentity|CheckAgain|CheckDuplicate|CheckTarget|CheckSlot) model=NamedRelease; view=named ;;
     *) model=ReleaseAuthority; view=authority ;;
   esac
@@ -42,19 +42,24 @@ git diff b3b6466c8abf0f67e94be62076943848da2cec99 -- \
   backend/src/costing/{price_scope,route_scope}.py \
   backend/src/services/{supplier_inbox,supplier_links,rfq_package_service,share_links,share_service,quote_back}.py \
   backend/src/services/{release_programs,tenant_controls,part_context_service,part_signature_service}.py \
+  backend/src/services/{cost_decision_service,signoff_service}.py \
+  scripts/enterprise/{Release.tla,Release.cfg,release-view.mjs,prove.sh,chart-release.sh,verify.sh,check_release_guard.py} \
   backend/src/services/{usage_access,usage_service,usage_reviews,quality}.py backend/src/jobs/release_tasks.py
 ```
 
 ### Release
 
-`NoReleaseWithoutReview` covers one package, one short ID and the buyer archive. Review eligibility may change during archive preparation. The active program rule remains stable under the transaction lock. A fresh ID starts a separate run.
+`NoReleaseWithoutReview` covers one package, one short ID and the buyer archive. Review eligibility and agreement with the signed supplier terms may change independently during archive preparation. The active program rule remains stable under the transaction lock. A fresh ID starts a separate run.
 
 | Step | Implementation |
 | --- | --- |
 | Init, ReviewChanges | `rfq_package_service.create_package` freezes the build. `releasable` checks current approvals, dates, instructions and controlled hashes. |
+| TermsChange | `rfq_package_service._terms_match` calls `signoff_service.supplier_basis_matches` at build and release. For a supplier outcome the signed quantity, price and source must match. An absent price requires an explicit unpriced choice. |
 | Share, Revoke, ReadLink | `supplier_links.create_package_link`, `revoke_package_link` and `_public_package` gate detail, ZIP and CAD. |
 | Protect, RollBack | `tenant_controls.change` and `release_programs.retire_links` close affected IDs. Removing rules leaves those IDs closed. |
 | StartArchive, FinishArchive, WithholdArchive | `api.rfq_packages.download_rfq_package` repeats ownership and review checks after rendering. |
+
+The terms check is one Boolean. Verify lot arithmetic separately in `test_supplier_decision_basis.py`. Equivalent units from the same source leave the original signed lot intact. Compare internal and supplier copies in `test_cost_pdf_unicode.py`. Exercise a price change during buyer and public archive generation in `test_rfq_release_pg.py`.
 
 ### NamedRelease
 
@@ -99,6 +104,7 @@ In an isolated archive disable one guard at a time. Require the indicated test t
 | Configuration | Shortest trace | Code change and regression |
 | --- | --- | --- |
 | Broken | Draft, share | Remove `require_release` from `create_package_link`. `test_draft_and_live_review_gate_every_supplier_download` gets 200. |
+| CheckTerms | Terms change, share | Skip the supplier basis check. `test_only_the_signed_supplier_order_can_leave_the_workspace` must catch a successful share of the wrong quantity. |
 | RetireLink | Share, protect, roll back, read | Omit `retire_links` on profile change. `test_program_activation_closes_affected_anonymous_links_even_after_rollback` finds no retirement. |
 | CheckArchive | Render, lapse, release | Omit the buyer's second check. `test_approval_withdrawn_during_zip_preparation_holds_even_completed_archive[buyer]` gets 200. |
 | CheckIdentity | Forward, open | Remove recipient equality in `authorize`. `test_named_access_and_independent_revisions` gets 200. |
@@ -123,4 +129,4 @@ As a separate HTTP control, omit the last `_public_package` call in `package_zip
 
 After authorization, rfq_package_service.py checks each requested source. supplier_links.py also serves individual files. Exercise both paths with `backend/tests/test_rfq_cad_limits.py`. The package can omit a missing or changed file even when a preview showed it was available. Read the resulting ZIP and its manifest. The review model says nothing about file integrity, file size or CAD consent.
 
-`scripts/enterprise/verify.sh` runs check_release_guard.py on a disposable copy. It removes the require_release call from create_package_link. The HTTP test must fail at 200 versus 409 on the draft link, then pass on the intact source. Read control.log and api.log together.
+On a disposable runner, `verify.sh` runs `check_release_guard.py`. It disables the draft check, supplier terms check and buyer ZIP recheck one at a time in a temporary copy. Each HTTP test must detect a 200 response where it requires 409. Read `control.log` and require a passing run on the intact source in `api.log`.
