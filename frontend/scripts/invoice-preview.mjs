@@ -59,6 +59,9 @@ export async function checkInvoicePreview({ page, base, metal, proof, frame, sel
       checkInvoiceRows(preview.rows, metal.hash);
       assert.deepEqual(preview.rows.map(row => row.line), lines);
       await checkSource(dialog, center, unobstructed);
+      const reason = "the file has a column named “Invoice”";
+      assert.equal(preview.mapping.source_guess, reason);
+      await dialog.getByText("We suggested this because " + reason, { exact: false }).waitFor();
       assert(await dialog.locator(".db").evaluate(el => el.scrollWidth <= el.clientWidth + 1), "Invoice mapping overflows");
       await dialog.getByRole("group", { name: "Cost is" }).getByRole("button", { name: "Whole quantity", pressed: true }).waitFor();
       await frame("invoice-source-" + width);

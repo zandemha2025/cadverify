@@ -82,7 +82,7 @@ export type Mapping = {
   test: boolean;
   /** What the file's numbers are (op-18): what we paid a supplier, or what it cost us to make. A row's Kind wins. */
   source?: "made" | "bought";
-  /** Why ScaleCAD guessed it ("it has a Vendor column"), until the person chooses. */
+  /** The matching column explains the suggestion until the buyer chooses. */
   source_guess?: string | null;
 };
 
