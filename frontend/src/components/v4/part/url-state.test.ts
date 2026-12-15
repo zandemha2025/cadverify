@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readPartPrice } from "./checked-record.ts";
-import { openingRecord, partSearch } from "./url-state.ts";
+import { openingRecord, openingView, partSearch, partViewHref } from "./url-state.ts";
 
 test("a browser return opens the repriced order even when another record is newest", async () => {
   const search = partSearch("?record=ORDER25", { lens: "cost", q: 25, qs: [1, 25, 100] });
@@ -31,4 +31,33 @@ test("the lens and the priced quantity go in the URL, and nothing else changes",
 test("a quantity the record didn't price isn't written (it would read as a request on reopen)", () => {
   assert.equal(partSearch("?qty=250", { lens: "cost", q: 250, qs: [10, 100] }), "?lens=cost");
   assert.equal(partSearch("", { lens: "make", q: 10, qs: [] }), "?lens=make", "an analysis-only part keeps its lens");
+});
+
+test("the price behind an answer opens its own record, order size and grade", () => {
+  const grade = { process: "cnc_3axis", material: "6061 + T6/α" };
+  const url = new URL(partViewHref("a/b", "ORDER+1", "cost", 10_000, grade), "https://example.test");
+  assert.equal(url.pathname, "/app/part/a%2Fb");
+  assert.equal(openingRecord(url.searchParams), "ORDER+1");
+  assert.deepEqual(openingView(url.searchParams), { lens: "cost", qty: 10_000, grade });
+  const specs = new URL(partViewHref("a/b", "ORDER+1", "use", 10_000, grade), url);
+  assert.equal(openingRecord(specs.searchParams), "ORDER+1");
+  assert.deepEqual(openingView(specs.searchParams), { lens: "use", qty: 10_000, grade });
+  assert.equal(partViewHref("part", null, "use", null, null), "/app/part/part?lens=use");
+});
+
+test("a new record or an explicit reset can clear the previous price selection", () => {
+  const search = "?record=ORDER25&qty=25&proc=mjf&material=PA12&method=fdm";
+  const changed = partSearch(search, { lens: "cost", q: 100, qs: [25, 100], grade: null });
+  assert.equal(changed, "?record=ORDER25&qty=100&method=fdm&lens=cost");
+  assert.deepEqual(openingView(new URLSearchParams(changed)), { lens: "cost", qty: 100, grade: null });
+  const grade = { process: "fdm", material: "ABS" };
+  const picked = partSearch(changed, { lens: "cost", q: 100, qs: [25, 100], grade });
+  assert.deepEqual(openingView(new URLSearchParams(picked)), { lens: "cost", qty: 100, grade });
+});
+
+test("links without a complete grade still open their requested view", () => {
+  const open = (search: string) => openingView(new URLSearchParams(search));
+  assert.deepEqual(open("?qty=25&proc=mjf"), { lens: "cost", qty: 25, grade: null });
+  assert.deepEqual(open("?lens=shop&qty=25"), { lens: "shop", qty: 25, grade: null });
+  assert.deepEqual(open("?lens=bogus&qty=-3"), { lens: "make", qty: null, grade: null });
 });

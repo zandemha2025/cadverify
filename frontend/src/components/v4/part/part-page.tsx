@@ -30,21 +30,19 @@ import { PartView, showPartAnswer, type MeshSource } from "./part-view";
 import { ProgressPanel } from "./progress";
 import { busyView } from "./busy-state";
 import { PartUrlSync } from "./url-sync";
-import { openingRecord } from "./url-state";
+import { openingRecord, openingView, type PartDestination } from "./url-state";
 import { OutOfChecks } from "./blocked";
 import { liveMesh } from "./check-page";
 import { SampleFlow } from "../home/sample-result";
 import { FirstRun } from "../onboard/first-run-overlay";
 import { OrientPanel } from "../orient/panel";
 import { matOf, orientationParam, recordOf } from "../orient/orient";
-import type { Lens } from "./ctx";
 import { R } from "../routes";
 import { PartUses, PriceAccess } from "../decisions/part-uses";
 import { Failed, Loading } from "../ui";
 import { isQuotaErrorMessage } from "@/lib/api-recovery";
 import "./part.css";
 
-const LENS_KEYS: Lens[] = ["make", "cost", "use", "shop", "decide"];
 const MATERIAL_WORD: Record<string, string> = { polymer: "plastic", aluminum: "aluminum", steel: "steel", stainless: "stainless steel", titanium: "titanium" };
 
 // Mount inside PriceAccess. A pending or refused record has no answer to
@@ -81,8 +79,7 @@ export function PartPage({ partKey }: { partKey: string }) {
   const [meshTick, setMeshTick] = React.useState(0);
   const [drop, setDrop] = React.useState<{ url: string | null; faceHash: string | null; faceSpace: "analysis" | "preview"; error: string | null; loading: boolean } | null>(null);
   const [dropped, setDropped] = React.useState<File | null>(null);
-  const [lens, setLens] = React.useState<Lens | null>(null);
-  const [askedQty, setAskedQty] = React.useState<number | null>(null);
+  const [destination, setDestination] = React.useState<PartDestination | null>(null);
   const [quotaClosed, setQuotaClosed] = React.useState(false);
   const [reload, setReload] = React.useState(0);
   const recheckSummaryPending = React.useRef<string | null>(null);
@@ -99,15 +96,10 @@ export function PartPage({ partKey }: { partKey: string }) {
     if (session && session.status !== "running") markCheckOpened(session.id);
   }, [session?.id, session?.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ?lens= opens a lens; ?qty=N (from a program's "Price at N") opens Cost at that quantity.
+  // Search can open another price on this very record without remounting the page.
   React.useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const l = params.get("lens") as Lens | null;
-    const n = Number(params.get("qty"));
-    const qty = Number.isFinite(n) && n >= 1 ? Math.round(n) : null;
-    setAskedQty(qty);
-    setLens(l && LENS_KEYS.includes(l) ? l : qty ? "cost" : "make");
-  }, []);
+    setDestination(openingView(query));
+  }, [query]);
 
   // The page keeps the arrival across Retry. History gets a new page without that claim.
   const arrival = React.useRef<AnswerArrival | null | undefined>(undefined);
@@ -260,11 +252,11 @@ export function PartPage({ partKey }: { partKey: string }) {
       // then shown: the page, the problem costs and the fix savings all move to it.
       const requested = opts?.qty;
       const qty = requested != null ? withQuantity(data?.cost?.quantities ?? [], requested) : null;
-      const openPrice = () => {
-        if (requested == null) return;
-        setLens("cost");
-        setAskedQty(requested);
-      };
+      // A new estimate can use a different material. Keep the order and view, not the old grade.
+      const current = openingView(new URLSearchParams(window.location.search));
+      const openPrice = () => setDestination(requested == null
+        ? { ...current, grade: null }
+        : { lens: "cost", qty: requested, grade: null });
       if (file && !(qty && kept === true)) {
         setQuotaClosed(false);
         showRecord(null);
@@ -289,7 +281,7 @@ export function PartPage({ partKey }: { partKey: string }) {
       const before = data?.cost ?? null;
       // An unchanged estimate can return a record already on the page.
       const knownIds = new Set((saved?.decisions ?? []).map((d) => d.id));
-      const pageQty = opts?.qty ?? askedQty ?? openingQty(quantitiesOf(before), saved?.context?.resolved_annual_volume ?? saved?.context?.annual_volume ?? null);
+      const pageQty = opts?.qty ?? current.qty ?? openingQty(quantitiesOf(before), saved?.context?.resolved_annual_volume ?? saved?.context?.annual_volume ?? null);
       setStored({ s: "running", what });
       // The button that started it says so where it was pressed (the toast sits by the 3D view).
       const startedAt = Date.now();
@@ -322,10 +314,10 @@ export function PartPage({ partKey }: { partKey: string }) {
           setStored({ s: "error", msg, detail: err?.detail ?? null, limit: !!err?.limit });
         });
     },
-    [file, kept, storedRunning, partKey, saved?.machines, saved?.decisions, saved?.context, showRecord, activeCheck, session?.sample, data?.cost, askedQty, shownOrientation],
+    [file, kept, storedRunning, partKey, saved?.machines, saved?.decisions, saved?.context, showRecord, activeCheck, session?.sample, data?.cost, shownOrientation],
   );
 
-  if (!lens) return null;
+  if (!destination) return null;
   if (!data) {
     if (state === "error")
       return (
@@ -433,9 +425,7 @@ export function PartPage({ partKey }: { partKey: string }) {
       session={activeCheck}
       onAnswerFocus={reportOpen}
       mesh={mesh}
-      initialLens={lens}
-      onLensChange={setLens}
-      initialQty={askedQty}
+      destination={destination}
       revisions={revisions}
       canRecheck={!!file || kept === true}
       onRecheck={recheck}

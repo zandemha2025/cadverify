@@ -34,13 +34,15 @@ export type PaletteItem = {
   answer?: { text: string; source: string };
 };
 
+type CurrentPart = { label: string; href: string; specsHref: string };
+
 type Ctx = {
   open: boolean;
   setOpen: (v: boolean) => void;
   extra: PaletteItem[];
   setExtra: (owner: string, items: PaletteItem[]) => void;
-  currentPart: { label: string; href: string } | null;
-  setCurrentPart: (p: { label: string; href: string } | null) => void;
+  currentPart: CurrentPart | null;
+  setCurrentPart: (p: CurrentPart | null) => void;
 };
 
 const PaletteContext = React.createContext<Ctx | null>(null);
@@ -48,7 +50,7 @@ const PaletteContext = React.createContext<Ctx | null>(null);
 export function PaletteProvider({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = React.useState(false);
   const [owned, setOwned] = React.useState<Record<string, PaletteItem[]>>({});
-  const [currentPart, setCurrentPart] = React.useState<{ label: string; href: string } | null>(null);
+  const [currentPart, setCurrentPart] = React.useState<CurrentPart | null>(null);
   const setExtra = React.useCallback((owner: string, items: PaletteItem[]) => {
     setOwned((o) => ({ ...o, [owner]: items }));
   }, []);
@@ -191,7 +193,7 @@ export function Palette({ onPickFile, onShortcuts, singleKeys, checkBlocked = nu
           group: "Go to",
           label: "Specs",
           sub: `Finish, inspection, certifications and tolerance of ${currentPart.label}`,
-          href: `${currentPart.href.split("?")[0]}?lens=use`,
+          href: currentPart.specsHref,
           words: "spec specs requirements finish anodize ra roughness heat treatment inspection fai first article as9102 cmm certification certifications as9100 iso 9001 nadcap itar tolerance tolerances iso 2768",
         }]
       : []),
