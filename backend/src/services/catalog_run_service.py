@@ -1286,10 +1286,13 @@ def body_rows(
     parent_meta = parent_meta or {}
     base = int(parent_meta.get("quantity") or default_quantity)
     kind = entry.get("kind")
+    # The list names the whole file. Each body needs a price for its own geometry.
+    body_meta = {k: v for k, v in parent_meta.items()
+                 if k not in ("row", "current_price_usd", "current_price", "current_price_lot")}
     out: list[dict] = []
     for d in entry.get("designs") or []:
         copies = max(1, int(d.get("copies") or 1))
-        meta = {**parent_meta, "quantity": base * copies}
+        meta = {**body_meta, "quantity": base * copies}
         status = d.get("status")
         error = None
         row_status = "completed"
@@ -1300,6 +1303,8 @@ def body_rows(
         elif status == "not_checked":
             row_status = "skipped"
         decision = decisions.get(d.get("decision_ulid")) if d.get("decision_ulid") else None
+        key = (decision or {}).get("mesh_hash")
+        child_price = (buy_prices or {}).get(key) if key and key != entry.get("parent_mesh_hash") else None
         row = derive_part_row(
             item={"ulid": f"{item.get('ulid')}:{d.get('design')}", "filename": d.get("filename"),
                   "status": row_status, "error_message": error, "duration_ms": None},
@@ -1309,8 +1314,9 @@ def body_rows(
             machines=machines,
             default_quantity=default_quantity,
             governance=governance_of(decision) if (governance_of and decision) else None,
-            buy_price=(buy_prices or {}).get((decision or {}).get("mesh_hash")),
+            buy_price=child_price,
         )
+        row["listed"] = parent_meta.get("row") is not None
         row["quantity_source"] = "list" if parent_meta.get("quantity") else "run"
         if status == "not_checked" and d.get("reason"):
             row["reason"] = d["reason"]

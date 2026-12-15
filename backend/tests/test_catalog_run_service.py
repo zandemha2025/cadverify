@@ -451,8 +451,9 @@ def test_signoff_checks_the_total_quantity_of_repeated_bodies_without_losing_ear
         {"design": 0, "bodies": [1, 2], "copies": 2, "filename": "part.stl", "decision_ulid": d["ulid"]}]}
 
     def signed(**fields):
-        (row,) = cr.body_rows(item=ITEM, entry=entry, parent_meta={"current_price_usd": 0.004}, analyses={},
+        (row,) = cr.body_rows(item=ITEM, entry=entry, parent_meta=None, analyses={},
                               decisions={d["ulid"]: d}, machines=MACHINES, default_quantity=10,
+                              buy_prices={d["mesh_hash"]: {"source": "parts_list", "usd_each": 0.004}},
                               governance_of=lambda _: {**gov, **fields})
         assert row["quantity"] == 20
         return row["signoff"]
@@ -901,3 +902,39 @@ def test_buy_price_needs_a_real_source_and_positive_amount():
         assert cr.current_price(None, {"source": "you", "usd_each": amount}) is None
     for source in (None, "model", "import"):
         assert cr.current_price(None, {"source": source, "usd_each": 40}) is None
+
+def test_a_parent_lot_is_never_a_unit_price_for_each_body():
+    decisions = {
+        key: {**_in_house_decision(_opt(usd, usd * 0.8, 50), qty), "ulid": key, "mesh_hash": key}
+        for key, qty, usd in [("a", 20, 10), ("b", 10, 25)]
+    }
+    entry = {"body_count": 3, "kind": "assembly", "parent_mesh_hash": "file", "designs": [
+        {"design": 0, "bodies": [1, 2], "copies": 2, "filename": "a.stl", "decision_ulid": "a"},
+        {"design": 1, "bodies": [3], "copies": 1, "filename": "b.stl", "decision_ulid": "b"},
+    ]}
+    parent, = cr.read_parts_list("file,qty,price,per\nbracket.step,10,1000,10\n")
+    lot = {"source": "parts_list", "price_usd": 1000, "per": 10, "usd_each": 100}
+
+    def split(prices, approval=None):
+        return cr.body_rows(item=ITEM, entry=entry, parent_meta=parent, analyses={}, decisions=decisions,
+                            machines=MACHINES, default_quantity=30, buy_prices={"file": lot, **prices},
+                            governance_of=lambda _: approval)
+
+    rows = split({})
+    assert [(r["quantity"], r["listed"], r["quantity_source"]) for r in rows] == [(20, True, "list"), (10, True, "list")]
+    assert all(r["current_price"] is None and r["saving"] is None for r in rows)
+    answer = cr.make_or_buy_answer(rows)
+    assert answer["make_cost_usd"] == 450 and answer["saving_usd"] is None
+    assert all(not r["current_price_lot"] for r in csv.DictReader(cr.board_csv_rows({"rows": rows})))
+
+    child = {"a": {"source": "parts_list", "usd_each": 17}}
+    a, b = split(child)
+    assert a["current_price"] == {"usd_each": 17, "source": "parts_list", "text": "$17.00 each"}
+    assert b["current_price"] is None and cr.make_or_buy_answer([a, b])["saving_usd"] == 140
+    gov = {"user_disposition": "supplier", "approval_status": "approved",
+           "disposition_basis": {"supplier": True, "quantity": 20, "usd_each": 100, "price_source": "parts_list"}}
+    for prices, stale in [({}, True), (child, True), ({"a": {**lot, "source": "you"}}, True), ({"a": lot}, False)]:
+        assert split(prices, gov)[0]["signoff"]["stale"] is stale
+    entry["parent_mesh_hash"] = "a"
+    assert split({"a": lot})[0]["current_price"] is None
+    assert parent["current_price_usd"] == 100 and parent["current_price_lot"]["per"] == 10
