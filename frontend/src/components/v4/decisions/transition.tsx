@@ -7,8 +7,9 @@ import { R } from "../routes";
 import { useShell } from "../shell";
 import { Back, DownloadFile, Empty, Field, Problem, Save, ScreenTitle, Waiting } from "./components";
 import { useOperation, useRead } from "./data";
+import { annualAmount, annualPrice, annualTotal, units, type AnnualPrice } from "./annual-spend";
 
-type Annual = {
+type Annual = AnnualPrice & {
   usage_id: string;
   part_number: string;
   revision: string;
@@ -18,7 +19,6 @@ type Annual = {
   year: number | null;
   basis: string | null;
   units: number | string | null;
-  usd: string | null;
   reason: string | null;
 };
 
@@ -121,8 +121,8 @@ function Reference({ value }: { value: Candidate }) {
         {value.program} · {value.occurrence} · {value.variant} · {value.duty} · v{value.version}
       </span>
       {value.demand ? (
-        <span className="desk-sub">
-          {value.demand.year} · {value.demand.units ?? "Unknown"} units · {money(value.demand.usd)}
+        <span className="desk-sub" dir="ltr">
+          {value.demand.year} · {units(value.demand.units)} · {annualAmount(value.demand.usd)}
           {value.demand.reason && " · Held for " + value.demand.reason.replaceAll("_", " ")}
         </span>
       ) : (
@@ -271,7 +271,7 @@ function Review({ report, refresh }: { report: Report; refresh: () => void }) {
                 {!!line.source_counts.actual && " · " + count(line.source_counts.actual, "matched actual")}
               </p>
               <p>
-                {line.declared_flat_units} declared units · {money(line.declared_flat_usd)} across{" "}
+                {units(line.declared_flat_units, "declared")} · {money(line.priced_contexts ? line.declared_flat_usd : null)} across{" "}
                 {count(line.priced_contexts, "priced context")}
               </p>
               <details>
@@ -286,9 +286,9 @@ function Review({ report, refresh }: { report: Report; refresh: () => void }) {
           {report.unresolved.hashes} unresolved
         </p>
         <p>
-          Mapped demand covers {report.mapped.units} units and {money(report.mapped.usd)}. Unresolved sources
-          retain {report.unresolved.units} original units and {money(report.unresolved.usd)} in the journal. Totals
-          exclude unknown prices.
+          Mapped demand covers {units(report.mapped.units)} with {money(report.mapped.usd)} in known spend.
+          Unresolved sources retain {units(report.unresolved.units, "original")} and {money(report.unresolved.usd)} in
+          known spend. Totals exclude unknown prices.
         </p>
         {!report.journal_valid ? (
           <p className="desk-warning" role="alert">
@@ -335,7 +335,7 @@ function Review({ report, refresh }: { report: Report; refresh: () => void }) {
                 </summary>
                 <code>{row.mesh_hash}</code>
                 <p>
-                  {row.units ?? "Unknown"} original units · {money(row.usd)}
+                  <bdi dir="ltr">{units(row.units, "original")} · {annualAmount(row.usd)}</bdi>
                 </p>
                 {Object.entries(row.legacy_ids).map(
                   ([kind, ids]) =>
@@ -397,8 +397,8 @@ function Demand({ revision }: { revision: number }) {
         </Field>
       </div>
       <p>
-        Only uses you can read appear here. Original builds combine unique flat and assembly occurrences. Repairs
-        and replacements stay separate.
+        Each use you can see counts once. We round each annual cost to cents before adding it to the total.
+        Held uses and missing prices add no spend. Repairs and replacements stay separate.
       </p>
       {!path && <p>Enter a four-digit year from 1900.</p>}
       {loading && <Waiting />}
@@ -409,10 +409,8 @@ function Demand({ revision }: { revision: number }) {
             {Object.entries(data.totals).map(([stream, total]) => (
               <div key={stream}>
                 <dt>{stream === "build" ? "Original builds" : stream === "repair" ? "Repair" : "Replacement"}</dt>
-                <dd>
-                  {total.units} units · {money(total.usd)}
-                </dd>
-                <small>{total.priced_units} priced units</small>
+                <dd dir="ltr">{annualTotal(total)}</dd>
+                {String(total.priced_units) === String(total.units) && <small dir="ltr">{units(total.priced_units, "priced")}</small>}
               </div>
             ))}
           </dl>
@@ -433,11 +431,16 @@ function Demand({ revision }: { revision: number }) {
                       {row.occurrence} · v{row.version} · {row.basis ?? "No basis"}
                     </span>
                   </div>
-                  <b>
-                    {row.reason
-                      ? "Held for " + row.reason.replaceAll("_", " ")
-                      : row.units + " units · " + money(row.usd)}
-                  </b>
+                  <div dir="ltr">
+                    {row.reason ? (
+                      <b>Held for {row.reason.replaceAll("_", " ")}</b>
+                    ) : (
+                      <>
+                        <b>{units(row.units)} · {annualAmount(row.usd)}</b>
+                        {row.usd !== null && <span className="desk-sub">{annualPrice(row)}</span>}
+                      </>
+                    )}
+                  </div>
                 </div>
               </li>
             ))}
