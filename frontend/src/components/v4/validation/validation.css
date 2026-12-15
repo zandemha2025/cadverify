@@ -46,7 +46,10 @@
 .ob .val-map{flex:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 14px}
 .ob .val-map .field select{width:100%}
 .ob .val-map .opts{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
-.ob .val-map .opts .seg button{height:26px;padding:0 10px;font-size:12px}
+.ob .val-map .opts .seg{max-width:100%;flex-wrap:wrap;border-radius:17px}
+.ob .val-map .opts .seg button{min-height:32px;height:auto;padding:0 8px;font-size:12px}
+.ob .val-map .field{min-width:0}
+.ob .val-cost-check{display:grid;justify-items:start;gap:6px;overflow-wrap:anywhere}
 .ob .val-grp{font-size:12px;font-weight:600;color:var(--ink3);margin:4px 0 -2px;grid-column:1/-1}
 .ob .val-sample{flex:none;overflow-x:auto;border:1px solid rgba(20,24,31,.08);border-radius:12px}
 .ob .val-sample table{border-collapse:collapse;font-size:12px;min-width:100%}
@@ -102,7 +105,8 @@
 
 @media (max-width:900px){
   .ob .val-note{display:none}
-  .ob .val-map{grid-template-columns:1fr}
+  .ob .val-map{grid-template-columns:minmax(0,1fr)}
+  .ob .val-map .opts .seg button{min-height:44px}
   .ob .val-row{grid-template-columns:36px minmax(0,1fr)}
   .ob .val-row > :nth-child(n+3){grid-column:2}
   .ob .val-pv{grid-template-columns:1fr}

@@ -680,6 +680,7 @@ jobs:
             ${{ runner.temp }}/decision-proof/disruption/owned-stock.png
             ${{ runner.temp }}/decision-proof/disruption/carrying-hold.png
             ${{ runner.temp }}/decision-proof/commercial/results.json
+            ${{ runner.temp }}/decision-proof/commercial/invoice-*.png
             ${{ runner.temp }}/decision-proof/commercial/run-original.png
             ${{ runner.temp }}/decision-proof/commercial/held-run-320.png
             ${{ runner.temp }}/decision-proof/commercial/failure.png

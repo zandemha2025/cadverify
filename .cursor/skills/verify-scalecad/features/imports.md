@@ -12,6 +12,8 @@ Use the hosted **Backend Tests** and **Signed enterprise decisions** jobs on the
 
 In the [actuals import test](../../../../backend/tests/test_actuals_legacy_import.py), preview four invoice rows with **Invoice Currency** and **PO CCY**. Check the database before and after submitting the preview. Only the $12.34 row with two USD labels should appear. The row in SAR, conflicting labels and missing currency should each show an error. The importer does no currency conversion.
 
+In [the signed import](../../../../scripts/enterprise/commercial-browser.mjs), check the selected **Per 100** button at 320, 390 and 1280 pixels. A 50-part order priced at $500 per hundred should show $5.00 each. Choose **Per part** and check that the row stops matching. Restore **Per 100** and verify the amount before import. In the database test, only the row with a $250 total should persist. Check that the saved quantity is 50 and the unit price is $5.
+
 ## Inspection reviews
 
 1. Check the failed lot in [imports-linked](../../../../scripts/enterprise/imports-linked-browser.mjs). A second authorized reviewer can lift the import hold. That action alone does not approve a part or release an order.

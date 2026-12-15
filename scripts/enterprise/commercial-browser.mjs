@@ -449,11 +449,11 @@ await checkWorkspace(async (workspace) => {
     ["unknown vendor estimate", "USD", "محاكاة"],
     ["synthetic quote", "USD", "演習"],
     ["", "USD", "example-quote"],
-    ["actual", "CAD", "unconverted"],
+    ["actual", "SAR", "unconverted"],
     ["invoice", "USD", "example-invoice"],
   ];
-  const sheetBytes = ["File hash,Qty,Cost each,Currency,Process,Reference,Kind", ...entries.map(
-    ([kind, currency, reference], i) => [fx.cad, 100, 31 + i, currency, "3-axis mill", reference, kind].join(","),
+  const sheetBytes = ["File hash,Qty,Cost per 100,Invoice Currency,Process,Reference,Kind", ...entries.map(
+    ([kind, currency, reference], i) => [fx.cad, 50, (i + 1) * 100, currency, "3-axis mill", reference, kind].join(","),
   )].join("\n");
   const responseFor = (endpoint) => p.waitForResponse(
     (r) => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith("/actuals/" + endpoint),
@@ -472,6 +472,32 @@ await checkWorkspace(async (workspace) => {
   const source = dialog.getByRole("combobox", { name: "Source for rows without a kind" });
   const reviewRows = dialog.getByRole("button", { name: "Check 5 rows" });
   await source.waitFor();
+  const priceGroup = dialog.getByRole("group", { name: "Cost is" });
+  const hundred = priceGroup.getByRole("button", { name: "Per 100", exact: true });
+  rec("A price per hundred stays separate from the order quantity",
+      draft.mapping.columns.cost_per_100 === 2 && draft.rows[4].values.quantity === 50 &&
+      draft.rows[4].values.cost_each === 5 && await hundred.getAttribute("aria-pressed") === "true");
+  for (const width of [1280, 320, 390]) {
+    await noClip(p, width, width === 320 ? "rtl" : "ltr");
+    await priceGroup.scrollIntoViewIfNeeded();
+    const fits = await priceGroup.evaluate((group) => [...group.querySelectorAll("button")].every((node) => {
+      const rect = node.getBoundingClientRect();
+      return rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth && node.scrollWidth <= node.clientWidth + 1;
+    }));
+    rec("Invoice price controls fit " + width + "px", fits);
+    await view(p, "invoice-" + width);
+  }
+  const changedPrice = responseFor("preview");
+  await priceGroup.getByRole("button", { name: "Per part", exact: true }).click();
+  const wrong = await (await changedPrice).json();
+  rec("A conflicting price selection cannot inflate an invoice",
+      wrong.rows[4].status === "error" && wrong.rows[4].values.cost_each === null &&
+      wrong.rows[4].errors.some((e) => e.includes("per 100")));
+  const restoredPrice = responseFor("preview");
+  await hundred.click();
+  const restored = await (await restoredPrice).json();
+  rec("Restoring the price basis restores the reviewed amount", restored.rows[4].values.cost_each === 5 &&
+      restored.summary.matched === 3 && restored.rows[3].status === "error");
   await p.route("**/actuals/preview", (route) => route.abort("failed"), { times: 1 });
   await source.selectOption("quoted");
   const refresh = dialog.getByRole("button", { name: "Refresh preview" });
@@ -488,6 +514,11 @@ await checkWorkspace(async (workspace) => {
   await reviewRows.press("Enter");
   await dialog.getByText("Supplier quote", { exact: true }).waitFor();
   await dialog.getByText("Source unknown", { exact: true }).waitFor();
+  const invoiceRow = dialog.getByRole("listitem").filter({ hasText: "Invoice or PO receipt" });
+  rec("The buyer sees 50 parts at five dollars each before import",
+      (await invoiceRow.innerText()).includes("50 parts · $5.00 each"));
+  await invoiceRow.scrollIntoViewIfNeeded();
+  await view(p, "invoice-reviewed-390");
   const sendRows = dialog.getByRole("button", { name: "Import 3 rows" });
   for (const width of [1280, 320, 390]) {
     await noClip(p, width, width === 320 ? "rtl" : "ltr");

@@ -66,6 +66,7 @@ export type FieldKey =
   | "machine_hours"
   | "machine_hours_total"
   | "cost_each"
+  | "cost_per_100"
   | "cost_total"
   | "process"
   | "machine"

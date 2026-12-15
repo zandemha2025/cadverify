@@ -13,6 +13,7 @@ import { Dialog } from "../shop/common";
 import { PROCS } from "../shop/shop-derive";
 import { cx } from "../ui";
 import { ActualsApiError, importActuals, previewActuals, type FieldKey, type ImportResult, type Mapping, type PartPick, type Preview, type PreviewRow } from "./api";
+import { costBases, mappedCosts, setCol } from "./import-columns";
 import { basisWord, hoursWord, methodWord, moneyWord } from "./words";
 import "./validation.css";
 
@@ -43,18 +44,6 @@ const letter = (i: number) => {
 };
 
 type Filter = "all" | "matched" | "ambiguous" | "unmatched" | "error";
-
-function setCol(m: Mapping, key: FieldKey, v: string): Mapping {
-  const columns = { ...m.columns };
-  if (v === "") delete columns[key];
-  else {
-    const i = Number(v);
-    // One column feeds one field.
-    for (const k of Object.keys(columns) as FieldKey[]) if (columns[k] === i) delete columns[k];
-    columns[key] = i;
-  }
-  return { ...m, columns };
-}
 
 function partName(p: PartPick): string {
   const pn = p.part_numbers.length ? ` · ${p.part_numbers.slice(0, 2).join(", ")}` : "";
@@ -129,21 +118,11 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
   );
 
   const hoursKey: FieldKey | null = m ? (m.columns.machine_hours != null ? "machine_hours" : m.columns.machine_hours_total != null ? "machine_hours_total" : null) : null;
-  const costKey: FieldKey | null = m ? (m.columns.cost_each != null ? "cost_each" : m.columns.cost_total != null ? "cost_total" : null) : null;
+  const costs = m ? mappedCosts(m) : [];
+  const costKey = costs[0];
   const moveCol = (from: FieldKey | null, to: FieldKey) => {
-    if (!m || !from || from === to) return;
-    const columns = { ...m.columns };
-    columns[to] = columns[from];
-    delete columns[from];
-    setMapping({ ...m, columns });
-  };
-  const pickCol = (pair: [FieldKey, FieldKey], current: FieldKey | null, v: string) => {
-    if (!m) return;
-    let next = { ...m, columns: { ...m.columns } };
-    delete next.columns[pair[0]];
-    delete next.columns[pair[1]];
-    if (v !== "") next = setCol(next, current ?? pair[0], v);
-    setMapping(next);
+    if (!m || !from || m.columns[from] == null) return;
+    setMapping(setCol(m, to, m.columns[from]));
   };
 
   const rows = (preview?.rows ?? []).filter((r) => filter === "all" || r.status === filter);
@@ -277,7 +256,7 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
               {colSelect("quantity", "Quantity")}
               <div className="field">
                 <label htmlFor={`${ids}-h`}>Machine hours</label>
-                <select id={`${ids}-h`} value={hoursKey ? m.columns[hoursKey] ?? "" : ""} onChange={(e) => pickCol(["machine_hours", "machine_hours_total"], hoursKey, e.target.value)}>
+                <select id={`${ids}-h`} value={hoursKey ? m.columns[hoursKey] ?? "" : ""} onChange={(e) => setMapping(setCol(m, hoursKey ?? "machine_hours", e.target.value))}>
                   <option value="">Not in this file</option>
                   {headers.map((h, i) => (
                     <option key={i} value={i}>
@@ -308,7 +287,7 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
               </div>
               <div className="field">
                 <label htmlFor={`${ids}-c`}>Cost (US dollars)</label>
-                <select id={`${ids}-c`} value={costKey ? m.columns[costKey] ?? "" : ""} onChange={(e) => pickCol(["cost_each", "cost_total"], costKey, e.target.value)}>
+                <select id={`${ids}-c`} value={costKey ? m.columns[costKey] ?? "" : ""} onChange={(e) => setMapping(setCol(m, costKey ?? "cost_each", e.target.value))}>
                   <option value="">Not in this file</option>
                   {headers.map((h, i) => (
                     <option key={i} value={i}>
@@ -319,15 +298,22 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
                 {costKey ? (
                   <span className="opts">
                     <span className="seg" role="group" aria-label="Cost is">
-                      <button type="button" className={cx(costKey === "cost_each" && "on")} aria-pressed={costKey === "cost_each"} onClick={() => moveCol(costKey, "cost_each")}>
-                        Per part
-                      </button>
-                      <button type="button" className={cx(costKey === "cost_total" && "on")} aria-pressed={costKey === "cost_total"} onClick={() => moveCol(costKey, "cost_total")}>
-                        Whole quantity
-                      </button>
+                      {costBases.map(({ key, label }) => (
+                        <button key={key} type="button" className={cx(costKey === key && "on")} aria-pressed={costKey === key} onClick={() => key !== costKey && moveCol(costKey, key)}>
+                          {label}
+                        </button>
+                      ))}
                     </span>
                   </span>
                 ) : null}
+                {costs.length > 1 && (
+                  <div className="fh val-cost-check">
+                    Checking this price against {costs.slice(1).map((key) => headers[m.columns[key]!]).join(" and ")}.
+                    <button type="button" className="btn sm" onClick={() => moveCol(costKey, costKey)}>
+                      Use only column {letter(m.columns[costKey]!)}
+                    </button>
+                  </div>
+                )}
               </div>
               <p className="val-grp">Details</p>
               {DETAILS.map((f) => colSelect(f.key, f.label))}

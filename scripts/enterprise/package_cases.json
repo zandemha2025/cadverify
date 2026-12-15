@@ -759,11 +759,24 @@
       {
         "journey": "commercial",
         "label": "An eligible run shows the saved estimate basis and offers the scoped PDF"
+      },
+      {
+        "journey": "commercial",
+        "label": "Preview holds unknown origins and foreign currency"
+      },
+      {
+        "journey": "commercial",
+        "label": "A conflicting price selection cannot inflate an invoice"
+      },
+      {
+        "journey": "commercial",
+        "label": "The buyer sees 50 parts at five dollars each before import"
       }
     ],
     "tests": [
       "backend/tests/test_actuals_history_pg.py::test_run_stays_bound_to_original_decision_and_outcome",
-      "backend/tests/test_actuals_legacy_import.py::test_qualified_invoice_currency_survives_preview_and_import"
+      "backend/tests/test_actuals_legacy_import.py::test_qualified_invoice_currency_survives_preview_and_import",
+      "backend/tests/test_actuals_legacy_import.py::test_per_hundred_invoice_keeps_the_price_and_order_size"
     ],
     "gap": "Compare frozen predictions with independent job records that include timing, yield and delivered cost."
   },

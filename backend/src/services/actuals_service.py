@@ -32,6 +32,7 @@ import re
 import zipfile
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Iterable, Optional
 from xml.etree import ElementTree as ET
 
@@ -64,6 +65,7 @@ FIELDS: dict[str, str] = {
     "machine_hours": "Machine hours per part",
     "machine_hours_total": "Machine hours for the whole quantity",
     "cost_each": "Cost per part",
+    "cost_per_100": "Cost per 100 parts",
     "cost_total": "Cost for the whole quantity",
     "process": "Process",
     "machine": "Machine",
@@ -74,6 +76,8 @@ FIELDS: dict[str, str] = {
 }
 
 IDENTITY_FIELDS = ("part", "file_name", "part_number", "file_hash")
+_COST_FIELDS = ("cost_each", "cost_per_100", "cost_total")
+_CURRENCY_HEADER = re.compile(r"\b(?:currency|ccy)\b")
 
 # Header words per field, most specific first. Compared after lower-casing and
 # collapsing everything that isn't a letter or digit to one space.
@@ -84,9 +88,7 @@ _HEADER_ALIASES: list[tuple[str, tuple[str, ...]]] = [
     ("machine_hours", ("actual machine hours", "machine hours", "machine hrs", "machine hours each",
                        "hours per part", "hours each", "hrs each", "hrs per part", "machine time",
                        "run time", "runtime", "cycle time", "actual hours", "hours", "hrs")),
-    ("cost_total", ("total cost", "job cost", "extended cost", "line total", "cost total", "total actual cost")),
-    ("cost_each", ("actual unit cost usd", "actual cost each", "cost each", "unit cost", "cost per part",
-                   "cost per unit", "actual unit cost", "cost part", "price each", "unit price", "actual cost", "cost")),
+    ("cost_each", ("actual cost", "cost")),
     ("file_name", ("file name", "filename", "file", "cad file", "model file", "model", "cad")),
     ("part_number", ("part number", "part no", "part num", "part nr", "pn", "p n", "item number", "item no",
                      "item", "part id", "material number", "article")),
@@ -110,6 +112,32 @@ def _norm_header(h: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", (h or "").lower()).strip()
 
 
+def _cost_basis(header: str) -> Optional[str]:
+    """A declared denominator constrains the mapping. A bare amount leaves it to the buyer."""
+    name = _norm_header(header.replace("/", " per "))
+    name = re.sub(r"\bus dollars?\b", "usd", name)
+    if "¢" in header or re.search(r"\bcents?\b", name):
+        return "unsupported"
+    total = re.search(r"\b(?:total|extended cost|job cost|whole quantity)\b", name)
+    per = re.search(r"\b(?:per(?=\b|\d)|for (?=\d)) *(.*)$", name)
+    if per:
+        if total:
+            return "unsupported"
+        unit = per.group(1)
+        if re.fullmatch(r"(?:100|(?:one )?hundred)(?: ?(?:parts?|pieces?|pcs?|units?|ea))?(?: usd)?", unit):
+            return "cost_per_100"
+        if re.fullmatch(r"(?:part|piece|pc|unit|ea|each)(?: usd)?", unit):
+            return "cost_each"
+        return "unsupported"
+    if re.search(r"\d|\b(?:lot|pack|batch|kg|lbs?|hours?|hrs?)\b", name):
+        return "unsupported"
+    if re.search(r"\b(?:each|unit cost|unit price|cost part)\b", name):
+        return "unsupported" if total else "cost_each"
+    if total:
+        return "cost_total"
+    return None
+
+
 def guess_mapping(headers: list[str]) -> dict[str, int]:
     """Which column each field most likely is, from the header names alone.
 
@@ -117,8 +145,17 @@ def guess_mapping(headers: list[str]) -> dict[str, int]:
     person importing picks it). The existing template's column names map too.
     """
     norm = [_norm_header(h) for h in headers]
-    taken: set[int] = set()
+    taken = {i for i, h in enumerate(norm) if _CURRENCY_HEADER.search(h)}
     out: dict[str, int] = {}
+    for i, h in enumerate(norm):
+        if i not in taken and re.search(r"\b(?:cost|price|amount|line total)\b", h):
+            basis = _cost_basis(headers[i])
+            if basis == "unsupported":
+                # Keep an unresolved charge visible for review, never as hours or quantity.
+                norm[i] = "cost"
+            elif basis:
+                out.setdefault(basis, i)
+                taken.add(i)
     # Exact header matches first (any field), then "contains" matches.
     for exact in (True, False):
         for fieldname, aliases in _HEADER_ALIASES:
@@ -445,12 +482,16 @@ def _read_xlsx(data: bytes) -> list[tuple[int, list[str]]]:
 _OTHER_CURRENCY = re.compile(r"[€£¥₹]|(?:\b|_)(EUR|GBP|JPY|CNY|INR|CAD|AUD|CHF|SEK|MXN|SAR|AED)(?:\b|_)", re.I)
 
 
-def parse_number(raw: str) -> Optional[float]:
+def parse_number(raw: str, *, field: Optional[str] = None) -> Optional[float]:
     """'1,234.50', '$12', '12,5', '1.234,5' -> a float; '' -> None; else ValueError."""
     s = (raw or "").strip()
     if not s:
         return None
-    s = re.sub(r"(?i)\$|\busd\b|\s|h\b|hrs?\b|hours?\b", "", s)
+    if field in (None, "cost"):
+        s = re.sub(r"(?i)\$|\busd\b", "", s)
+    if field in (None, "time"):
+        s = re.sub(r"(?i)(?:h|hrs?|hours?)$", "", s)
+    s = re.sub(r"\s", "", s)
     if re.fullmatch(r"[-+]?\d{1,3}(,\d{3})+(\.\d+)?", s):
         s = s.replace(",", "")
     elif re.fullmatch(r"[-+]?\d{1,3}(\.\d{3})+,\d+", s):
@@ -461,6 +502,38 @@ def parse_number(raw: str) -> Optional[float]:
     if not math.isfinite(v):
         raise ValueError("not a finite number")
     return v
+
+
+def _unit_cost(row: list[str], headers: list[str], qty: Optional[int],
+               costs: list[tuple[str, int, Optional[str]]], currencies: list[int]) -> Optional[float]:
+    price = None
+    for key, column, declared in costs:
+        raw = row[column].strip()
+        if not raw:
+            continue
+        if (column in currencies or _OTHER_CURRENCY.search(raw) or _OTHER_CURRENCY.search(headers[column])
+                or any(row[i].strip().upper() not in ("USD", "US DOLLAR", "US DOLLARS") for i in currencies)):
+            raise ValueError("Confirm the cost in US dollars before importing. Check the currency and conversion first.")
+        if declared and declared != key:
+            raise ValueError("Use US dollars per part, per 100 parts or for the whole quantity. Check the column label.")
+        try:
+            value = parse_number(raw, field="cost")
+            if value is None or value <= 0:
+                raise ValueError
+        except ValueError:
+            raise ValueError(f"Cost '{raw}' isn't an amount above 0") from None
+        divisor = {"cost_each": 1, "cost_per_100": 100, "cost_total": qty}[key]
+        if divisor is None:
+            continue
+        each = Decimal(str(value)) / divisor
+        if price is not None and price != each:
+            raise ValueError("Selected costs disagree. Check the per-part price, price per 100 and total.")
+        price = each
+    if price is None:
+        return None
+    if not float(price):
+        raise ValueError("Cost per part is too small to import.")
+    return float(price)
 
 
 def parse_date(raw: str, order: str = "mdy") -> Optional[date]:
@@ -901,7 +974,8 @@ def evaluate_rows(table: Table, m: Mapping, index: PartIndex, machines: list[dic
         kinds.add(m.columns["kind"])
     test_flags = [i for i, key in enumerate(headers) if key in ("stand in", "synthetic", "training", "test only")]
     practice = m.test or _norm_header(MARKER) in headers
-    currencies = [i for i, key in enumerate(headers) if re.search(r"\b(currency|ccy)\b", key)]
+    currencies = [i for i, key in enumerate(headers) if _CURRENCY_HEADER.search(key)]
+    costs = [(key, i, _cost_basis(table.headers[i])) for key, i in m.columns.items() if key in _COST_FIELDS]
     out: list[RowResult] = []
     for row, line in zip(table.rows, table.lines):
         errors: list[str] = []
@@ -915,7 +989,7 @@ def evaluate_rows(table: Table, m: Mapping, index: PartIndex, machines: list[dic
             errors.append("No quantity")
         else:
             try:
-                q = parse_number(raw_q)
+                q = parse_number(raw_q, field="quantity")
                 if q is None or q != int(q) or not 1 <= q <= 2_147_483_647:
                     raise ValueError
                 qty = int(q)
@@ -927,7 +1001,7 @@ def evaluate_rows(table: Table, m: Mapping, index: PartIndex, machines: list[dic
         if hkey:
             raw_h = _cell(row, m, hkey)
             try:
-                h = parse_number(raw_h)
+                h = parse_number(raw_h, field="time")
                 if h is not None:
                     if h <= 0:
                         raise ValueError
@@ -939,26 +1013,14 @@ def evaluate_rows(table: Table, m: Mapping, index: PartIndex, machines: list[dic
             except ValueError:
                 errors.append(f"Machine hours '{raw_h}' isn't a number above 0")
 
-        cost = None
-        ckey = "cost_each" if "cost_each" in m.columns else ("cost_total" if "cost_total" in m.columns else None)
-        if ckey:
-            raw_c = _cell(row, m, ckey)
-            if raw_c and (_OTHER_CURRENCY.search(raw_c) or _OTHER_CURRENCY.search(table.headers[m.columns[ckey]])
-                          or any(row[i].strip().upper() not in ("USD", "US DOLLAR", "US DOLLARS") for i in currencies)):
-                errors.append("Confirm the cost in US dollars before importing. Check the currency and conversion first.")
-            else:
-                try:
-                    c = parse_number(raw_c)
-                    if c is not None:
-                        if c <= 0:
-                            raise ValueError
-                        if ckey == "cost_total":
-                            c = c / qty if qty else None
-                        cost = round(c, 4) if c is not None else None
-                except ValueError:
-                    errors.append(f"Cost '{raw_c}' isn't an amount above 0")
-        if hours is None and cost is None and not any(e.startswith(("Machine hours", "Cost")) for e in errors):
-            errors.append("No machine hours or cost in this row")
+        try:
+            cost = _unit_cost(row, table.headers, qty, costs, currencies)
+        except ValueError as exc:
+            errors.append(str(exc))
+            cost = None
+        else:
+            if hours is None and cost is None and not any(e.startswith("Machine hours") for e in errors):
+                errors.append("No machine hours or cost in this row")
 
         machine_raw = _cell(row, m, "machine")
         mach = _machine_of(machine_raw, machines)

@@ -146,6 +146,62 @@ def test_currency_in_the_cost_header_survives_common_export_separators():
     assert "US dollars" in row.errors[0]
 
 
+@pytest.mark.parametrize("header", ["Cost per 100", "Price / 100 pcs", "Unit price per 100 parts (USD)",
+                                    "cost_per_100", "Price per 100 (US Dollars)"])
+def test_price_per_hundred_is_independent_of_the_order_quantity(header):
+    text = (f"file,qty,process,kind,{header}\n"
+            "housing.step,50,turning,invoice,500\nhousing.step,700,turning,invoice,500\n")
+    _, mapping, rows = _rows(text)
+    assert mapping.columns["cost_per_100"] == 4
+    for group in (rows, _rows(text, mapping.public())[2]):
+        assert [svc.to_payload(row)["actual_unit_cost_usd"] for row in group] == [5, 5]
+    for key in ("cost_total", "cost_each"):
+        remapped = mapping.public()
+        remapped["columns"] = {**mapping.columns, key: 4}
+        del remapped["columns"]["cost_per_100"]
+        assert all(row.status == "error" and row.values["cost_each"] is None for row in _rows(text, remapped)[2])
+
+
+@pytest.mark.parametrize("header", ["Cost per lot", "Cost/kg", "Cost per 1000", "Cost per 100 kg",
+                                    "Cost per pack", "Cost per machine hour", "Cost per 1,000 parts",
+                                    "Cost (100 units)", "Unit price 100 pcs", "Unit price x100", "Price × 100",
+                                    "Unit price in cents", "Price (¢) per part", "Unit price in cents per 100"])
+def test_unresolved_price_basis_never_becomes_a_part_price(header):
+    text = f'file,qty,process,"{header}"\nhousing.step,50,turning,500\n'
+    _, mapping, (row,) = _rows(text)
+    assert row.status == "error" and row.values["cost_each"] is None
+    assert "per part" in row.errors[0].lower()
+    for key in ("cost_total", "cost_each", "cost_per_100"):
+        _, _, (row,) = _rows(text, {"columns": {"file_name": 0, "quantity": 1, "process": 2, key: 3}})
+        assert row.status == "error" and row.values["cost_each"] is None
+
+
+@pytest.mark.parametrize("qty,cost", [("50", "200h"), ("50", "3 hours"), ("2 h", "$4"), ("$12", "100")])
+def test_time_and_currency_markers_stay_in_their_own_columns(qty, cost):
+    _, _, (row,) = _rows(f"file,qty,process,Cost each\nhousing.step,{qty},turning,{cost}\n")
+    assert row.status == "error"
+    with pytest.raises(ValueError):
+        svc.to_payload(row)
+
+
+def test_selected_unit_price_and_total_must_agree():
+    text = ("file,qty,process,Cost each,Total cost\n"
+            "housing.step,50,turning,500,250\nhousing.step,50,turning,5,250\n"
+            "housing.step,50,turning,0.29,14.5\n")
+    _, _, (conflict, good, cents) = _rows(text)
+    assert conflict.status == "error" and conflict.values["cost_each"] is None
+    assert "total" in conflict.errors[0].lower()
+    assert svc.to_payload(good)["actual_unit_cost_usd"] == 5
+    assert svc.to_payload(cents)["actual_unit_cost_usd"] == 0.29
+
+
+def test_amount_with_no_declared_unit_respects_the_chosen_basis():
+    text = "file,qty,process,Amount\nhousing.step,50,turning,500\n"
+    for key, expected in (("cost_total", 10), ("cost_each", 500), ("cost_per_100", 5)):
+        _, _, (row,) = _rows(text, {"columns": {"file_name": 0, "quantity": 1, "process": 2, key: 3}})
+        assert svc.to_payload(row)["actual_unit_cost_usd"] == expected
+
+
 def test_unknown_process_and_rows_without_one_are_asked():
     text = "file,qty,hours,process\nhousing.step,1,2,glorp\nhousing.step,2,2,\n"
     t, m, rows = _rows(text)

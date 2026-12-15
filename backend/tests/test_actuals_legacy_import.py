@@ -21,9 +21,10 @@ pytestmark = [
 ]
 
 
-async def send(client, lines, *, route="/import", mapping=None, labels="Kind", expected=None):
-    data = "File,Qty,Cost each,Process,Reference," + labels + "\n"
-    data += "".join(f"plate-with-boss.step,100,{cost},3-axis mill,{ref},{kind}\n" for ref, cost, kind in lines)
+async def send(client, lines, *, route="/import", mapping=None, labels="Kind", expected=None,
+               amount="Cost each", quantity=100):
+    data = f"File,Qty,{amount},Process,Reference,{labels}\n"
+    data += "".join(f"plate-with-boss.step,{quantity},{cost},3-axis mill,{ref},{kind}\n" for ref, cost, kind in lines)
     form = {"mapping": json.dumps(mapping)} if mapping is not None else {}
     if expected is not None:
         form["preview_sha256"] = expected
@@ -158,6 +159,25 @@ async def test_qualified_invoice_currency_survives_preview_and_import(records): 
     assert len(result["not_imported"]) == 3
     record, = await stored(w)
     assert (record.source_type, record.actual_unit_cost_usd) == ("invoice", 12.34)
+
+
+async def test_per_hundred_invoice_keeps_the_price_and_order_size(records):  # noqa: F811
+    client, w = records
+    rows = [("paid", 500, "invoice,250"), ("conflict", 500, "invoice,500")]
+    sheet = dict(amount="Cost per 100", quantity=50, labels="Kind,Total cost")
+    preview = (await send(client, rows, route="/preview", **sheet)).json()
+    assert [r["status"] for r in preview["rows"]] == ["matched", "error"]
+    assert preview["rows"][0]["values"]["cost_each"] == 5
+    mapping = preview["mapping"]
+    assert mapping["columns"]["cost_per_100"] == 2 and mapping["columns"]["cost_total"] == 6
+    wrong = {**mapping, "columns": {**mapping["columns"], "cost_each": 2}}
+    del wrong["columns"]["cost_per_100"]
+    assert (await send(client, rows, mapping=wrong, **sheet)).json()["imported"] == 0
+    assert not await stored(w)
+    result = (await send(client, rows, mapping=mapping, expected=preview["preview_sha256"], **sheet)).json()
+    assert result["imported"] == result["bought"] == 1 and len(result["not_imported"]) == 1
+    record, = await stored(w)
+    assert (record.quantity, record.actual_unit_cost_usd, record.source_type) == (50, 5, "invoice")
 
 
 async def test_changed_file_or_target_requires_fresh_preview(records):  # noqa: F811
