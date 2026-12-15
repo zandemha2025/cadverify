@@ -428,6 +428,8 @@
       "scripts/enterprise/test_release_checkpoint.py::DrainTests.test_each_busy_source_and_queue_change_stops_checkpoint",
       "scripts/enterprise/test_release_checkpoint.py::CheckpointTests.test_restore_rejects_changed_marker_and_schema",
       "scripts/enterprise/test_release_checkpoint.py::CheckpointTests.test_missing_source_for_one_of_two_records_stops_the_drill",
+      "scripts/enterprise/test_release_checkpoint.py::CheckpointTests.test_default_path_cannot_replace_the_configured_store",
+      "scripts/enterprise/test_release_checkpoint.py::CheckpointTests.test_unused_copy_is_restored_but_cannot_supply_a_second_record",
       "scripts/enterprise/test_release_drill.py::ReleaseReviewTests.test_distinguish_in_place_fallback_and_fresh_restore",
       "scripts/enterprise/test_release_drill.py::ResultTests.test_one_completed_export_matches_the_item_and_original_file",
       "scripts/enterprise/test_release_drill.py::ResultTests.test_a_filename_alone_does_not_identify_the_result",

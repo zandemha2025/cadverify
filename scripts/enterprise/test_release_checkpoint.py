@@ -204,12 +204,26 @@ class CheckpointTests(unittest.TestCase):
             wrong.rename(exact)
         self.run.assert_not_called()
 
-    def test_source_fallback_without_the_namespaced_store(self):
+    def test_default_path_cannot_replace_the_configured_store(self):
         fallback = self.base / "sources" / Path(*self.source.parts[2:])
         fallback.parent.mkdir(parents=True)
         (self.base / self.source).rename(fallback)
+        with self.assertRaises(ValueError):
+            cp.checkpoint(self.base, self.env)
+        self.run.assert_not_called()
+
+    def test_unused_copy_is_restored_but_cannot_supply_a_second_record(self):
+        fallback = self.base / "sources/other" / self.source.parent.name / "source.stl"
+        fallback.parent.mkdir(parents=True)
+        fallback.write_bytes(self.data)
+        self.records += "\nother|" + sha256(self.data).hexdigest() + "|.stl"
+        with self.assertRaises(ValueError):
+            cp.checkpoint(self.base, self.env)
+        self.run.assert_not_called()
+        self.records = self.records.splitlines()[0]
         point = cp.checkpoint(self.base, self.env)
-        self.assertTrue(cp.verified(cp.restore(point, self.target, self.fresh)))
+        summary = cp.restore(point, self.target, self.fresh)
+        self.assertEqual((summary["files"], summary["sources"]), (4, 1))
         self.assertEqual((self.target / fallback.relative_to(self.base)).read_bytes(), self.data)
 
     def test_ambiguous_marker_stops_before_dump(self):

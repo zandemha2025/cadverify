@@ -103,9 +103,9 @@ def _inventory(root):
     files = 0
     sources = set()
     digest = hashlib.sha256()
+    originals = root / "objects/source-artifacts"
     for name in _TREES:
         base = root / name
-        originals = base / "source-artifacts" if name == "objects" else base
         if base.is_symlink() or (base.exists() and not base.is_dir()):
             raise ValueError("Expected a local object directory")
         for path in sorted(base.rglob("*")):
