@@ -58,7 +58,7 @@ export function dfmOk(e: CostEstimate | null | undefined): boolean {
   return !!e && e.dfm_ready === true && e.dfm_verdict !== "fail" && !(e.dfm_blockers && e.dfm_blockers.length);
 }
 
-/** A job shop can win on delivery. Its price comes from the recommendation. */
+/** A job shop can win on delivery. Its offer is separate from the machine's cost lines. */
 export interface Cheapest {
   process: string;
   material: string;
@@ -84,9 +84,18 @@ export function cheapestAt(r: CostReport | null | undefined, q: number): Cheapes
   };
 }
 
-function workableJobShop(r: CostReport, q: number) {
-  const p = recAt(r, q);
-  return p && isOutsideTwin(p) && p.dfm_ready !== false && p.dfm_verdict !== "fail" ? cheapestAt(r, q) : null;
+/** Compare every supported offer. Only use the saved pick to break an exact tie. */
+function winningJobShop(r: CostReport, q: number, workable: CostEstimate[]): Cheapest | null {
+  const shop = jobShopComparison(r, q);
+  if (!shop?.price) return null;
+  const price = shop.price;
+  if (price.dfm_verdict === "fail" || ("dfm_ready" in price && !price.dfm_ready)) return null;
+  if (!workable.some(shop.matches)) return null;
+  const selected = isOutsideTwin(recAt(r, q));
+  const usd = price.unit_cost_usd;
+  if (workable.some(e => e.unit_cost_usd < usd || (!selected && e.unit_cost_usd === usd))) return null;
+  return { process: price.process, material: price.material, usd, jobShop: true, est: null,
+    leadLo: price.lead_low_days ?? null, leadHi: price.lead_high_days ?? null };
 }
 
 /**
@@ -99,8 +108,8 @@ function workableJobShop(r: CostReport, q: number) {
 export function cheapestWorkableAt(r: CostReport | null | undefined, q: number): Cheapest | null {
   if (!r) return null;
   const ok = r.estimates.filter((e) => e.quantity === q && hasFinishedPrice(e) && dfmOk(e));
-  const outside = workableJobShop(r, q);
-  if (outside && ok.every((e) => outside.usd <= e.unit_cost_usd)) return outside;
+  const outside = winningJobShop(r, q, ok);
+  if (outside) return outside;
   if (!ok.length) return null;
   const best = ok.reduce((a, b) => (b.unit_cost_usd < a.unit_cost_usd ? b : a));
   return {
@@ -455,10 +464,6 @@ export interface WayCell {
 export function wayCell(r: CostReport | null | undefined, process: string, q: number): WayCell | null {
   if (!r) return null;
   const pool = r.estimates.filter((e) => e.process === process && e.quantity === q);
-  const outside = workableJobShop(r, q);
-  if (outside?.process === process && pool.every((e) => !hasFinishedPrice(e) || !dfmOk(e) || outside.usd <= e.unit_cost_usd)) {
-    return { usd: outside.usd, band: null, state: "ok", material: outside.material, jobShop: true };
-  }
   if (!pool.length) return null;
   const alive = pool.filter(hasFinishedPrice);
   if (!alive.length) {
@@ -466,6 +471,8 @@ export function wayCell(r: CostReport | null | undefined, process: string, q: nu
     return { usd: null, band: null, state: ruledOut ? "out" : "incomplete", material: null };
   }
   const ok = alive.filter(dfmOk);
+  const outside = winningJobShop(r, q, ok);
+  if (outside) return { usd: outside.usd, band: null, state: "ok", material: outside.material, jobShop: true };
   const from = ok.length ? ok : alive;
   const best = from.reduce((a, b) => (b.unit_cost_usd < a.unit_cost_usd ? b : a));
   const range = rangeOf(best);

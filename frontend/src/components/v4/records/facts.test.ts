@@ -141,6 +141,32 @@ test("a job shop win carries its price and lead, even at the same unit price as 
   }
 });
 
+test("a cheaper job shop stays in the comparison when the recorded pick was the mill", () => {
+  const r = report();
+  const mill = r.estimates.find((e) => e.process === "cnc_3axis" && e.quantity === 10)!;
+  r.estimates = [mill];
+  const route = { process: mill.process, material: mill.material };
+  const inside = { ...route, unit_cost_usd: mill.unit_cost_usd, low_usd: 15.77, high_usd: 47.31, lead_low_days: 2, lead_high_days: 3 };
+  const outside = { ...route, same_process: true, unit_cost_usd: 19.7301, low_usd: 15, high_usd: 25, lead_low_days: 6, lead_high_days: 12, dfm_verdict: "pass" };
+  r.decision!.recommendation["10"] = { ...inside, in_house: true, dfm_ready: true, dfm_verdict: "pass" };
+  r.decision!.options = { "10": { pick: "in_house", basis: "in_house_cheapest", in_house: inside, outside } };
+
+  assert.equal(cheapestAt(r, 10)?.est, mill);
+  assert.deepEqual(cheapestWorkableAt(r, 10), { ...route, usd: 19.7301, leadLo: 6, leadHi: 12, jobShop: true, est: null });
+  assert.deepEqual(wayCell(r, mill.process, 10), { usd: 19.7301, band: null, state: "ok", material: mill.material, jobShop: true });
+  assert.equal(cheapestWorkableAt(r, 1), null);
+
+  for (const change of [{ unit_cost_usd: 31.54 }, { unit_cost_usd: 42 }, { material: "other" }, { dfm_verdict: "fail" }, { same_process: false }]) {
+    r.decision!.options["10"].outside = { ...outside, ...change };
+    assert.equal(cheapestWorkableAt(r, 10)?.est, mill);
+    assert.equal(wayCell(r, mill.process, 10)?.usd, 31.54);
+  }
+  r.decision!.options["10"].outside = outside;
+  mill.dfm_blockers = ["fixture clearance"];
+  assert.equal(cheapestWorkableAt(r, 10), null);
+  assert.equal(wayCell(r, mill.process, 10)?.state, "redesign");
+});
+
 test("a recorded job shop choice keeps its own figures when the recommendation is in-house", () => {
   const r = report();
   const mill = r.estimates.find((e) => e.process === "cnc_3axis" && e.quantity === 10)!;
