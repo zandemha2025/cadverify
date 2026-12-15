@@ -5,6 +5,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/ui/auth-provider";
 import { createRfqPackage, downloadRfqPackage, type CostDecisionGovernance } from "@/lib/api";
+import { fetchPartContext } from "@/lib/verify/part-context-read";
 import { recordedSupplierPrice } from "@/lib/cost-disposition";
 import { partFacts, rememberSupplierPrice, shareRecord } from "../records/api";
 import { cadNotice, draftNext, isDraft, singlePartPackage } from "../records/package-cad";
@@ -57,7 +58,8 @@ function useRouteRes() {
 
 function useOptions() {
   const p = usePart();
-  const price = p.data.context?.buy_price ?? null;
+  const unavailable = !!p.data.contextError;
+  const price = unavailable ? null : p.data.context?.buy_price ?? null;
   return React.useMemo(() => {
     const saved = recordedChoice(p.data.decision);
     const pick = enginePick(p.data.cost, p.q);
@@ -72,14 +74,14 @@ function useOptions() {
       id: "supplier",
       kind: "supplier",
       label: "Keep buying from our supplier",
-      sub: price ? `What you pay today · ${buyPriceText(price)}` : "At what you pay today · no price entered yet",
+      sub: unavailable ? "Current price unavailable" : price ? `What you pay today · ${buyPriceText(price)}` : "At what you pay today · no price entered yet",
       cost: price?.usd_each ?? null,
       priceSource: price?.source ?? null,
-      off: false,
+      off: unavailable,
       route: null,
     });
     return opts;
-  }, [p.methods, p.data.cost, p.q, p.data.machines.length, p.data.decision, p.decidePick, price]);
+  }, [p.methods, p.data.cost, p.q, p.data.machines.length, p.data.decision, p.decidePick, price, unavailable]);
 }
 
 /** The option the record's saved outcome points at, if it's on the list. */
@@ -90,7 +92,7 @@ function savedOption(opts: Option[], gov: CostDecisionGovernance | null | undefi
   if (!basis) return null;
   // Keep the same route selected at another quantity, but it is an unrecorded selection there.
   return opts.find((o) => o.kind === gov?.user_disposition && (o.kind === "supplier"
-    ? basis.supplier === true
+    ? !o.off && basis.supplier === true
     : !!basis.process && !!basis.material && o.route?.process === basis.process && o.route.material === basis.material)) ?? null;
 }
 
@@ -106,6 +108,7 @@ function pickOption(opts: Option[], pick: ReturnType<typeof enginePick>): Option
  * without one, the engine's pick between your machine and the cheapest outside route.
  */
 function pickAt(p: ReturnType<typeof usePart>, opts: Option[]): { option: Option | null; keepBuying: string | null } {
+  if (p.data.contextError) return { option: null, keepBuying: null };
   const price = p.data.context?.buy_price?.usd_each ?? null;
   const supplier = opts.find((o) => o.kind === "supplier") ?? null;
   const pair = p.costOff ? null : pairAt(p.data.cost, p.q);
@@ -353,7 +356,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
               <p style={{ margin: "0 12px 6px", color: "var(--ink2)", fontSize: 13 }}>
                 <b style={{ fontWeight: 600 }}>ScaleCAD’s pick:</b> keep buying. {keepBuying}
               </p>
-            ) : pair && !p.costOff && !usingSupplierPrice ? (
+            ) : pair && !p.costOff && !p.data.contextError && !usingSupplierPrice ? (
               <p style={{ margin: "0 12px 6px", color: "var(--ink2)", fontSize: 13 }}>
                 <b style={{ fontWeight: 600 }}>ScaleCAD’s pick:</b> {pickWhy(pair, p.q)}
               </p>
@@ -543,7 +546,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
 /**
  * What you pay today for this part: shown with where it came from, typed or
  * cleared here (a typed price wins over a parts list's), and set against making
- * it on your machine. It never changes the engine's figures, so the record stays current.
+ * it on your machine. A changed price can put a supplier sign-off out of date.
  */
 function BuyPriceBlock({ make }: { make: { usd: number; machine: string } | null }) {
   const p = usePart();
@@ -558,6 +561,37 @@ function BuyPriceBlock({ make }: { make: { usd: number; machine: string } | null
   const perId = React.useId();
   const hintId = React.useId();
   const key = p.data.key;
+  if (p.data.contextError) {
+    const retry = async () => {
+      if (!key || busy) return;
+      setBusy(true);
+      setErr(null);
+      try {
+        const { context, error } = await fetchPartContext(key);
+        if (error) {
+          setErr("Still unavailable. Try again in a moment.");
+          return;
+        }
+        rememberSupplierPrice(key, context?.buy_price ?? null);
+        p.patchData({ context, contextError: null });
+      } finally {
+        setBusy(false);
+      }
+    };
+    return (
+      <div className="note" role="status">
+        <span>
+          Couldn’t read the current supplier price. Retry before comparing it or recording a supplier decision.{" "}
+          {key ? (
+            <button className="btn sm" type="button" disabled={busy} onClick={retry}>
+              {busy ? "Checking…" : "Retry supplier price"}
+            </button>
+          ) : null}
+          {err ? <span> {err}</span> : null}
+        </span>
+      </div>
+    );
+  }
   const compare = buyCompareText(stored, make, yearlyOf(p.data.context), p.q);
   const basis = stored ? purchaseBasis(stored) : null;
   const edit = () => {

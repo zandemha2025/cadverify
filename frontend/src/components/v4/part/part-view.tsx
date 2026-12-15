@@ -309,9 +309,9 @@ export function PartView({
     canTurn: has3d && !!highlight,
     patchData: (patch) => setData((d) => {
       if (d.decisionId !== data.decisionId && ("decision" in patch || "decisionError" in patch)) return d;
-      if ("context" in patch && data.key !== d.key) return d;
-      if (patch.context?.buy_price !== undefined && d.decision && !("decision" in patch)) {
-        return { ...d, ...patch, decision: afterSupplierPrice(d.decision, patch.context.mesh_hash, patch.context.buy_price) };
+      if ("context" in patch && (data.key !== d.key || data.decisionId !== d.decisionId)) return d;
+      if ((patch.context?.buy_price !== undefined || patch.contextError === null) && d.decision && d.key && !("decision" in patch)) {
+        return { ...d, ...patch, decision: afterSupplierPrice(d.decision, d.key, patch.context?.buy_price ?? null) };
       }
       return { ...d, ...patch };
     }),

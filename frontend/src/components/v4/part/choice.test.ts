@@ -188,6 +188,7 @@ test("the saved supplier decision belongs to the recorded source, even when the 
   }
   const unpriced = { user_disposition: "supplier", disposition_basis: { supplier: true, quantity: 100, usd_each: null, price_source: null } } as CostDecisionGovernance;
   assert.equal(isRecordedOption(unpriced, { ...option, cost: null }, 100), true);
+  assert.equal(isRecordedOption(unpriced, { ...option, cost: null, off: true }, 100), false);
   assert.equal(isRecordedOption(unpriced, option, 100), false);
 });
 

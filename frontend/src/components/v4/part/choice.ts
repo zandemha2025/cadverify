@@ -69,7 +69,7 @@ export function isRecordedOption(gov: CostDecisionGovernance | null | undefined,
   const b = gov?.disposition_basis;
   if (!option || option.kind !== gov?.user_disposition || !b || !Number.isInteger(b.quantity) || b.quantity <= 0 || b.quantity !== q) return false;
   if (option.kind === "supplier") {
-    return !gov?.supplier_basis_changed && supplierBasisMatches(b, option.cost, option.priceSource);
+    return !option.off && !gov?.supplier_basis_changed && supplierBasisMatches(b, option.cost, option.priceSource);
   }
   const r = option.route;
   return !!r && !!b.process && !!b.material && !b.supplier && r.process === b.process && r.material === b.material && r.quantity === b.quantity;
