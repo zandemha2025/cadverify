@@ -2016,8 +2016,8 @@ async def _declare_list_facts(session, org_id: str, user_id: int, batch_ulid: st
             fields: dict = {}
             stored = getattr(row, "buy_price", None) if row is not None else None
             if price and not (isinstance(stored, dict) and stored.get("source") == "you"):
-                fields["buy_price"] = pcs.normalize_buy_price({"usd_each": float(price)}, source="parts_list",
-                                                              run_id=batch_ulid)
+                basis = {"usd_each": float(price), **(list_meta.get("current_price_lot") or {})}
+                fields["buy_price"] = pcs.normalize_buy_price(basis, source="parts_list", run_id=batch_ulid)
             if qty and (row is None or row.annual_volume is None):
                 fields["annual_volume"] = int(qty)
             if fields:

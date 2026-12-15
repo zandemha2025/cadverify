@@ -97,7 +97,7 @@ def wins(rows: list[dict], records: Reports) -> list[dict]:
             total = _num(saving.get("total"))
             if inside is None or outside is None or inside < 0 or outside <= inside:
                 continue
-            _, expected = purchase_saving(inside, outside, qty)
+            _, expected = purchase_saving(inside, outside, qty, price.get("lot"))
             if total is None or expected <= 0 or round(total, 2) != expected:
                 continue
             out.append({

@@ -23,19 +23,34 @@ export interface BuyPrice {
 
 export { supplierDollars };
 
+/** A legacy record may have rounded its unit before saving it. Use that unit for replay. */
+function purchaseBasis(b: BuyPrice) {
+  const { per = 1, price_usd: price } = b;
+  if (price != null && per > 1 && Number.isSafeInteger(per)
+      && Math.abs(price / per - b.usd_each) <= Number.EPSILON * b.usd_each) {
+    return { price, per };
+  }
+  return { price: b.usd_each, per: 1 };
+}
+
 /** "$1,250.00 per 100 · from your parts list" / "$12.40 each · you entered it". */
 export function buyPriceText(b: BuyPrice | null | undefined): string | null {
   if (!b || !Number.isFinite(b.usd_each)) return null;
-  const per = b.per && b.per > 1 ? b.per : 1;
-  const price = per === 1 ? b.usd_each : (b.price_usd ?? b.usd_each * per);
+  const { price, per } = purchaseBasis(b);
   return `${supplierDollars(price)}${per > 1 ? ` per ${per.toLocaleString("en-US")} (${supplierDollars(b.usd_each)} each)` : " each"} · ${b.source === "you" ? "you entered it" : "from your parts list"}`;
 }
 
-/** Price storage allows six decimals. Keep them through the order, then round half a cent up. */
-function annualSaving(buy: number, make: number, volume: number): string {
-  const micros = (value: number) => BigInt(Math.round(value * 1_000_000));
-  const difference = (micros(buy) - micros(make)) * BigInt(volume);
-  const cents = (difference + BigInt(5000)) / BigInt(10000);
+/** A price per lot can produce a recurring decimal. Round once on the whole order. */
+function annualSaving(buy: BuyPrice, make: number, volume: number): string {
+  const { price, per } = purchaseBasis(buy);
+  const count = BigInt(per);
+  const parts = (n: number) => n.toLocaleString("en-US", { useGrouping: false, maximumSignificantDigits: 17 }).split(".");
+  const [paid, cost] = [parts(price), parts(make)];
+  const decimals = Math.max(2, paid[1]?.length ?? 0, cost[1]?.length ?? 0);
+  const scaled = ([whole, fraction = ""]: string[]) => BigInt(whole + fraction.padEnd(decimals, "0"));
+  const difference = (scaled(paid) - scaled(cost) * count) * BigInt(volume);
+  const unitsPerCent = BigInt("1" + "0".repeat(decimals - 2)) * count;
+  const cents = (difference + unitsPerCent / BigInt(2)) / unitsPerCent;
   const dollars = (cents / BigInt(100)).toLocaleString("en-US");
   return `$${dollars}.${String(cents % BigInt(100)).padStart(2, "0")}`;
 }
@@ -51,7 +66,7 @@ export function buyCompareText(b: BuyPrice | null | undefined, make: { usd: numb
   const lead = `Making it on your ${make.machine} at ${supplierDollars(make.usd)} each`;
   if (diff >= 0) {
     const year = yearly === pricedQuantity && yearly > 0 && Number.isSafeInteger(yearly)
-      ? `, ${annualSaving(b.usd_each, make.usd, yearly)} a year at ${yearly.toLocaleString("en-US")} a year`
+      ? `, ${annualSaving(b, make.usd, yearly)} a year at ${yearly.toLocaleString("en-US")} a year`
       : "";
     return `${lead} saves ${supplierDollars(diff)} each against what you pay${year}.`;
   }

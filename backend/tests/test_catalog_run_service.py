@@ -603,6 +603,45 @@ def test_order_saving_rounds_once_and_matches_the_export(unit, price, qty, each,
     assert float(line["saving_usd_each"]) == each and float(line["saving_usd_total"]) == total
 
 
+@pytest.mark.parametrize("lot,per,qty,total", [
+    (1.005, 7, 7, 0.94), (1.005, 7, 23331, 3116.36), (15.675, 700, 700, 8.68), (1, 3, 3000000, 970000.00),
+])
+def test_order_uses_the_declared_lot_even_when_the_quotient_repeats(lot, per, qty, total):
+    from types import SimpleNamespace
+    from src.services import part_context_service as pcs, pilot_report_service as pr
+
+    parts = cr.read_parts_list(f"file,qty,price,per\nbracket.step,{qty},{lot},{per}\n")
+    batch = SimpleNamespace(manifest_json={})
+    cr.apply_catalog_meta(batch, [ITEM.copy()], free=False, material_class=None, quantity=10,
+                          parts_list=parts, list_name="prices.csv")
+    meta = batch.manifest_json["catalog"]["items"]["bracket.step"]
+    decision = _in_house_decision(_opt(0.01, 0.008, 8), qty=qty)
+    listed = _row(decision, meta=meta)
+    assert listed["saving"]["total"] == total
+    restored, = cr.read_parts_list("".join(cr.board_csv_rows({"rows": [listed]})))
+    typed = pcs.normalize_buy_price({"price_usd": lot, "per": per}, source="you")
+    entered = cr.derive_part_row(item=ITEM, analysis=None, decision=decision, meta={"quantity": qty},
+                                 machines=MACHINES, default_quantity=10, buy_price=typed)
+    for row in (listed, _row(decision, meta=restored), entered):
+        assert row["saving"]["total"] == cr.make_or_buy_answer([row])["saving_usd"] == total
+        assert pr.wins([row], {})[0]["saving_total"] == total
+        assert row["current_price"]["lot"] == {"price_usd": lot, "per": per}
+
+
+def test_cheaper_lot_uses_the_original_total_and_old_rounded_prices_stay_as_saved():
+    entered = {"source": "you", "usd_each": 0.14357142857142857, "price_usd": 1.005, "per": 7}
+    decision = _in_house_decision(_opt(5, 4, 10), qty=7)
+    for unit, total in [(entered["usd_each"], 1.01), (0.143571, 1.00)]:
+        row = cr.derive_part_row(item=ITEM, analysis=None, decision=decision, meta={"quantity": 7},
+                                 machines=MACHINES, default_quantity=10, buy_price={**entered, "usd_each": unit})
+        assert row["bucket"] == "outside" and row["total_cost_usd"] == total
+        restored, = cr.read_parts_list("".join(cr.board_csv_rows({"rows": [row]})))
+        assert restored["current_price_usd"] == unit
+        if unit == 0.143571:
+            assert "lot" not in row["current_price"]
+            assert row["current_price"]["text"] == "$0.143571 each"
+
+
 def test_run_notification_agrees_with_the_saving_in_the_report():
     from src.services.pilot_report_service import answer_words
 

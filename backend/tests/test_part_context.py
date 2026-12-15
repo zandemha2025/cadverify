@@ -34,6 +34,29 @@ def test_supplier_price_smaller_than_the_unit_precision_is_rejected():
             svc.normalize_buy_price(value, source="you")
 
 
+@pytest.mark.parametrize("lot,per,expected", [
+    (0.0003, 200, 0.0000015), (1.0, 3, 1 / 3), (1.0, 700, 1 / 700), (1000.0001, 1000, 1.0000001),
+])
+def test_a_lot_and_list_keep_the_same_unit_cost_through_revalidation(lot, per, expected):
+    from src.services.catalog_run_service import read_parts_list
+
+    listed, = read_parts_list(f"file,qty,price,per\na.step,10000000,{lot},{per}\n")
+    assert listed["current_price_usd"] == expected
+    stored = svc.normalize_buy_price({"price_usd": lot, "per": per}, source="you")
+    assert (stored["price_usd"], stored["per"], stored["usd_each"]) == (lot, per, expected)
+    svc.validate_context({"buy_price": stored})
+    restored = svc.normalize_buy_price({"usd_each": listed["current_price_usd"]}, source="parts_list")
+    assert restored["usd_each"] == restored["price_usd"] == expected
+
+
+def test_a_stated_lot_must_match_the_price_per_part():
+    for each in (0.025, 0.190001, 19):
+        with pytest.raises(ValueError, match="disagree"):
+            svc.normalize_buy_price({"usd_each": each, "price_usd": 19, "per": 100}, source="you")
+    saved = svc.normalize_buy_price({"usd_each": 0.19, "price_usd": 19, "per": 100}, source="you")
+    assert saved["usd_each"] == 0.19 and saved["price_usd"] == 19
+
+
 def test_declared_counts_reject_coercion_and_database_overflow():
     from src.api.part_context import DeclareContextBody
 

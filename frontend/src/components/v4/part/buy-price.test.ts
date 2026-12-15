@@ -8,11 +8,18 @@ test("annual savings need the price at the annual volume and round once per orde
   const one = buyCompareText(price, { usd: 100, machine: "Mill" }, 100, 1)!;
   assert.match(one, /saves \$50\.00 each/);
   assert.doesNotMatch(one, /year/);
+  const recurring = { usd_each: 1.005 / 7, price_usd: 1.005, per: 7, source: "you" as const };
+  assert.match(buyCompareText(recurring, { usd: 0.01, machine: "Mill" }, 7, 7)!, /\$0\.94 a year/);
+  const older = { ...recurring, usd_each: 0.143571 };
+  assert.equal(buyPriceText(older), "$0.143571 each · you entered it");
+  assert.match(buyCompareText(older, { usd: 0.01, machine: "Mill" }, 7, 7)!, /\$0\.93 a year/);
   const yearly = buyCompareText(price, { usd: 70, machine: "Mill" }, 100, 100)!;
   assert.match(yearly, /\$8,000\.00 a year/);
 
   for (const [usd, paid, qty, total] of [
     [0.01, 0.025, 3, "$0.05"],
+    [0.01, 1 / 3, 3000000, "$970,000.00"],
+    [0.01, 1.0000001, 10000000, "$9,900,001.00"],
     [0.004, 0.025, 100000, "$2,100.00"],
     [1.001, 1.115, 500, "$57.00"],
     [2.500001, 12.765432, 10001, "$102,664.58"],

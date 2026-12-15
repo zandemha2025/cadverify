@@ -13,6 +13,14 @@ def declares_usd(value: str) -> bool:
     return value.strip().upper() in ("USD", "US DOLLAR", "US DOLLARS")
 
 
+def price_per_part(lot_usd: float, per: int) -> float:
+    """Keep the quotient for order calculations. The minimum is a limit, not a rounding step."""
+    unit = Decimal(str(lot_usd)) / per
+    if unit < Decimal("0.000001"):
+        raise ValueError("The smallest price we can save is $0.000001 per part.")
+    return float(unit)
+
+
 def cell_number(raw: str, *, dollars: bool = False) -> Decimal:
     """Accept one complete number. Only remove separators in groups of three."""
     s = " ".join(raw.split())

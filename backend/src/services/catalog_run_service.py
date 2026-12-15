@@ -43,7 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.costing.price_scope import eligible, priced_result
 from src.db.models import Analysis, Batch, BatchItem, CostDecision
 from src.services.direct_upload_service import DirectUploadPreparationValidationError
-from src.services.measurements import cell_number, currency_columns, declares_usd, headline_saving, unit_dollars
+from src.services.measurements import cell_number, currency_columns, declares_usd, headline_saving, price_per_part, unit_dollars
 from src.services.parts_list_specs import SPEC_COLUMN_NAMES, plain_cell, spec_columns
 
 MATERIAL_CLASSES = ("polymer", "aluminum", "steel", "stainless", "titanium")
@@ -152,7 +152,7 @@ _PRICE_UNITS = {
     **dict.fromkeys(("price per 100", "current price per 100", "price_per_100", "current_price_per_100"), 100),
 }
 _PRICE_HEADERS = ("current price", "current_price", "current price (usd)", "current price usd", "buy price",
-                  "buy_price", "price", "price (usd)", "current cost", "purchase price", *_PRICE_UNITS)
+                  "buy_price", "price", "price (usd)", "current cost", "purchase price", "current_price_lot", *_PRICE_UNITS)
 _PER_HEADERS = ("per", "price per", "price_per", "per qty", "price unit", "pricing unit", "price uom")
 MAX_PRICE_USD = 10_000_000
 _EACH_WORDS = {"each", "ea", "ea.", "pc", "pcs", "piece", "pieces", "unit", "units", "part"}
@@ -249,14 +249,14 @@ def _parse_per(raw: str, row_num: int) -> int:
 
 def _parse_price(
     raw: str, per_raw: str, row_num: int, *, header_per: Optional[int] = None,
-) -> tuple[Optional[float], Optional[str]]:
-    """``(usd each, as written)`` for a current price cell ("$12.40", "1,250 / 100"), or ``(None, None)``.
+) -> Optional[dict]:
+    """Keep the stated lot as well as its unit price so a recurring quotient never changes a total.
 
     A cell that says the price isn't known ("n/a", "TBD", "quote") is blank.
     """
     s = plain_cell(raw)
     if not s or _not_known(s):
-        return None, None
+        return None
     if len(s) > MAX_SHORT_CELL_CHARS:
         raise CellError(row_num, "current price", s[:MAX_SHORT_CELL_CHARS] + "…",
                         f"is longer than {MAX_SHORT_CELL_CHARS} characters", PRICE_ACCEPTED)
@@ -279,11 +279,11 @@ def _parse_price(
     if not (0 < v <= MAX_PRICE_USD):
         raise CellError(row_num, "current price", raw.strip(),
                         f"must be more than $0 and at most ${MAX_PRICE_USD:,}", PRICE_ACCEPTED)
-    if v / per < 0.000001:
-        raise CellError(row_num, "current price", raw.strip(),
-                        "must be at least $0.000001 per part", PRICE_ACCEPTED)
-    shown = unit_dollars(v) + (f" per {per:,}" if per > 1 else " each")
-    return round(v / per, 6), shown
+    try:
+        each = price_per_part(v, per)
+    except ValueError as exc:
+        raise CellError(row_num, "current price", raw.strip(), f"is too low. {exc}", PRICE_ACCEPTED) from None
+    return {"usd_each": each, "price_usd": v, "per": per}
 
 
 def _header_index(headers: list[str], names: Iterable[str]) -> Optional[int]:
@@ -374,10 +374,10 @@ def parse_parts_list(text: str) -> list[dict]:
     def cell(row: list[str], i: Optional[int]) -> str:
         return row[i].strip() if i is not None and i < len(row) and row[i] is not None else ""
 
-    def read_price(row: list[str], line: int) -> tuple[Optional[float], Optional[str]]:
+    def read_price(row: list[str], line: int) -> Optional[dict]:
         priced = [i for i in prices if (raw := cell(row, i)) and not _not_known(raw)]
         if not priced:
-            return None, None
+            return None
         per = ""
         for i in counts:
             written = cell(row, i)
@@ -386,14 +386,17 @@ def parse_parts_list(text: str) -> list[dict]:
             if per and _parse_per(per, line) != _parse_per(written, line):
                 raise CellError(line, "per", written, "and the other price unit disagree", PER_ACCEPTED)
             per = written
-        price = text = None
+        price = None
         for i in priced:
-            value, shown = _parse_price(cell(row, i), per, line, header_per=_PRICE_UNITS.get(labels[i]))
-            if price is not None and value != price:
+            value = _parse_price(cell(row, i), per, line, header_per=_PRICE_UNITS.get(labels[i]))
+            if value is None:
+                continue
+            if price is not None and value["usd_each"] != price["usd_each"]:
                 raise CellError(line, "current price", cell(row, i), "and the other price disagree",
                                 "one current price per part in US dollars")
-            price, text = value, shown
-        return price, text
+            if price is None or value["per"] > price["per"]:
+                price = value
+        return price
 
     def read_quantity(row: list[str], line: int) -> Optional[int]:
         quantity = None
@@ -455,9 +458,9 @@ def parse_parts_list(text: str) -> list[dict]:
             continue
         material = cell(row, mi) or None
         read = read_material(material)
-        price = price_text = quantity = None
+        price = quantity = None
         try:
-            price, price_text = read_price(row, row_num)
+            price = read_price(row, row_num)
             if price is not None:
                 for i in currencies:
                     if not declares_usd(cell(row, i)):
@@ -480,8 +483,10 @@ def parse_parts_list(text: str) -> list[dict]:
             "material_class": read["class"],
             "material_grade": read["grade"],
             "material_note": read["note"],
-            "current_price_usd": price,
-            "current_price": price_text,
+            "current_price_usd": price["usd_each"] if price else None,
+            "current_price": _price_text(price) if price else None,
+            **({"current_price_lot": {"price_usd": price["price_usd"], "per": price["per"]}}
+               if price and price["per"] > 1 else {}),
         })
     if problems:
         raise PartsListError(problems)
@@ -1020,23 +1025,42 @@ def _bucket_rule() -> str:
 BUCKET_RULE = _bucket_rule()
 
 
+def _matching_lot(unit: float, data: Optional[dict]) -> Optional[dict]:
+    """Historical unit prices rounded before saving. Never substitute a different price on replay."""
+    if not isinstance(data, dict):
+        return None
+    per, amount = data.get("per"), _num(data.get("price_usd"))
+    if not isinstance(per, int) or per <= 1 or not amount or not 0 < amount <= MAX_PRICE_USD:
+        return None
+    if float(Decimal(str(amount)) / per) != unit:
+        return None
+    return {"price_usd": amount, "per": per}
+
+
 def current_price(meta: Optional[dict], stored: Optional[dict]) -> Optional[dict]:
-    """What you pay today for one part: ``{usd_each, source, text}`` or None.
+    """What you pay today, including the original lot when the price covers several parts.
 
     A price typed on the part's Decision view (``source: "you"``) wins over the
     parts list's; a price an earlier run's list stored is used only when this
     run's list gives none.
     """
     meta = meta or {}
-    if isinstance(stored, dict) and stored.get("source") == "you" and _num(stored.get("usd_each")):
-        return {"usd_each": float(stored["usd_each"]), "source": "you",
-                "text": _price_text(stored)}
-    if _num(meta.get("current_price_usd")):
-        return {"usd_each": float(meta["current_price_usd"]), "source": "parts_list",
-                "text": meta.get("current_price") or f"{unit_dollars(float(meta['current_price_usd']))} each"}
-    if isinstance(stored, dict) and _num(stored.get("usd_each")):
-        return {"usd_each": float(stored["usd_each"]), "source": "parts_list", "text": _price_text(stored)}
-    return None
+    saved = stored if isinstance(stored, dict) and _num(stored.get("usd_each")) else {}
+    if saved.get("source") != "you" and _num(meta.get("current_price_usd")):
+        unit = float(meta["current_price_usd"])
+        lot = _matching_lot(unit, meta.get("current_price_lot"))
+        out = {"usd_each": unit, "source": "parts_list",
+               "text": meta.get("current_price") or f"{unit_dollars(unit)} each"}
+    elif saved:
+        unit = float(saved["usd_each"])
+        lot = _matching_lot(unit, saved)
+        out = {"usd_each": unit, "source": "you" if saved.get("source") == "you" else "parts_list",
+               "text": _price_text(saved) if lot else f"{unit_dollars(unit)} each"}
+    else:
+        return None
+    if lot:
+        out["lot"] = lot
+    return out
 
 
 def _price_text(stored: dict) -> str:
@@ -1059,17 +1083,19 @@ def make_or_buy_pick(make: dict, price_usd: float) -> tuple[str, str]:
         {"unit_cost_usd": price_usd, "lead_high_days": None})
 
 
-def _line_total(unit: float | Decimal, qty: int) -> float:
+def _line_total(amount: float | Decimal, qty: int, per: int = 1) -> float:
     """Multiply before rounding to cents. A half cent rounds away from zero."""
     with localcontext() as ctx:
         ctx.rounding = ROUND_HALF_UP
-        return float(f"{Decimal(str(unit)) * qty:.2f}")
+        return float(f"{Decimal(str(amount)) * qty / per:.2f}")
 
 
-def purchase_saving(make_usd: float, buy_usd: float, qty: int) -> tuple[float, float]:
+def purchase_saving(make_usd: float, buy_usd: float, qty: int, lot: Optional[dict] = None) -> tuple[float, float]:
     """The run and its pilot report share the unrounded unit difference."""
-    each = Decimal(str(buy_usd)) - Decimal(str(make_usd))
-    return float(each), _line_total(each, qty)
+    basis = _matching_lot(buy_usd, lot)
+    amount, per = (basis["price_usd"], basis["per"]) if basis else (buy_usd, 1)
+    difference = Decimal(str(amount)) - Decimal(str(make_usd)) * per
+    return float(difference / per), _line_total(difference, qty, per)
 
 
 def decide_make_or_buy(row: dict, *, result: dict, opt: Optional[dict], price: Optional[dict], qty: int,
@@ -1121,7 +1147,7 @@ def decide_make_or_buy(row: dict, *, result: dict, opt: Optional[dict], price: O
         row["tie"] = True
     if pick == "in_house" and not (tie and price is not None):
         if price is not None:
-            each, total = purchase_saving(make["unit_cost_usd"], price["usd_each"], qty)
+            each, total = purchase_saving(make["unit_cost_usd"], price["usd_each"], qty, price.get("lot"))
             row["saving"] = {"each": each, "total": total, "vs": price["source"]}
         if tie:
             row["reason"] = (f"{row['reason']} · Either: no saving: within {tie_margin(buy['unit_cost_usd'])} of the outside price "
@@ -1140,7 +1166,9 @@ def decide_make_or_buy(row: dict, *, result: dict, opt: Optional[dict], price: O
                      f"{tie_margin(buy['unit_cost_usd'])} of what you pay" if tie
                      else f"Could make in-house at {unit_dollars(make['unit_cost_usd'])} on your {who}{ratio}")
     row["unit_cost_usd"] = buy["unit_cost_usd"]
-    row["total_cost_usd"] = _line_total(buy["unit_cost_usd"], qty)
+    lot = (price or {}).get("lot")
+    row["total_cost_usd"] = (_line_total(lot["price_usd"], qty, lot["per"]) if lot
+                             else _line_total(buy["unit_cost_usd"], qty))
     row["marginal"] = False
     row["machine_rate_usd"] = None
     if buy.get("process") and buy["process"] != make["process"]:
@@ -1588,8 +1616,8 @@ def apply_catalog_meta(
             per_file[it["filename"]] = {
                 k: row.get(k) for k in ("part_number", "description", "quantity", "material", "material_class",
                                         "material_grade", "material_note", "row", "part_specs", "spec_notes",
-                                        "current_price_usd", "current_price")
-                if k not in ("part_specs", "spec_notes", "current_price_usd", "current_price", "material_grade")
+                                        "current_price_usd", "current_price", "current_price_lot")
+                if k not in ("part_specs", "spec_notes", "current_price_usd", "current_price", "current_price_lot", "material_grade")
                 or row.get(k)
             }
     manifest_json = dict(batch.manifest_json or {})
@@ -2028,7 +2056,7 @@ CSV_HEADER = (
     "machine_hours_each,machine_hours_total,part_mass_kg_each,material_kg_total,"
     "unit_cost_usd,total_cost_usd,price_note,status,error,material_used_kg_each,material_used_kg_total,"
     "name,description,on_parts_list,current_price_usd_each,current_price_from,make_usd_each,make_on,"
-    "buy_usd_each,buy_from,saving_usd_each,saving_usd_total,"
+    "buy_usd_each,buy_from,saving_usd_each,saving_usd_total,current_price_lot,"
     "specs,supplier_must_hold,outcome,signed_off_by,signed_off_at,signoff_out_of_date\n"
 )
 
@@ -2068,6 +2096,7 @@ def board_csv_rows(board: dict) -> Iterable[str]:
         route = r.get("route") or {}
         mat = r.get("material") or {}
         note = r.get("price_withheld") or ""
+        lot = (r.get("current_price") or {}).get("lot")
         if r.get("marginal") and r.get("unit_cost_usd") is not None:
             note = "your machine at marginal rate"
         yield ",".join([
@@ -2085,6 +2114,7 @@ def board_csv_rows(board: dict) -> Iterable[str]:
             cash((r.get("make") or {}).get("unit_cost_usd")), f((r.get("make") or {}).get("machine")),
             cash((r.get("buy") or {}).get("unit_cost_usd")), f(_buy_from(r.get("buy"))),
             cash((r.get("saving") or {}).get("each")), cash((r.get("saving") or {}).get("total")),
+            f(f"{cash(lot['price_usd'])} per {lot['per']}") if lot else "",
             f("; ".join((r.get("specs") or {}).get("summary") or []) or None),
             f("; ".join((r.get("specs") or {}).get("supplier_must_hold") or []) or None),
             f(OUTCOME_WORDS.get(r.get("outcome"), r.get("outcome"))),

@@ -20,12 +20,15 @@ here flips a cost band to ``validated``.
 from __future__ import annotations
 
 import logging
+import math
+from decimal import Decimal
 from typing import Any, Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db.models import PartContext
+from src.services.measurements import price_per_part
 
 logger = logging.getLogger("cadverify.part_context_service")
 
@@ -168,16 +171,16 @@ def normalize_buy_price(value, *, source: str, run_id: Optional[str] = None) -> 
     if price is None:
         if each is None:
             raise ValueError("buy_price needs usd_each or price_usd")
-        price = float(each) * per
+        price = float(Decimal(str(each)) * per)
     # Catalog unit prices and their lot totals must survive validation again on upsert.
     if price > MAX_BUY_PRICE_USD:
         raise ValueError(f"buy_price.price_usd must be at most ${MAX_BUY_PRICE_USD:,}")
-    if price / per < 0.000001:
-        raise ValueError("The smallest price we can save is $0.000001 per part.")
-    usd_each = round(price / per, 6)
+    usd_each = price_per_part(price, per)
+    if each is not None and abs(each - usd_each) > math.ulp(usd_each):
+        raise ValueError("The unit price and the lot price disagree. Check the price and the number of parts.")
     if source not in BUY_PRICE_SOURCES:
         raise ValueError(f"buy_price source must be one of {BUY_PRICE_SOURCES}")
-    return {"usd_each": usd_each, "price_usd": round(float(price), 6), "per": per, "source": source,
+    return {"usd_each": usd_each, "price_usd": float(price), "per": per, "source": source,
             "run_id": run_id, "updated_at": datetime.now(timezone.utc).isoformat()}
 
 
