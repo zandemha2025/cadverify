@@ -121,6 +121,12 @@ export interface FormattedDelta {
   direction: DeltaDirection;
 }
 
+export function compareRoute(pick: CostCompareUnitRow["a"]): string {
+  if (pick?.unit_cost_usd == null) return "";
+  const source = pick.same_process_outside ? "Job shop" : pick.in_house ? "In house" : null;
+  return [pick.process && procLabel(pick.process), pick.material, source].filter(Boolean).join(" · ");
+}
+
 export function priceChangePct(a: number | null, b: number | null): number | null {
   if (a == null || b == null || a <= 0 || b <= 0) return null;
   const percent = ((b - a) / a) * 100;

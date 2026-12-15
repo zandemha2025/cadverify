@@ -748,10 +748,10 @@ class CompareRfqKeyMatrix {
       );
     }
     const expectedUi = {
-      1: ["1", "$10.00", "$12.35", "+$2.35 (+23.5%)"],
-      10: ["10", "$20.00", "$15.00", "-$5.00 (-25%)"],
-      100: ["100", "$8.00", "—", "—"],
-      1000: ["1,000", "—", "$7.00", "—"],
+      1: ["1", "$10.00 CNC 3-Axis · aluminum", "$12.346 MJF (HP) · polymer", "+$2.346 (+23.5%)"],
+      10: ["10", "$20.00 CNC 3-Axis · aluminum", "$15.00 MJF (HP) · polymer", "-$5.00 (-25%)"],
+      100: ["100", "$8.00 CNC 3-Axis · aluminum", "—", "—"],
+      1000: ["1,000", "—", "$7.00 MJF (HP) · polymer", "—"],
     };
     this.equal(id, "visible compare table exact formatting", first.rows, expectedUi);
     const screenshot = await this.shot("work-06-compare-exact", actor, true);
@@ -789,7 +789,7 @@ class CompareRfqKeyMatrix {
       observed: {
         url: actor.page.url(),
         visible: [
-          "Quantity 1 showed $10.00 versus $12.35 and +$2.35 (+23.5%).",
+          "Quantity 1 showed $10.00 versus $12.346 and +$2.346 (+23.5%).",
           "Quantity 10 showed $20.00 versus $15.00 and -$5.00 (-25%).",
           "A-only quantity 100 and B-only quantity 1,000 showed em dashes for unavailable deltas.",
         ],
@@ -800,7 +800,7 @@ class CompareRfqKeyMatrix {
         },
         numeric: {
           quantities: [1, 10, 100, 1000],
-          positiveDeltaUsd: 2.35,
+          positiveDeltaUsd: 2.346,
           positiveDeltaPct: 23.5,
           negativeDeltaUsd: -5,
           negativeDeltaPct: -25,

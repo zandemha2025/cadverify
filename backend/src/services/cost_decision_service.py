@@ -1451,7 +1451,7 @@ def _unit_costs_by_qty(result_json: dict) -> dict:
 
 
 def _recommended_unit_by_qty(result_json: dict) -> dict:
-    """qty(str) -> recommended {process, unit_cost_usd} from the decision."""
+    """Each price belongs to the selected route for that lot, even when the first route differs."""
     decision = result_json.get("decision") or {}
     rec = decision.get("recommendation") or {}
     out = {}
@@ -1460,8 +1460,13 @@ def _recommended_unit_by_qty(result_json: dict) -> dict:
             price = r.get("unit_cost_usd")
             out[str(q)] = {
                 "process": r.get("process"),
+                "material": r.get("material"),
                 "unit_cost_usd": price if positive_price(price) else None,
             }
+            if r.get("same_process_outside") is True or r.get("same_process") is True:
+                out[str(q)]["same_process_outside"] = True
+            elif r.get("in_house") is True:
+                out[str(q)]["in_house"] = True
     return out
 
 

@@ -398,3 +398,19 @@ def test_comparison_withholds_an_unusable_price_on_both_surfaces(price):
     assert change["b"]["unit_cost_usd"] is None
     assert result["unit_costs_by_process"]["b"]["cnc_3axis"]["10000"] is None
     assert change["delta_usd"] is change["delta_pct"] is None
+
+
+def test_comparison_label_uses_the_method_and_grade_at_this_quantity():
+    from src.services.cost_decision_service import build_comparison
+
+    a, b = report(), report()
+    pick = b["decision"]["recommendation"]["10000"]
+    pick.update(process="binder_jetting", material="SS316L", unit_cost_usd=7.1636, same_process_outside=True)
+    b["estimates"].append(row("binder_jetting", 8.121, material="SS316L", in_house=True))
+    result = build_comparison(record(a), record(b))
+    change, = result["unit_cost_by_qty"]
+    assert change["b"] == {
+        "process": "binder_jetting", "material": "SS316L", "unit_cost_usd": 7.1636, "same_process_outside": True,
+    }
+    assert result["unit_costs_by_process"]["b"]["binder_jetting"]["10000"] == 8.121
+    assert result["b"]["make_now_process"] == "cnc_3axis"

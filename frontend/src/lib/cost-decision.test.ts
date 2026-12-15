@@ -21,6 +21,7 @@ import {
   redesignedForQty,
   recommendedQuantities,
   formatUnitCostDelta,
+  compareRoute,
   priceChangePct,
   formatPercentChange,
   cheaperSide,
@@ -160,6 +161,15 @@ test("formatUnitCostDelta omits the pct clause when delta_pct is null", () => {
   const r = formatUnitCostDelta(5, null);
   assert.equal(r.text, "+$5.00");
   assert.equal(r.direction, "pricier");
+});
+
+test("comparison labels name the route, grade and shop when known", () => {
+  const pick = { process: "binder_jetting", material: "SS316L", unit_cost_usd: 7.1636 };
+  assert.equal(compareRoute({ ...pick, same_process_outside: true }), "Binder Jetting · SS316L · Job shop");
+  assert.equal(compareRoute({ ...pick, in_house: true }), "Binder Jetting · SS316L · In house");
+  assert.equal(compareRoute({ ...pick, material: null }), "Binder Jetting");
+  assert.equal(compareRoute({ ...pick, unit_cost_usd: null }), "");
+  assert.equal(compareRoute(null), "");
 });
 
 test("route comparisons retain small changes until the percentage is displayed", () => {

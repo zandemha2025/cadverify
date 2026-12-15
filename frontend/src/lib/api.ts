@@ -1494,10 +1494,18 @@ export interface CostCompareSummary {
   created_at: string;
 }
 
+export interface CostComparePrice {
+  process: string | null;
+  material?: string | null;
+  unit_cost_usd: number | null;
+  in_house?: boolean;
+  same_process_outside?: boolean;
+}
+
 export interface CostCompareUnitRow {
   quantity: number;
-  a: { process: string | null; unit_cost_usd: number | null } | null;
-  b: { process: string | null; unit_cost_usd: number | null } | null;
+  a: CostComparePrice | null;
+  b: CostComparePrice | null;
   delta_usd: number | null;
   delta_pct: number | null;
 }
