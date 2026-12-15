@@ -104,7 +104,9 @@ In the hosted conversion job, add a machine with a long multilingual label on th
 
 Follow **Decide** and reload the saved result. At 320 and 390 pixels the five controls must sit above the decision with room for each label. Inspect both `machine-decision-*` frames.
 
-At 320 pixels review a supplier price and save the order for 100 parts. At 320 and 1280 pixels change quantities before signing. Expect approval and note saving to stay disabled. Restore the order and compare the multilingual note, quantity, source and exact price with the saved record. Approve it at 1280 pixels. Check `approval-guard-*`, `approval-restored-*` and `approval-signed-1280.png`. The Classic browser job should also verify cancellation and quantity changes without a write.
+In the isolated decision, change only the context returned by one read. The price is $200 per two parts with annual demand of 1,000. At 100, check the per-part saving and the absence of an annual claim. Choose **Show 1,000**. Compare the saving to the stored 1,000-part estimate at both widths. Inspect `annual-before-320` and `annual-matched-*`. Remove the override and reload the original $12.40 per two.
+
+Review that supplier price at 320 pixels and save the order for 100 parts. At 320 and 1280 pixels change quantities before signing. Expect approval and note saving to stay disabled. Restore the order and compare the note, quantity, source, $6.20 unit price, lot and $620.00 total with the saved record. Approve at 1280 pixels. Reopen the signed result at both widths. Check `approval-guard-*`, `approval-restored-*`, `approval-order-*`, `approval-route-*` and `approval-signed-*`. The route must show the entire selected name and respond to keyboard focus. Keep the long multilingual fields for pull requests and ordinary catalog names and notes for the main push.
 
 In `catalog-pricing.mjs` the board uses synthetic rows linked to the disposable decision. Compare the line amounts, totals and approval warnings at both widths. Open the saved decision on mobile and the print summary on desktop. Inspect the `catalog-*` frames. Check the database-backed catalog tests separately for imported prices and parent lots.
 
@@ -127,6 +129,10 @@ Run `frontend/scripts/workspace-privacy.mjs` on the same isolated service. Try s
 Download the conversion job artifact and inspect the frames and `evidence.json` in `conversion` and `workspace-privacy`. Record missed checks. Use `site-journey.mjs` and `site-redesign-states.mjs` for legacy, managed and email-link flows. At 320, 390 and 1000 pixels, tab through the four menu links and check focus after Escape, an outside click and a resize. The email, CAPTCHA and phone fixtures cannot demonstrate message delivery. The browser checks do not measure visitor conversion rates.
 
 ## Classic Verify
+
+After approval in the P7 journey, preview a changed supplier and changed rates on the two list reads. Check **Stale** in history and **Previously approved** in RFQ selection. The supplier change requires a draft. The rates warning asks for review. Remove both previews and verify that the saved approval and its timestamps remain unchanged. These display checks do not exercise release authorization.
+
+At 12,000 units the synthetic stainless part should show $7.1636 each in Verify and $85,963.20 per year in Programs. A result of $85,920 used the rounded unit price. In the copied comparison, keep a $0.00245 job shop price distinct from the in-house estimate.
 
 Run the human and enterprise browser jobs with disposable accounts. After signup, wait for the enabled **Check your first CAD part** control and the empty account’s upload prompt. A change to the Verify URL can precede the records response.
 

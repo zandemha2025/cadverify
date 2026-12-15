@@ -11,17 +11,17 @@ Use Java 11 or newer, curl and shasum. The proof script pins TLC 1.7.4 by SHA-25
 
 ## Scope and sync
 
-The source map below covers `9ddfa649bdfdd50109c33ef16228989b02d1bbfb`. Before marking the check complete, compare that revision to the checkout and run the model and the hosted HTTP checks. Review any change in these files, their callers and the public file handlers using /maintain-formal-verification-skill.
+The source map below covers `7a0142ea956fddeee7236af394120a2928ae200b`. Before marking the check complete, compare that revision to the checkout and run the model and the hosted HTTP checks. Review any change in these files, their callers and the public file handlers using /maintain-formal-verification-skill.
 
 ```sh
-git diff 9ddfa649bdfdd50109c33ef16228989b02d1bbfb -- backend/src/api/rfq_packages.py \
+git diff 7a0142ea956fddeee7236af394120a2928ae200b -- backend/src/api/rfq_packages.py \
   backend/src/services/{supplier_links,rfq_package_service,cost_decision_service,signoff_service,part_context_service}.py \
   scripts/enterprise/{Release.tla,Release.cfg,release-view.mjs,prove.sh,check_release_guard.py,verify.sh}
 ```
 
 * `Init` captures the aggregate outcome of `_build_item` and `create_package` in `rfq_package_service.py`. The build decision stays fixed. Approval after a draft requires a new package.
 * `ReviewChanges` represents current approval, staleness, time of sign-off and specification checks in `_reviewed_lines` and `releasable`. A new sign-off after creation cannot cover the earlier package.
-* `TermsChange` covers `_terms_match` and `signoff_service.supplier_basis_matches`. For a supplier outcome, the signed order quantity must match the request. The current price and source must match the decision. Only an explicit unpriced choice matches an absent price.
+* `TermsChange` covers `_terms_match` and `signoff_service.supplier_basis_matches`. For a supplier outcome, the signed order quantity must match the request. The current price and source must match the decision. Only an explicit unpriced choice matches an absent price. An equivalent unit price from the same source leaves the original lot intact. The model checks the terms match as one condition. Verify lot arithmetic separately with `test_supplier_decision_basis.py` and internal versus supplier copies with `test_cost_pdf_unicode.py`.
 * `Share`, `Revoke` and `ReadLink` map to `create_package_link`, `revoke_package_link` and `_public_package` in `supplier_links.py`.
 * `StartArchive` models the initial authorization in `api/rfq_packages.py` for the buyer ZIP and `supplier_links.py` for the public ZIP and CAD. `FinishArchive` and `WithholdArchive` represent the second check after the server prepares the file and before it returns bytes.
 
