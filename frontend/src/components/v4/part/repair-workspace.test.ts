@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import * as binding from "../../../lib/workspace-binding.ts";
 import * as recovery from "../../../lib/api-recovery.ts";
+import * as review from "../../../lib/decision-review.ts";
 import * as outcome from "../fix/repair-outcome.ts";
 import * as jobs from "./kept-job-model.ts";
 
@@ -43,6 +44,7 @@ function session(reply: (url: string, init: RequestInit) => Response) {
     "@/lib/workspace-binding": { ...binding, browserWorkspace: tab, workspaceFetchRequired: tab.required },
     "@/lib/api-base": { API_BASE: "/api/proxy" },
     "@/lib/api-recovery": recovery,
+    "../../../lib/decision-review.ts": review,
     "../fix/repair-outcome": outcome,
     "./kept-job-model": jobs,
     "../work/work-bar": {
@@ -191,7 +193,28 @@ test("Compare refuses records from a changed account and blocks a subsequent app
   await new Promise(resolve => setImmediate(resolve));
   const rows = s.records.useRecords(["one", "two"]);
   assert(rows.every(row => row.detail === null && /workspace/i.test(row.error ?? "")));
-  await assert.rejects(s.records.approve("one", "approve"), { status: 409 });
+  await assert.rejects(s.records.approve("one", "approve", { approved_at: null, disposition_updated_at: null }), { status: 409 });
   assert.deepEqual(s.calls, ["/api/proxy/cost-decisions/one", "/api/proxy/cost-decisions/two"]);
+  s.assertBound();
+});
+
+test("Records sends the version that was read and surfaces a conflicting decision once", async () => {
+  const writes: unknown[] = [];
+  const stamp = { disposition_updated_at: "2026-01-02T10:00:00.000003+00:00", approved_at: null };
+  const terms = { usd_each: null, source: null };
+  const s = session((url, init) => {
+    writes.push([url, init.method, JSON.parse(String(init.body))]);
+    return Response.json({ code: "decision_changed", message: "Review the latest version." }, { status: 409 });
+  });
+  const choice = { disposition: "supplier", quantity: 50, note: "Keep", expected_supplier: terms } as const;
+  const conflict = { status: 409, message: "Review the latest version." };
+  await assert.rejects(s.records.setOutcome("one", choice, stamp), conflict);
+  await assert.rejects(s.records.approve("one", "Review", stamp), conflict);
+  await assert.rejects(s.records.reopen("one", stamp), conflict);
+  assert.deepEqual(writes, [
+    ["/api/proxy/cost-decisions/one/disposition", "PUT", { ...choice, expected_review: stamp }],
+    ["/api/proxy/cost-decisions/one/approve", "POST", { note: "Review", expected_review: stamp }],
+    ["/api/proxy/cost-decisions/one/approve", "DELETE", { expected_review: stamp }],
+  ]);
   s.assertBound();
 });
