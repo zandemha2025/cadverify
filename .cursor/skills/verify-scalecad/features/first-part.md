@@ -98,6 +98,14 @@ Use the browser’s disposable response for the same 3-axis operation, material 
 
 Repeat the comparison in the Node tests with equal prices, a missing operation and a duplicate row. Opening History, copying the decision or inspecting saved costs must preserve which side supplied the figure.
 
+### Recheck a saved machine and approve an order
+
+In the hosted conversion job, add a machine with a long multilingual label. Use the retained aluminum file. Try a missing file, then retry with the original bytes. Match the returned file hash and saved result. At 320, 390 and 1280 pixels, compare the same quantity before and after. Inspect `machine-before-*`, `machine-now-*` and `machine-lines-*`. At 1181 and 1440 pixels check the price, all three dimensions and the complete quantity picker in `machine-card-*`.
+
+At 320 and 1280 pixels review a supplier price, save the order for 100 parts and change quantities before signing. Expect approval and note saving to stay disabled. Restore the order and compare the multilingual note, quantity, source and exact price with the saved record. Approve it. Check `approval-guard-*`, `approval-restored-*` and `approval-signed-1280.png`. The Classic browser job should also verify cancellation and quantity changes without a write.
+
+In `catalog-pricing.mjs` the board uses synthetic rows linked to the disposable decision. Compare the line amounts, totals and approval warnings at both widths. Open the saved decision on mobile and the print summary on desktop. Inspect the `catalog-*` frames. Check the database-backed catalog tests separately for imported prices and parent lots.
+
 ### Check an uneven range
 
 Inspect `finished-preview-320.png`, `finished-preview-390.png` and `finished-preview-1024.png`. Check that the saved part fits inside its column and you can reach the order controls below it. At 320 pixels the column has 16 pixels of space on each side, leaving 288 for the viewer.
