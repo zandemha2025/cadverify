@@ -152,6 +152,10 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
 
   const selected = (k: OutcomeKey) =>
     k === "supplier" ? dec === k && !reviewSupplier && !!basis?.supplier && basis.quantity === q : dec === k && !!route && route.value === basisValue;
+  const differentOutcome = !!dec && !selected(dec);
+  const showingOtherTerms = differentOutcome && !reviewSupplier;
+  const canRestore = basis && qs.includes(basis.quantity) && (q !== basis.quantity || options.some(o => o.value === basisValue));
+  const approveLocked = differentOutcome || dirty || !!busy || confirm === "supplier";
   const basisWords = (sep: string) => (!basis ? "" : basis.supplier ? `${sep}at ${num(basis.quantity)}` : `${sep}${way(basis.process)}${sep}${basis.material}${sep}at ${num(basis.quantity)}`);
 
   const run = async (name: string, fn: () => Promise<unknown>, ok: string) => {
@@ -189,7 +193,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
   };
 
   const saveNote = () => {
-    if (!dec || !dirty) return;
+    if (!dec || !dirty || differentOutcome) return;
     void run("note", () => setOutcome(detail.id, { disposition: dec, note }, detail), reopened("Note saved"));
   };
 
@@ -364,6 +368,25 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
                 }}
               />
             ) : null}
+            {showingOtherTerms ? (
+              <div className="stale" role="status">
+                {canRestore && basis ? (
+                  <>
+                    <span>Return to the saved outcome to edit its note or approve it. Choose an outcome to save these changes instead.</span>
+                    <span>
+                      <button type="button" className="btn sm" disabled={!!busy} onClick={() => {
+                        setConfirm(null);
+                        setQ(basis.quantity);
+                        setRoutePick(null);
+                        setWhy(null);
+                      }}>Show saved outcome</button>
+                    </span>
+                  </>
+                ) : (
+                  <span>The saved route or quantity is unavailable. Record a new outcome before approving.</span>
+                )}
+              </div>
+            ) : null}
             {outcomeWhy ? (
               <p className="why" role="status">
                 {outcomeWhy}
@@ -387,7 +410,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
               </span>
             </div>
             <div className="bar2">
-              <button type="button" className={cx("btn sm", dec && dirty && "ink")} disabled={!dec || !dirty || !!busy || confirm === "supplier"} onClick={saveNote}>
+              <button type="button" className={cx("btn sm", dec && dirty && !differentOutcome && "ink")} disabled={!dec || !dirty || differentOutcome || !!busy || confirm === "supplier"} onClick={saveNote}>
                 {busy === "note" ? "Saving…" : "Save note"}
               </button>
               {dec && confirm !== "withdraw" ? (
@@ -445,7 +468,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
           </div>
         ) : null}
         <div className="sign">
-          <Chip tone={prior ? "warn" : approved ? "ok" : "unk"}>{approved ? (prior ? "Prior approval" : "Approved") : "Not reviewed"}</Chip>
+          <Chip tone={prior ? "warn" : approved ? "ok" : "unk"}>{approved ? (prior ? "Prior approval" : showingOtherTerms ? "Saved outcome approved" : "Approved") : "Not reviewed"}</Chip>
           <span>
             {approved
               ? `${who(detail.approved_by_user_id)} · ${stampUtc(detail.approved_at)}${detail.approval_note ? ` · “${detail.approval_note}”` : ""}`
@@ -460,11 +483,11 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
               )
             ) : (
               <button
-                className={cx("btn sm", !dirty && "ink")}
+                className={cx("btn sm", !approveLocked && "ink")}
                 type="button"
-                aria-disabled={dirty || !!busy || confirm === "supplier"}
+                aria-disabled={approveLocked}
                 onClick={() => {
-                  if (dirty || busy || confirm === "supplier") return;
+                  if (approveLocked) return;
                   void run("approve", () => approve(detail.id, apNote, detail), "Approved").then((ok) => ok && setApNote(""));
                 }}
               >
