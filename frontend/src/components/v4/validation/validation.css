@@ -6,6 +6,7 @@
 .ob .val-figs .fig b{font-size:20px}
 .ob .val-sub{padding:2px 16px 12px;font-size:12px;line-height:1.45;color:var(--ink3);margin:0}
 .ob .val-t{width:100%;border-collapse:collapse;font-size:13px}
+.ob .val-row,.ob .val-part,.ob .val-t.stack td{overflow-wrap:anywhere}
 .ob .val-t th{font-size:12px;font-weight:600;color:var(--ink3);text-align:left;padding:6px 10px;border-bottom:1px solid rgba(20,24,31,.1)}
 .ob .val-t td{padding:9px 10px;border-top:1px solid rgba(20,24,31,.07);vertical-align:top}
 .ob .val-t tr:first-child td{border-top:0}
