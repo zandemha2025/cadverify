@@ -139,3 +139,15 @@ def test_fractional_unit_keeps_each_line_and_exposes_a_real_gap():
     assert footed_items({"x": 0.00125, "y": 0.00125}, 0.0025) == {
         "x": 0.0013, "y": 0.0013, "rounding": -0.0001,
     }
+
+
+def test_adjusted_price_below_the_last_engine_digit_stays_positive():
+    from src.costing.footing import printed_items
+    from src.services.cost_pdf_service import _format_money
+
+    items = {"machine": .0001, "your_actuals": -.000075}
+    result = printed_items(items, .000025)
+    assert {k: f"{v:f}" for k, v in result.items()} == {"machine": "0.000100", "your_actuals": "-0.000075"}
+    assert _format_money(.000025, unit=True) == "$0.000025"
+    assert _format_money(result["your_actuals"]) == "$-0.000075"
+    assert "not_in_lines" in printed_items(items, .000026)

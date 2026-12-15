@@ -74,3 +74,15 @@ test("a mismatched input total gets the same explanation as the breakdown", () =
   assert.equal(inputMismatch(estimate(5, {})), null);
   assert.equal(inputMismatch(null), null);
 });
+
+test("a fourfold shop reduction keeps a tiny part above zero in every breakdown", () => {
+  const e = estimate(.000025, { machine: .0001, your_actuals: -.000075 });
+  const expected = [.0001, -.000075];
+  assert.deepEqual(partLines(e).map(l => l.value), expected);
+  assert.deepEqual(savedLines(e).map(l => l.usd), expected);
+  assert.deepEqual(lineRows(e).map(l => l.v), expected);
+  assert.deepEqual(sumCheck(e), { sum: .000025, coherent: true, note: null });
+  assert.equal(partPrice(e.unit_cost_usd), "$0.000025");
+  assert.equal(signedMoney(-.000075), "−$0.000075");
+  assert.equal(sumCheck(estimate(.000026, e.line_items)).coherent, false);
+});

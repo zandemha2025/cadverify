@@ -1,7 +1,9 @@
 /** Reconcile a printed unit price the same way as the two CSVs and PDF in costing/footing.py. */
 export const ROUNDING_KEY = "rounding";
 
-function scaled(v: number, places: 2 | 4) {
+type Places = 2 | 4 | 6;
+
+function scaled(v: number, places: Places) {
   if (!Number.isFinite(v)) return 0;
   // Shift the decimal string first. Multiplying 1.005 by 100 loses the half step.
   const [digits, exponent = "0"] = Math.abs(v).toString().split("e");
@@ -34,7 +36,7 @@ export function foldedTooling(e: { line_items?: Record<string, number> | null; d
 
 export interface Footing {
   lines: { key: string; usd: number }[];
-  places: 2 | 4;
+  places: Places;
   unit: number;
   adjustment: number;
   isRounding: boolean;
@@ -43,7 +45,8 @@ export interface Footing {
 }
 
 export function footLines(items: Record<string, number> | null | undefined, unit: number): Footing {
-  const places = cents(unit) / 100 === unit ? 2 : 4;
+  const places = cents(unit) / 100 === unit ? 2
+    : Math.abs(unit) < .001 && scaled(unit, 4) / 10_000 !== unit ? 6 : 4;
   const scale = 10 ** places;
   const lines: Footing["lines"] = [];
   let exactSum = 0;
@@ -68,7 +71,8 @@ export function footLines(items: Record<string, number> | null | undefined, unit
 export function roundingWords(f: Footing): string {
   const usd = (v: number, d: number) => `$${v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d })}`;
   const unit = usd(f.unit, f.places);
-  if (!f.isRounding) return `The source lines add to ${usd(f.exactSum, 4)}. Check the difference from ${unit}.`;
+  if (!f.isRounding) return `The source lines add to ${usd(f.exactSum, Math.max(4, f.places))}. Check the difference from ${unit}.`;
+  if (f.places === 6) return `Each line shows six decimal places. The original amounts add up to ${unit} per part.`;
   if (f.places === 4) return `Each line shows four decimal places. The original amounts add up to ${unit} per part.`;
   return `We round each line to the nearest cent. Left unrounded they add to ${usd(f.exactSum, 4)}, which is ${unit}.`;
 }

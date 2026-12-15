@@ -71,8 +71,10 @@ def line_name(key: str) -> str:
 
 
 def line_places(unit_cost) -> int:
-    """Cent-priced records retain the original two-place display."""
+    """Keep six places only for tiny rates moved below the engine's precision by calibration."""
     unit = float(unit_cost or 0.0)
+    if abs(unit) < .001 and unit != round(unit, 4):
+        return 6
     return 2 if unit == round(unit, 2) else 4
 
 

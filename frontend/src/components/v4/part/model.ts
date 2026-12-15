@@ -719,7 +719,8 @@ export function costLines(e: CostEstimate | null | undefined): CostLine[] {
     })
     .sort((a, b) => b.value - a.value);
   if (f.adjustment && f.isRounding) {
-    lines.push({ key: ROUNDING_KEY, name: "Rounding", value: f.adjustment, src: { kind: "typ", label: "Arithmetic" }, how: roundingWords(f), band: f.places === 4 ? "four decimal places" : "the lines rounded to the cent" });
+    const band = f.places === 6 ? "six decimal places" : f.places === 4 ? "four decimal places" : "the lines rounded to the cent";
+    lines.push({ key: ROUNDING_KEY, name: "Rounding", value: f.adjustment, src: { kind: "typ", label: "Arithmetic" }, how: roundingWords(f), band });
   }
   return lines;
 }
