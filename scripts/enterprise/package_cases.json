@@ -1408,6 +1408,10 @@
       {
         "journey": "industrial",
         "label": "One extra setup minute on each of two jobs consumes two free minutes"
+      },
+      {
+        "journey": "industrial",
+        "label": "The stock route keeps quantity, currency and price together in both reading directions"
       }
     ],
     "tests": [
@@ -1415,7 +1419,8 @@
       "backend/tests/test_planning_entered.py::test_workshop_only_books_explicitly_qualified_jobs_with_known_readiness",
       "backend/tests/test_planning_calendar_site.py::test_free_minutes_include_setup_once_per_job_and_station",
       "backend/tests/test_planning_industrial_pg.py::test_an_arrival_that_omitted_setup_from_free_minutes_requires_a_new_review",
-      "frontend/src/components/v4/decisions/simulation.test.ts::station messages keep the reported shortfall separate from an unknown amount"
+      "frontend/src/components/v4/decisions/simulation.test.ts::station messages keep the reported shortfall separate from an unknown amount",
+      "frontend/src/components/v4/decisions/plan-report.test.ts::supply routes keep the order, amount and site separate in a right-to-left layout"
     ],
     "gap": "Compare plant calendars and transit assumptions with actual work center availability."
   },

@@ -639,7 +639,8 @@
       "A single missing minute still withholds delivery",
       "Exactly 370 free minutes restore the modeled arrival and on-demand total",
       "Missing free time stays unknown even with an open shift",
-      "One extra setup minute on each of two jobs consumes two free minutes"
+      "One extra setup minute on each of two jobs consumes two free minutes",
+      "The stock route keeps quantity, currency and price together in both reading directions"
     ]
   },
   "assembly": {

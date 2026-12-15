@@ -382,12 +382,25 @@ await checkWorkspace(async ({ p, rec, req, button, by, section, clickFor, txt, n
       heldRoute.total_cents === null && heldRoute.ceiling_cents === null && heldRoute.estimated_delta_cents === null &&
       short.alternatives[0].total_cents === 10025,
   );
+  const stockOffer = p.getByRole("region", { name: "Supply routes" })
+    .getByRole("listitem").filter({ has: txt(p, "Stock") }).filter({ hasText: "Through day" });
+  const readings = [];
   for (const width of [1280, 320, 390]) {
     await noClip(p, width, width === 320 ? "rtl" : "ltr");
     await frame(calendar, "setup-short-" + width);
+    await frame(stockOffer, "setup-stock-" + width);
+    const reading = await stockOffer.evaluate(el => ({
+      text: el.innerText.replace(/\s+/g, " "),
+      order: getComputedStyle(el).direction,
+      frame: document.documentElement.dir,
+      fits: el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1,
+    }));
+    readings.push(reading.fits && reading.order === "ltr" && reading.frame === (width === 320 ? "rtl" : "ltr") &&
+      reading.text.includes("Stock · $100.25") && reading.text.includes("10 pieces · Through day 30 · USD"));
     rec("Setup shortfall fits " + width + "px", await calendar.evaluate((node) =>
       node.scrollWidth <= node.clientWidth + 1 && node.clientWidth > 0));
   }
+  rec("The stock route keeps quantity, currency and price together in both reading directions", readings.length === 3 && readings.every(Boolean));
   await noClip(p, 1280);
   const oneShort = await millLimit("369");
   await calendar.getByText("1 minute short").waitFor();
