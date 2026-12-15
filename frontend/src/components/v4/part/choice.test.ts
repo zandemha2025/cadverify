@@ -73,6 +73,12 @@ test("a job shop running your process can win without becoming your machine esti
   assert.equal(pairAt(cost(10), 100), null);
 });
 
+test("a small model tie names the one-cent limit and keeps both unit prices", () => {
+  const why = pickWhy({ in_house: { ...inside100, unit_cost_usd: 0.015 }, outside: { ...outside100, unit_cost_usd: 0.025 },
+    pick: "in_house", basis: "tie" } as never, 100);
+  assert.match(why, /\$0\.015 each, within one cent .* outside at \$0\.025/);
+});
+
 test("the reason restates the engine's numbers", () => {
   const r = report();
   // op-07: a tie is said with its tolerance; a cheaper outside route is never "made on your machine".

@@ -9,10 +9,8 @@
  */
 import type { CostDecisionGovernance, CostDecisionSummary, CostEstimate, CostOptionPair, CostOptionSide, CostPickBasis, CostReport } from "@/lib/api";
 import { days, methodName, money, qtyWord, type DecideOption } from "./model.ts";
+import { supplierDollars, tieMargin } from "./buy-price.ts";
 import { isOutsideTwin, supportsPick, supportsProcessLabel } from "./operation-coverage.ts";
-
-/** Within this share of the buy price (or a cent) making and buying are a tie: either way, no saving (backend decision.TIE_PCT). */
-export const TIE_PCT = 2;
 
 /** In-house and the cheapest outside route at one quantity, when a machine you own clears a route. */
 export function pairAt(cost: CostReport | null | undefined, q: number): CostOptionPair | null {
@@ -109,7 +107,7 @@ export function pickWhy(pair: CostOptionPair, q: number): string {
         o.lead_high_days != null && i.lead_low_days != null && o.lead_high_days < i.lead_low_days ? ` Outside arrives sooner: ${leadText(o)} against ${leadText(i)}.` : ""
       }`;
     case "tie":
-      return `Either: no saving. Made on ${mine} at ${money(i.unit_cost_usd)} each, within ${TIE_PCT}% of ${oName.toLowerCase()} outside at ${money(o.unit_cost_usd)}; your machine stays the pick.`;
+      return `Either: no saving. Made on ${mine} at ${supplierDollars(i.unit_cost_usd)} each, within ${tieMargin(o.unit_cost_usd)} of ${oName.toLowerCase()} outside at ${supplierDollars(o.unit_cost_usd)}; your machine stays the pick.`;
     case "outside_cheaper":
       return `${oName} outside, at ${money(o.unit_cost_usd)} each, costs ${money(diff)} less (${pct}%) than ${mine} at ${money(i.unit_cost_usd)} (${range}).`;
     case "outside_sooner":

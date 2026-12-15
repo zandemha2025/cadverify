@@ -516,6 +516,31 @@ def test_a_current_price_decides_and_gives_the_saving_the_typed_one_wins():
     assert typed["bucket"] == "outside" and typed["could_make"]["times"] == 5.0
 
 
+@pytest.mark.parametrize("make,paid", [(0.015, 0.025), (0.035, 0.025), (0.49, 0.50), (0.98, 1), (1.02, 1)])
+def test_exact_price_ties_add_no_saving_at_either_boundary(make, paid):
+    from src.costing.decision import prefer_in_house
+
+    decision = _in_house_decision(_opt(make, make * 0.8, paid))
+    bought = _row(decision, meta={"row": 2, "quantity": 10, "current_price_usd": paid})
+    assert bought["tie"] and bought["bucket"] == "outside" and bought["saving"] is None
+    assert ("within one cent" if paid < 0.5 else "within 2%") in bought["reason"]
+    answer = cr.make_or_buy_answer([bought])
+    assert answer["ties"] == 1 and answer["saving_parts"] == 0 and answer["saving_usd"] is None
+    # Without a price the buyer actually pays, the same tie keeps the owned route.
+    assert prefer_in_house({"unit_cost_usd": make}, {"unit_cost_usd": paid}) == ("in_house", "tie")
+
+
+def test_exact_price_tie_does_not_swallow_a_smaller_price_or_a_faster_supplier():
+    from src.costing.decision import prefer_in_house
+
+    for make, paid in [(0.014999, 0.025), (0.979999, 1.0)]:
+        assert cr.make_or_buy_pick({"unit_cost_usd": make}, paid) == ("in_house", "in_house_cheapest")
+    for make, paid in [(0.035001, 0.025), (1.020001, 1.0)]:
+        assert cr.make_or_buy_pick({"unit_cost_usd": make}, paid) == ("outside", "outside_cheaper")
+    assert prefer_in_house({"unit_cost_usd": 1.02, "lead_low_days": 5},
+                           {"unit_cost_usd": 1, "lead_high_days": 4}) == ("outside", "outside_sooner")
+
+
 def test_a_metal_route_priced_in_another_grade_says_so():
     d = _decision("makeable_in_house", estimates=[_est("cnc_turning", 10, 30.0, material="304 Stainless", owned=True)],
                   resource={"machine": "Haas ST-20", "process": "cnc_turning"})

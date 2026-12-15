@@ -940,8 +940,8 @@ def _bucket_rule() -> str:
 
     return ("Make in-house when one of your machines makes it for less than buying it: what you pay today "
             "where you gave a price, else the cheapest outside price. A buy price that is lower is never made "
-            f"in-house. Within {TIE_PCT:g}% of each other it's a tie, either way with no saving: a part you "
-            "already buy stays bought, and it adds nothing to the saving.")
+            f"in-house. Within {TIE_PCT:g}% of each other or one cent, whichever is larger, the two prices tie. "
+            "A part you already buy stays bought and adds nothing to the saving.")
 
 
 BUCKET_RULE = _bucket_rule()
@@ -1034,7 +1034,7 @@ def decide_make_or_buy(row: dict, *, result: dict, opt: Optional[dict], price: O
     else:
         pick, basis = (opt or {}).get("pick") or "in_house", (opt or {}).get("basis")
     row["make_or_buy_basis"] = basis
-    from src.costing.decision import TIE_PCT
+    from src.costing.decision import tie_margin
 
     tie = basis == "tie"
     if tie:
@@ -1044,7 +1044,7 @@ def decide_make_or_buy(row: dict, *, result: dict, opt: Optional[dict], price: O
             each, total = purchase_saving(make["unit_cost_usd"], price["usd_each"], qty)
             row["saving"] = {"each": each, "total": total, "vs": price["source"]}
         if tie:
-            row["reason"] = (f"{row['reason']} · Either: no saving: within {TIE_PCT:g}% of the outside price "
+            row["reason"] = (f"{row['reason']} · Either: no saving: within {tie_margin(buy['unit_cost_usd'])} of the outside price "
                              f"(${buy['unit_cost_usd']:,.2f})")
         return
     # Buying wins (or, on a tie with what you pay today, the part stays bought): it moves to
@@ -1057,7 +1057,7 @@ def decide_make_or_buy(row: dict, *, result: dict, opt: Optional[dict], price: O
     who = make["machine"] or process_words(make["process"])
     ratio = f" ({row['could_make']['times']:g}× the buy price)" if times else ""
     row["reason"] = (f"Either: no saving: making it on your {who} costs ${make['unit_cost_usd']:,.2f}, within "
-                     f"{TIE_PCT:g}% of what you pay" if tie
+                     f"{tie_margin(buy['unit_cost_usd'])} of what you pay" if tie
                      else f"Could make in-house at ${make['unit_cost_usd']:,.2f} on your {who}{ratio}")
     row["unit_cost_usd"] = buy["unit_cost_usd"]
     row["total_cost_usd"] = round(buy["unit_cost_usd"] * qty, 2)

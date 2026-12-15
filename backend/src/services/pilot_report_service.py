@@ -346,7 +346,7 @@ def answer_words(a: Optional[dict], has_list: bool) -> Optional[dict]:
     if a.get("ties"):
         from src.costing.decision import TIE_PCT
 
-        rest.append(f"{a['ties']} either way: no saving, within {TIE_PCT:g}% of what you pay")
+        rest.append(f"{n(a['ties'], 'tie')} with no saving (within {TIE_PCT:g}% or one cent of your price)")
     if a.get("new_machine"):
         rest.append(f"{a['new_machine']} need a new machine")
     # A part that can't be made as drawn is answered (op-28); the rest that aren't

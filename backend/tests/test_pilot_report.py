@@ -22,6 +22,7 @@ def test_the_headline_is_the_run_pages_own_words():
     assert mixed["sub"] == ("Buy 6 · 2 can’t be made as drawn · 16 can’t be decided yet (9 not checked, 3 not priced yet, "
                             "4 to go) · parts on your list, at their listed quantities")
     assert w["missing"] == "3 in-house parts have no current price, so they aren’t in the saving."
+    assert "1 tie with no saving (within 2% or one cent of your price)" in pr.answer_words({**ANSWER, "ties": 1}, True)["sub"]
     every = {**ANSWER, "make": 17, "make_without_price": 0, "undecided": 0, "cant_make": 0, "not_checked": 0}
     assert pr.answer_words(every, False)["head"] == "Make these 17 parts in-house: save $398,445 against what you pay today"
     assert pr.answer_words({**ANSWER, "saving_usd": None, "saving_parts": 0}, True)["head"] == "Make 20 parts in-house, buy 6"

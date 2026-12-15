@@ -27,6 +27,7 @@ the recommendation is the cheapest route exactly as before.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Optional
 
 from src.analysis.models import ProcessType
@@ -51,14 +52,22 @@ IN_HOUSE_RULE = (
     "A machine you own that clears every check is recommended when it costs less "
     "than the cheapest outside route. An outside route that costs less is "
     f"recommended, as is one that is cheaper and arrives sooner beyond doubt. "
-    f"Within {TIE_PCT:g}% of each other the two are a tie: either way, no saving, "
-    "and your own machine stays the pick."
+    f"Within {TIE_PCT:g}% of each other or one cent, whichever is larger, the two prices tie. "
+    "There is no saving and your own machine stays the pick."
 )
 
 
 def is_tie(make_usd: float, buy_usd: float) -> bool:
     """Making and buying within ``TIE_PCT`` of the buy price (or a cent) of each other."""
-    return abs(float(make_usd) - float(buy_usd)) <= max(TIE_MIN_USD, abs(float(buy_usd)) * TIE_PCT / 100.0)
+    # Subtract decimal prices so $1.00 - $0.98 lands on the inclusive 2% boundary.
+    make, buy = Decimal(str(make_usd)), Decimal(str(buy_usd))
+    if not make.is_finite() or not buy.is_finite():
+        return False
+    return abs(make - buy) <= max(Decimal(str(TIE_MIN_USD)), abs(buy) * Decimal(str(TIE_PCT)) / 100)
+
+
+def tie_margin(buy_usd: float) -> str:
+    return "one cent" if abs(buy_usd) * TIE_PCT / 100 < TIE_MIN_USD else f"{TIE_PCT:g}%"
 
 
 @dataclass
@@ -426,7 +435,7 @@ def make_vs_buy(estimates_by_pq: dict, quantities, leadtimes_by_key,
 _BASIS_TEXT = {
     "in_house_only": "no outside route is priced",
     "in_house_cheapest": "it is the cheapest route",
-    "tie": f"the two are within {TIE_PCT:g}% of each other: either way, no saving",
+    "tie": f"the prices are within {TIE_PCT:g}% or one cent of each other, so there is no saving",
     "outside_cheaper": "the outside route costs less",
     "outside_sooner": "the outside route is cheaper and arrives sooner beyond doubt",
 }

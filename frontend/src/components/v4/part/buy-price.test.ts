@@ -1,7 +1,7 @@
 import { browserWorkspace } from "../../../lib/workspace-binding.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buyCompareText, buyPriceText, keepBuyingWhy, makeOrBuy, readTypedPrice, saveBuyPrice } from "./buy-price.ts";
+import { buyCompareText, buyPriceText, isTie, keepBuyingWhy, makeOrBuy, readTypedPrice, saveBuyPrice } from "./buy-price.ts";
 
 test("what you pay today reads with where it came from (oo-21)", () => {
   assert.equal(buyPriceText({ usd_each: 12.4, source: "you" }), "$12.40 each · you entered it");
@@ -58,6 +58,20 @@ test("the per count must be a whole number of parts, without locale substitution
 test("the stored amount and unit price keep sub-cent precision", () => {
   assert.equal(buyPriceText({ usd_each: 0.000124, price_usd: 0.0124, per: 100, source: "you" }),
     "$0.0124 per 100 ($0.000124 each) · you entered it");
+});
+
+test("one cent or two percent exactly never creates a saving", () => {
+  for (const [usd, paid] of [[0.015, 0.025], [0.035, 0.025], [0.49, 0.5], [0.98, 1], [1.02, 1]]) {
+    const make = { usd, machine: "Mill" };
+    assert.ok(isTie(usd, paid));
+    assert.equal(makeOrBuy(make, paid), "buy");
+    assert.equal(buyCompareText({ usd_each: paid, source: "you" }, make, 100000), null);
+    assert.match(keepBuyingWhy(make, paid), paid < 0.5 ? /within one cent/ : /within 2%/);
+  }
+  for (const [usd, paid] of [[0.014999, 0.025], [0.035001, 0.025], [0.979999, 1], [1.020001, 1]]) {
+    assert.equal(isTie(usd, paid), false);
+    assert.equal(makeOrBuy({ usd }, paid), usd < paid ? "make" : "buy");
+  }
 });
 
 test("a tie shows both prices once, without a competing annual saving or a cheaper-buy claim", () => {

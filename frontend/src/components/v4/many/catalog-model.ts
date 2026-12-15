@@ -9,6 +9,7 @@
 import { machineKind, processName } from "../process-names.ts";
 import { inText, type LengthUnit } from "../units/units.ts";
 import { runningRateWhy } from "../shop/running-rate.ts";
+import { TIE_PCT } from "../part/buy-price.ts";
 
 /* ------------------------------------------------------------------ */
 /*  The board, as GET /batch/{id}/catalog returns it                   */
@@ -490,7 +491,7 @@ export function answerText(board: Board | null): { head: string; sub: string; mi
   else head = a.parts ? "No part could be decided yet" : "No parts yet";
   const rest: string[] = [];
   if (a.saving_usd != null && a.saving_parts) rest.push(`Buy ${a.buy}`);
-  if (a.ties) rest.push(`${a.ties} either way: no saving, within 2% of what you pay`);
+  if (a.ties) rest.push(`${n(a.ties, "tie")} with no saving (within ${TIE_PCT}% or one cent of your price)`);
   if (a.new_machine) rest.push(`${a.new_machine} need a new machine`);
   // A part that can't be made as drawn is answered (op-28); the rest that aren't
   // decided say why, and on their own when there is only one reason.
