@@ -319,11 +319,18 @@ export function PartView({
 
   // Answers for the search palette, computed from this part's own results.
   const { setCurrentPart } = usePalette();
-  const specsHref = partViewHref(data.key, data.decisionId, "use", qs.includes(q) ? q : null, costPick);
+  const pricedQty = qs.includes(q) ? q : null;
   React.useEffect(() => {
-    if (!data.key) return;
-    setCurrentPart({ label: data.fileName, href: R.part(data.key, data.decisionId), specsHref });
-  }, [data.key, data.fileName, data.decisionId, specsHref, setCurrentPart]);
+    if (!data.key) {
+      setCurrentPart(null);
+      return;
+    }
+    setCurrentPart({
+      label: data.fileName,
+      href: R.part(data.key, data.decisionId),
+      specsHref: partViewHref(data.key, data.decisionId, "use", pricedQty, costPick),
+    });
+  }, [data.key, data.fileName, data.decisionId, pricedQty, costPick, setCurrentPart]);
   const views = React.useMemo(
     () => machineViews(data.machines, methods, data.cost, q, data.validation?.geometry.bounding_box_mm ?? data.cost?.geometry.bbox_mm ?? null),
     [data.machines, methods, data.cost, data.validation, q],
