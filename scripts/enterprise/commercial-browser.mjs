@@ -764,9 +764,11 @@ async function supplierReview(workspace, fx) {
     return boxes.every((box, i) => box.height > 0 && box.width > 0 &&
       (i === 0 || box.top >= boxes[i - 1].bottom + 2));
   });
+  // Specs stays mounted with its own quantity while the buyer reviews the decision.
+  const activeQuantity = sheet.getByText("each at 50", { exact: true }).filter({ visible: true });
   rec(
     "The retry shows the recorded 50 parts and separates the prior signer from the next action",
-    separated && await sheet.getByText("each at 50", { exact: true }).isVisible(),
+    separated && (await activeQuantity.count()) === 1,
   );
   await view(p, "supplier-reprice-320");
   // A second writer changes the price after this buyer has seen the offer.
