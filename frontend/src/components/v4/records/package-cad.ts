@@ -1,4 +1,5 @@
-import type { RfqPackageDetail, RfqPackageSummary } from "@/lib/api";
+import { currentlyApproved } from "./standing.ts";
+import type { CostDecisionGovernance, RfqPackageDetail, RfqPackageSummary } from "@/lib/api";
 import type { PackagePreviewItem } from "./api";
 
 const CAD_TOO_LARGE = "Saved CAD exceeds the package size limit.";
@@ -40,6 +41,11 @@ export function isDraft(p: Release) {
 }
 
 export const draftNext = "Draft saved. Check that the record is current and approved, then rebuild the package to download it.";
+
+/** Only controls the automatic download after building. The server decides release. */
+export function offerPackageDownload(record: CostDecisionGovernance | null | undefined, saved: boolean): boolean {
+  return record?.is_stale === false && currentlyApproved(record) && (!record.user_disposition || saved);
+}
 
 export function singlePartPackage(id: string, filename: string, cadFor: string | null) {
   return { decisionIds: [id], title: `RFQ package - ${filename}`, includeRawCad: !!id && cadFor === id };

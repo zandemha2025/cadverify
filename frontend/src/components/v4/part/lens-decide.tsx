@@ -8,7 +8,7 @@ import { createRfqPackage, downloadRfqPackage, type CostDecisionGovernance } fro
 import { fetchPartContext } from "@/lib/verify/part-context-read";
 import { recordedSupplierPrice } from "@/lib/cost-disposition";
 import { partFacts, rememberSupplierPrice, shareRecord } from "../records/api";
-import { cadNotice, draftNext, isDraft, singlePartPackage } from "../records/package-cad";
+import { cadNotice, draftNext, isDraft, offerPackageDownload, singlePartPackage } from "../records/package-cad";
 import { ShareDialog } from "../share/share-dialog";
 import { R } from "../routes";
 import { cx } from "../ui";
@@ -235,7 +235,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
   const [sharing, setSharing] = React.useState(false);
   const [cadFor, setCadFor] = React.useState<string | null>(null);
   const [receipt, setReceipt] = React.useState<{ record: string; id: string; text: string } | null>(null);
-  const download = gov?.approval_status === "approved" && gov.is_stale === false;
+  const download = offerPackageDownload(gov, isSaved);
   const pkg = async () => {
     if (!id || busy || readOnly) return;
     setBusy("zip");
@@ -418,6 +418,13 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
                   </button>
                 </div>
               ) : null}
+              {!askW && !loadErr && gov?.supplier_basis_changed ? (
+                <div className="stale" role="note">
+                  <b>{gov.approval_status === "approved" ? "Prior approval" : "Supplier decision out of date"}</b>
+                  {gov.signoff?.by ? <span>Signed by {gov.signoff.by}</span> : null}
+                  <span>Review the supplier price and quantity. Record the current decision before signing off.</span>
+                </div>
+              ) : null}
               {!askW && !loadErr && isSaved ? (
                 <SignOff id={id} gov={gov ?? null} onChange={(patch) => p.patchData({ decision: p.data.decision ? { ...p.data.decision, ...patch } : null })} />
               ) : null}
@@ -492,8 +499,8 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
             </div>
             <div className="note" style={{ marginTop: 2 }}>
               <span>
-                The ZIP includes the saved requirements. Your cost estimate stays private. You send the request yourself.
-                {!download && <span style={{ display: "block", marginTop: 4 }}>The record needs to be current and approved before you can download a ZIP.</span>}
+                The ZIP uses the requirements on the saved record. It leaves out your costs and supplier price. You send the request yourself.
+                {!download && <span style={{ display: "block", marginTop: 4 }}>To download here, open the current approved record and its saved choice.</span>}
                 {specsMust.length ? <b style={{ display: "block", fontWeight: 600, marginTop: 4 }}>The supplier must hold {specsMust.join(", ")}.</b> : null}
                 <label style={{ display: "flex", gap: 6, marginTop: 6 }}>
                   <input type="checkbox" checked={!!id && cadFor === id} disabled={!id || !!busy || !!readOnly} onChange={e => setCadFor(e.target.checked ? id : null)} />

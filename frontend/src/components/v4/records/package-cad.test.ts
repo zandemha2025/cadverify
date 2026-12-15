@@ -122,3 +122,15 @@ test("a new draft never offers a ZIP until the server confirms the package", () 
     { stale_count: 1 }, { approved_count: 0, item_count: 0 }, { item_count: 2 },
   ]) assert.equal(cad.isDraft({ ...ready, ...change }), true);
 });
+
+test("Decide only offers automatic download for the current saved choice", () => {
+  const approved = { approval_status: "approved", is_stale: false, user_disposition: "supplier" as const };
+  assert.equal(cad.offerPackageDownload(approved, true), true);
+  assert.equal(cad.offerPackageDownload(approved, false), false);
+  assert.equal(cad.offerPackageDownload({ ...approved, supplier_basis_changed: true }, true), false);
+  assert.equal(cad.offerPackageDownload({ ...approved, is_stale: true }, true), false);
+  assert.equal(cad.offerPackageDownload({ ...approved, is_stale: undefined }, true), false);
+  assert.equal(cad.offerPackageDownload({ ...approved, approval_status: "unreviewed" }, true), false);
+  assert.equal(cad.offerPackageDownload({ ...approved, user_disposition: null }, false), true);
+  assert.equal(cad.offerPackageDownload(null, false), false);
+});
