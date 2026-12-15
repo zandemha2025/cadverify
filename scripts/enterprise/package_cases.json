@@ -896,7 +896,10 @@
       "backend/tests/test_part_specs_api.py::test_an_edit_and_approval_cannot_both_win_on_the_same_review",
       "backend/tests/test_actuals_history_pg.py::test_catalog_import_keeps_the_buyers_newer_price_and_yearly_quantity",
       "backend/tests/test_actuals_history_pg.py::test_catalog_spec_review_compares_the_last_committed_finish",
-      "backend/tests/test_pilot_report.py::test_all_parts_requires_priced_annual_quantities_before_reporting_yearly_savings"
+      "backend/tests/test_pilot_report.py::test_all_parts_requires_priced_annual_quantities_before_reporting_yearly_savings",
+      "backend/tests/test_catalog_bodies.py::test_unknown_and_parent_prices_stay_off_the_current_orders",
+      "backend/tests/test_catalog_run_service.py::test_list_without_a_price_never_borrows_a_price_from_a_different_list",
+      "backend/tests/test_catalog_run_service.py::test_a_parent_lot_is_never_a_unit_price_for_each_body"
     ],
     "gap": "Compare frozen predictions with independent job records that include timing, yield and delivered cost."
   },
