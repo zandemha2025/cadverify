@@ -97,6 +97,16 @@ Review `conversion/finished-price.json` and the `finished-*.png` images. Require
 3. At 320 pixels, open a link naming both saved records. Expect **Saved price unavailable** and no price sheet. Go Back and verify the original 25-unit order again.
 4. Review `finished-ambiguous-320.png`, the `finished-repriced*.png` frames and the quantity entry in `conversion/finished-price.json`. Reopen the earlier 10,000-unit record.
 
+### Find a price on an older record
+
+1. Open the earlier aluminum record at **100** and select **5-axis milling**. At 1440 pixels use the keyboard to open search and choose **Cheapest at 10,000**. At 320 pixels type `cheapest at 10000` and tap the result. Match the price to the saved 3-axis milling estimate. Inspect `finished-search-*` and `finished-search-price-*`.
+2. Open **Specs** from search. Check that aluminum is selected at the same price. Return to **Cost** and search for **Cost breakdown**. Expect one matching command. In the breakdown check the line total per part, grade and quantity. Compare the record ID on all three pages. Inspect `finished-search-specs-*` and `finished-search-lines-*`.
+
+### Correct a price without losing its lot size
+
+1. Reopen the saved $12.40 for two. Choose **Change**, enter `18,50` for ten and cancel after the warning. Reopen the fields and check the original price and count. Saving them unchanged should make no request.
+2. Enter $1.005 for seven parts at 1440 pixels. The display rounds the per-part amount to $0.143571. Reload and check that **Change** still shows $1.005 and seven. Repeat at 320 pixels with $0.004 for one part. Match both writes to their responses and to `finished-corrected-price-*`. Confirm the original estimate and decision still match the saved record.
+
 ### Follow a selected price
 
 The same browser job compares a saved row against what a person reads. Keep the test account, file and rates on the disposable runner. Use the fresh aluminum response for the amounts.
