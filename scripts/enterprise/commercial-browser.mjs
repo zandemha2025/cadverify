@@ -543,6 +543,19 @@ await checkWorkspace(async (workspace) => {
   await reviewRows.click();
   await dialog.getByText("Supplier quote", { exact: true }).waitFor();
   await dialog.getByText("Source unknown", { exact: true }).waitFor();
+  const numberFirst = (element, prefix) => element.evaluate((el, text) => {
+    const line = el.firstChild;
+    if (line?.nodeType !== Node.TEXT_NODE || !line.textContent.startsWith(text)) return false;
+    const glyph = (index) => {
+      const range = document.createRange();
+      range.setStart(line, index);
+      range.setEnd(line, index + 1);
+      return range.getBoundingClientRect();
+    };
+    const number = glyph(0);
+    const word = glyph(text.search(/[a-z]/i));
+    return number.width > 0 && word.width > 0 && number.right <= word.left + 1 && number.top === word.top;
+  }, prefix);
   const invoiceRow = dialog.getByRole("listitem").filter({ hasText: "Invoice or PO receipt" });
   const practiceRow = dialog.getByRole("listitem").filter({ hasText: "Practice" });
   rec("The reviewed practice job shows fifteen minutes per part", (await practiceRow.innerText()).includes("15 min each"));
@@ -561,6 +574,8 @@ await checkWorkspace(async (workspace) => {
     rec("Actuals review fits " + width + "px", fits &&
         await invoiceRow.evaluate((row) => getComputedStyle(row).direction === "ltr"));
     if (width === 320) {
+      const matched = dialog.getByRole("button", { name: "3 matched", exact: true });
+      rec("The matched count stays before its label in a right-to-left layout", await numberFirst(matched, "3 matched"));
       await practiceRow.scrollIntoViewIfNeeded();
       await view(p, "invoice-reviewed-320");
     }
@@ -609,6 +624,10 @@ await checkWorkspace(async (workspace) => {
         rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth;
     });
     rec("The practice comparison fits " + width + "px", fits);
+    if (width === 320) {
+      rec("The three in three-axis milling stays before the process name",
+          await numberFirst(micro.locator("td").first().locator("small").first(), "3-axis"));
+    }
     await view(p, "invoice-precision-" + width);
   }
   await p.goto("/app/many/report");

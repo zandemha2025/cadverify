@@ -799,6 +799,14 @@
       {
         "journey": "commercial",
         "label": "The comparison shows the original amounts and the matching percentage"
+      },
+      {
+        "journey": "commercial",
+        "label": "The matched count stays before its label in a right-to-left layout"
+      },
+      {
+        "journey": "commercial",
+        "label": "The three in three-axis milling stays before the process name"
       }
     ],
     "tests": [

@@ -138,12 +138,12 @@ export function ActualsTable({ rows, limit = 40 }: { rows: Comparison[]; limit?:
             {shown.map((c) => (
               <tr key={c.id}>
                 <td>
-                  {c.part_key ? <Link href={R.part(c.part_key)}>{c.file_name ?? "Part"}</Link> : <b>{c.file_name}</b>}
-                  {c.part_number ? <span className="muted"> · {c.part_number}</span> : null}
-                  <small>{contextLine(c)}</small>
-                  {c.kind === "bought" ? <small><b style={{ fontWeight: 600 }}>{c.source_type === "quote" ? "Supplier quote" : c.source_type === "invoice" ? "Supplier invoice" : "Supplier record"}</b>{c.compared_with && ` · compared with ${c.compared_with}`}</small> : c.compared_with ? <small>Made by you · compared with {c.compared_with}</small> : null}
-                  {c.rates && !c.rates_excluded ? <small>{c.rates.text}</small> : null}
-                  {c.note ? <small>{c.note}</small> : null}
+                  {c.part_key ? <Link dir="auto" href={R.part(c.part_key)}>{c.file_name ?? "Part"}</Link> : <b dir="auto">{c.file_name}</b>}
+                  {c.part_number ? <span className="muted"> · <bdi>{c.part_number}</bdi></span> : null}
+                  <small dir="auto">{contextLine(c)}</small>
+                  {c.kind === "bought" ? <small dir="auto"><b style={{ fontWeight: 600 }}>{c.source_type === "quote" ? "Supplier quote" : c.source_type === "invoice" ? "Supplier invoice" : "Supplier record"}</b>{c.compared_with && ` · compared with ${c.compared_with}`}</small> : c.compared_with ? <small dir="auto">Made by you · compared with {c.compared_with}</small> : null}
+                  {c.rates && !c.rates_excluded ? <small dir="auto">{c.rates.text}</small> : null}
+                  {c.note ? <small dir="auto">{c.note}</small> : null}
                 </td>
                 <td data-k="Machine hours each" dir="ltr">
                   <MetricCell kind="hours" m={c.hours} />
@@ -258,7 +258,7 @@ export function AccuracyPanel({
               <span>A CSV or Excel export with a part number or file name, quantity, and machine hours or cost per part.</span>
             </p>
           ) : null}
-          <p className="val-sub">
+          <p className="val-sub" dir="auto">
             {compact && s.parts === 0
               ? "Import your shop’s actual hours or costs in Your shop › Actual costs; parts of this run are compared here."
               : `Error is ScaleCAD’s estimate against your actual: +10% means ScaleCAD said 10% more. Compared with the estimate for the same part, method and quantity${data.calibration ? ", from before your calibration" : ""}.`}

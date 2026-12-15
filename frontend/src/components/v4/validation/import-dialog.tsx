@@ -220,12 +220,12 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
   return (
     <div className="val-dlg-host">
       <Dialog title="Import actuals" onDismiss={onClose} onClose={onClose} footer={footer}>
-        <p className="val-steps" aria-label="Steps">
+        <p className="val-steps" dir="ltr" aria-label="Steps">
           <span>{step === "columns" ? <b>1 Columns</b> : "1 Columns"}</span>
           <span aria-hidden="true">›</span>
           <span>{step === "rows" ? <b>2 Rows</b> : "2 Rows"}</span>
         </p>
-        <p className="fh" style={{ margin: 0 }}>
+        <p className="fh" dir="ltr" style={{ margin: 0 }}>
           <b dir="auto" style={{ color: "var(--ink)", overflowWrap: "anywhere" }}>{file.name}</b>
           {preview ? ` · ${preview.file.rows} ${preview.file.rows === 1 ? "row" : "rows"} · ${preview.file.kind === "xlsx" ? "first sheet of the workbook" : "CSV"} · ${preview.parts_checked} checked ${preview.parts_checked === 1 ? "part" : "parts"} to match against` : ""}
         </p>
@@ -354,7 +354,7 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
 
         {preview && m && step === "rows" ? (
           <>
-            <div className="val-chips" role="group" aria-label="Show rows">
+            <div className="val-chips" dir="ltr" role="group" aria-label="Show rows">
               {(
                 [
                   ["all", `All ${s!.rows}`],

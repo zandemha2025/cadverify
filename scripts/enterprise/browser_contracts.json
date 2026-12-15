@@ -384,7 +384,9 @@
       "A failed refresh disables the previous preview",
       "Lost reply follows a real three-row commit",
       "Retry counts existing entries without duplicating the import",
-      "Report separates unverified invoices and quotes"
+      "Report separates unverified invoices and quotes",
+      "The matched count stays before its label in a right-to-left layout",
+      "The three in three-axis milling stays before the process name"
     ],
     "artifact": "history-320.png"
   },
