@@ -13,6 +13,14 @@ import {
 } from "./cost-disposition.ts";
 import type { CostReport, CostEstimate } from "./api";
 
+test("a supplier outcome includes the saved lot and order when both were recorded", () => {
+  const terms = { usd_each: 1.0000001, price_source: "parts_list" as const,
+    lot: { price_usd: 1000.0001, per: 1000 }, order_usd: "10000001.00" };
+  assert.equal(recordedSupplierPrice(terms), "$1.0000001 each · parts list · $1,000.0001 per 1,000 · $10,000,001.00 total");
+  assert.equal(recordedSupplierPrice({ ...terms, lot: undefined }), "$1.0000001 each · parts list");
+  assert.equal(recordedSupplierPrice({ ...terms, order_usd: "1e7" }), "$1.0000001 each · parts list · $1,000.0001 per 1,000");
+});
+
 test("disposition keys and labels stay exact", () => {
   assert.equal(COST_DISPOSITION_NOTE_MAX_LENGTH, 1000);
   assert.deepEqual(COST_DISPOSITIONS, [

@@ -11,3 +11,10 @@ export function unitDollars(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v)) return "—";
   return `${v < 0 ? "−" : ""}$${measuredNumber(Math.abs(v), 2)}`;
 }
+
+/** Keep entered digits. If a division needs rounding, say so next to the price. */
+export function quotedDollars(value: number): string {
+  if (!Number.isFinite(value)) return "—";
+  if (Number(value.toFixed(12)) !== value) return `about ${unitDollars(value)}`;
+  return value.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 12 });
+}

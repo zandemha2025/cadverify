@@ -1,4 +1,6 @@
 import type { CostDecisionGovernance } from "@/lib/api";
+import { savedLotText } from "../../../lib/cost-disposition.ts";
+import { quotedDollars } from "../measurements.ts";
 import { outOfDate, type RouteOption } from "./facts.ts";
 import { money, num, parts, way } from "./words.ts";
 
@@ -13,8 +15,9 @@ export function supplierOrder(record: CostDecisionGovernance | null | undefined)
   const state = outOfDate(record) ? "Previous" : record.approval_status === "approved" ? "Approved" : "Recorded";
   return {
     k: `${state} supplier ${priced && source && quantity ? "price" : "choice"}`,
-    v: priced ? `${money(amount)} each` : amount === null ? "No price entered" : "Price not recorded",
-    s: [priced && (source ?? "source not recorded"), quantity ?? "Quantity not recorded"].filter(Boolean).join(" · "),
+    v: priced ? `${quotedDollars(amount)} each` : amount === null ? "No price entered" : "Price not recorded",
+    s: [priced && (source ?? "source not recorded"), quantity ?? "Quantity not recorded",
+      priced && basis && savedLotText(basis)].filter(Boolean).join(" · "),
   };
 }
 

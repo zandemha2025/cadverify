@@ -25,6 +25,20 @@ test("approval keeps the saved supplier terms distinct from a machine estimate a
   assert.equal(supplierOrder({ approval_status: "approved", disposition_note: "Review only" }), null);
 });
 
+test("the approved lot and its order total are still visible after a recheck", () => {
+  const basis = { ...order.disposition_basis!, usd_each: 1.0000001, quantity: 10_000_000,
+    lot: { price_usd: 1000.0001, per: 1000 }, order_usd: "10000001.00" };
+  const expected = { k: "Approved supplier price", v: "$1.0000001 each",
+    s: "entered manually · 10,000,000 parts · $1,000.0001 per 1,000 · $10,000,001.00 total" };
+  assert.deepEqual(supplierOrder({ ...order, disposition_basis: basis }), expected);
+  const previous = supplierOrder({ ...order, disposition_basis: basis, supplier_basis_changed: true });
+  assert.deepEqual(previous, { ...expected, k: "Previous supplier price" });
+  const third = { ...order.disposition_basis!, usd_each: 1 / 3, quantity: 3, lot: { price_usd: 1, per: 3 }, order_usd: "1.00" };
+  assert.deepEqual(supplierOrder({ ...order, disposition_basis: third }), {
+    k: "Approved supplier price", v: "about $0.333333 each", s: "entered manually · 3 parts · $1.00 per 3 · $1.00 total",
+  });
+});
+
 test("a job shop comparison uses that offer, never the supplier price", () => {
   const shop = { jobShop: { price: { unit_cost_usd: 12.345678 } }, process: "cnc_3axis", material: "6061" } as RouteOption;
   assert.equal(comparisonEstimate(shop, 1)?.v, "$12.345678 each");

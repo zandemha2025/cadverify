@@ -2,9 +2,9 @@
 import assert from "node:assert/strict";
 import { disposable } from "./workspace-privacy.mjs";
 
-export function catalogFixture(metal, signedId) {
+export function catalogFixture(metal, signedId, stress = true) {
   assert(signedId && signedId !== metal.id, "Review must open the signed recheck");
-  const mill = { machine: "Mill 3 · 台中 · ورشة ٤", process: "cnc_3axis", owned: true };
+  const mill = { machine: stress ? "Mill 3 · 台中 · ورشة ٤" : "Mill 3", process: "cnc_3axis", owned: true };
   const common = {
     status: "completed", listed: true, quantity_source: "list", material: { name: "6061-T6 Aluminum" },
     hours_each: null, hours_total: null, mass_kg_total: null, price_withheld: null,
@@ -44,7 +44,8 @@ export function assertCatalogOrder(record, hash, signedId) {
   assert.equal(record.id, signedId);
   assert.equal(record.mesh_hash, hash);
   assert.equal(record.user_disposition, "supplier");
-  assert.deepEqual(record.disposition_basis, { supplier: true, quantity: 100, usd_each: 6.2, price_source: "you" });
+  assert.deepEqual(record.disposition_basis, { supplier: true, quantity: 100, usd_each: 6.2, price_source: "you",
+    lot: { price_usd: 12.4, per: 2 }, order_usd: "620.00" });
   assert.equal(record.approval_status, "approved");
   assert(record.approved_at && record.signoff?.by);
   assert.equal(record.signoff.at, record.approved_at);
@@ -80,7 +81,7 @@ export async function checkCatalogPricing({ page, base, metal, frame, fits, proo
   const current = new URL(page.url());
   assert.equal(current.origin, base);
   const signedId = current.pathname.match(/^\/app\/parts\/records\/([A-Za-z0-9]+)\/?$/)?.[1];
-  const board = catalogFixture(metal, signedId);
+  const board = catalogFixture(metal, signedId, process.env.GITHUB_EVENT_NAME !== "push");
   const batch = base + "/api/proxy/batch/" + board.batch_id;
   const path = base + "/app/many/" + board.batch_id;
   const accuracy = base + "/api/proxy/actuals/accuracy";

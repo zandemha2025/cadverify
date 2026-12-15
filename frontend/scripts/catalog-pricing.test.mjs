@@ -7,7 +7,8 @@ const signedId = "01RECHECKED";
 const at = "2026-12-15T18:52:00.123456Z";
 const record = {
   id: signedId, mesh_hash: metal.hash, user_disposition: "supplier",
-  disposition_basis: { supplier: true, quantity: 100, usd_each: 6.2, price_source: "you" },
+  disposition_basis: { supplier: true, quantity: 100, usd_each: 6.2, price_source: "you",
+    lot: { price_usd: 12.4, per: 2 }, order_usd: "620.00" },
   approval_status: "approved", approved_at: at, signoff: { by: "Buyer", at, stale: false },
 };
 
@@ -17,6 +18,10 @@ test("the catalog review link identifies the signed recheck even when both recor
   assert.equal(row.part_key, metal.hash);
   assert.equal(row.cost_decision_id, signedId);
   assert(row.signoff.stale);
+  const regular = catalogFixture(metal, signedId, false);
+  assert.equal(regular.machines[0].name, "Mill 3");
+  assert.notEqual(regular.machines[0].name, board.machines[0].name);
+  assert.deepEqual(regular.answer, board.answer);
   assert.throws(() => catalogFixture(metal, metal.id));
   assert.throws(() => catalogFixture(metal));
 });
@@ -29,7 +34,8 @@ test("the saved order must have the same current approval, amount, source and qu
     { approval_status: "unreviewed" }, { signoff: null }, { signoff: { ...record.signoff, stale: true } },
     { signoff: { ...record.signoff, at: "2026-12-15T18:52:00.123457Z" } }, { supplier_basis_changed: true },
   ]) assert.throws(() => check(patch));
-  for (const change of [{ quantity: 1000 }, { usd_each: 12.4 }, { price_source: "parts_list" }]) {
+  for (const change of [{ quantity: 1000 }, { usd_each: 12.4 }, { price_source: "parts_list" },
+    { lot: { price_usd: 6.2, per: 2 } }, { order_usd: "6200.00" }]) {
     assert.throws(() => check({ disposition_basis: { ...record.disposition_basis, ...change } }));
   }
 });

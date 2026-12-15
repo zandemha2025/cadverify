@@ -24,10 +24,10 @@ async function checkSupplierTerms(panel, approved) {
   const order = figures.first();
   await order.getByText(title, { exact: true }).waitFor();
   assert.equal(await order.locator("b").innerText(), "$6.20 each");
-  assert.equal(await order.locator("small").innerText(), "entered manually · 100 parts");
+  assert.equal(await order.locator("small").innerText(), "entered manually · 100 parts · $12.40 per 2 · $620.00 total");
   const approval = panel.getByRole("group", { name: "Supplier terms for approval" });
   await approval.getByText(title, { exact: true }).waitFor();
-  await approval.getByText("$6.20 each · entered manually · 100 parts", { exact: true }).waitFor();
+  await approval.getByText("$6.20 each · entered manually · 100 parts · $12.40 per 2 · $620.00 total", { exact: true }).waitFor();
   return { order, approval, figures };
 }
 
@@ -96,7 +96,9 @@ export async function checkRecordedOrder({ page, base, metal, frame, fits, proof
   await button(review, "Cancel").click();
   assert.equal((await read()).disposition_updated_at, original.disposition_updated_at);
 
-  const rationale = "Reviewed for this order · الفحص · 確認";
+  const rationale = process.env.GITHUB_EVENT_NAME === "push"
+    ? "Reviewed supplier pricing for 100 parts."
+    : "Reviewed for this order · الفحص · 確認";
   await outcomeNote(panel).fill(rationale);
   await supplier.click();
   const [saved] = await Promise.all([
@@ -114,7 +116,8 @@ export async function checkRecordedOrder({ page, base, metal, frame, fits, proof
   const recorded = await read();
   assert.equal(recorded.disposition_note, rationale);
   assert(recorded.disposition_updated_at);
-  const terms = { supplier: true, quantity: 100, usd_each: 6.2, price_source: "you" };
+  const terms = { supplier: true, quantity: 100, usd_each: 6.2, price_source: "you",
+    lot: { price_usd: 12.4, per: 2 }, order_usd: "620.00" };
   assert.deepEqual(recorded.disposition_basis, terms);
   proof.checks.push({ name: proof.current, canceledWithoutSaving: true, terms });
 
