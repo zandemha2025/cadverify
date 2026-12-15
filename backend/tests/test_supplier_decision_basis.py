@@ -142,3 +142,44 @@ async def test_supplier_history_checks_each_price_on_a_page_with_one_context_rea
         listed = cd._list_item(record, supplier_changed=record.ulid in changed)
         assert ("supplier_basis_changed" in listed) == (record is decision)
     db.execute.assert_awaited_once()
+
+
+@pytest.mark.parametrize("price,changed", [
+    ({"usd_each": 0.004, "source": "you"}, False),
+    ({"usd_each": 0.0049, "source": "you"}, True),
+    ({"usd_each": 0.004, "source": "parts_list"}, True),
+    (None, True),
+])
+async def test_private_exports_keep_signed_terms_but_flag_a_supplier_change(saved, monkeypatch, price, changed):
+    import csv
+    import io
+    import json
+    from inspect import unwrap
+
+    from src.api.cost_decisions import export_cost_csv, export_cost_json
+    from src.services import rate_card_basis
+
+    decision, ctx, db = saved
+    ctx.buy_price = price
+    decision.filename = "plate.step"
+    decision.result_json = {"estimates": [{
+        "quantity": 100, "process": "cnc_3axis", "material": "AL", "unit_cost_usd": 1.5,
+        "line_items": {"machine": 1.5}, "drivers": [],
+    }]}
+    fields = dict(decision_id=decision.ulid, request=None, user=SimpleNamespace(user_id=8), session=db)
+    for stale in (False, True):
+        rates = {"out_of_date": stale, "text": "Rates changed."}
+        monkeypatch.setattr(rate_card_basis, "basis_for", AsyncMock(return_value={decision.ulid: rates}))
+        reply = await unwrap(export_cost_json)(**fields, response=None)
+        gov = json.loads(reply.body)["governance"]
+        assert gov.get("supplier_basis_changed", False) is changed
+        assert gov["disposition_basis"] == decision.disposition_basis
+        assert gov["approval_status"] == "approved" and gov["is_stale"] is False
+        reply = await unwrap(export_cost_csv)(**fields)
+        row, = csv.DictReader(io.StringIO(reply.body.decode("utf-8-sig")))
+        assert row["out_of_date"] == str(changed or stale)
+        assert ("supplier price" in row["out_of_date_reason"].lower()) is changed
+        assert ("Rates changed." in row["out_of_date_reason"]) is stale
+        assert json.loads(row["disposition_basis"]) == decision.disposition_basis
+        assert row["approval_status"] == "approved" and row["unit_cost_usd"] == "1.5"
+    db.commit.assert_not_awaited()

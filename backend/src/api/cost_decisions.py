@@ -231,7 +231,6 @@ async def get_cost_decision(
         **svc.listing_prices(d, d.result_json),
         "quantities": d.quantities or [],
         **share_links.fields(d),
-        **svc.governance_fields(d),
         **(await _signoff_fields(session, d)),
         "result": saved_detail(d.result_json or {}),
     }
@@ -241,11 +240,11 @@ async def _signoff_fields(session: AsyncSession, d) -> dict:
     """The sign-off as people see it: who, when, the note, and whether it's out of date."""
     from src.services import signoff_service as so
 
-    gov = svc.governance_fields(d)
+    gov = await svc.private_governance(session, d)
     names = await so.names_for(session, [gov.get("approved_by_user_id")])
-    changed = not await svc.supplier_terms_match(session, d)
-    gov["supplier_basis_changed"] = changed
-    return {"supplier_basis_changed": changed, "signoff": so.signoff_view(gov, names)}
+    # Clients patch an existing record after a change of outcome.
+    gov.setdefault("supplier_basis_changed", False)
+    return {**gov, "signoff": so.signoff_view(gov, names)}
 
 
 async def _require_signoff_role(session: AsyncSession, d, user: AuthedUser) -> None:
@@ -284,7 +283,7 @@ async def set_cost_decision_disposition(
         process=body.process,
         material=body.material,
     )
-    return {"id": d.ulid, **svc.governance_fields(d), **(await _signoff_fields(session, d))}
+    return {"id": d.ulid, **(await _signoff_fields(session, d))}
 
 
 @router.post("/{decision_id}/approve")
@@ -307,7 +306,6 @@ async def approve_cost_decision(
     d = await svc.approve_owned(session, decision_id, user.user_id, note=body.note)
     return {
         "id": d.ulid,
-        **svc.governance_fields(d),
         **(await _signoff_fields(session, d)),
     }
 
@@ -327,7 +325,6 @@ async def reopen_cost_decision_approval(
     d = await svc.reopen_owned(session, decision_id, user.user_id)
     return {
         "id": d.ulid,
-        **svc.governance_fields(d),
         **(await _signoff_fields(session, d)),
     }
 
@@ -384,7 +381,7 @@ async def export_cost_json(
 
     payload = {
         **(d.result_json or {}),
-        "governance": svc.governance_fields(d),
+        "governance": await svc.private_governance(session, d),
         # Which rate card priced it, which is in effect, out of date or not (ce-14).
         "rates": (await basis_for(session, d.org_id, [d])).get(d.ulid),
     }
@@ -416,7 +413,7 @@ async def export_cost_csv(
     from src.services.rate_card_basis import basis_for
 
     rates = (await basis_for(session, d.org_id, [d])).get(d.ulid)
-    csv_text = svc.build_cost_inputs_csv(d, governance=svc.governance_fields(d), rates=rates)
+    csv_text = svc.build_cost_inputs_csv(d, governance=await svc.private_governance(session, d), rates=rates)
     name = cost_pdf_service.safe_cost_filename(d.filename, d.ulid, "cost.csv")
     return Response(
         content=csv_text,

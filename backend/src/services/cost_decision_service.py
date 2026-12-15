@@ -735,6 +735,14 @@ async def supplier_terms_match(session: AsyncSession, d: CostDecision) -> bool:
     return _supplier_price_matches(d, ctx.buy_price if ctx is not None else None)
 
 
+async def private_governance(session: AsyncSession, d: CostDecision) -> dict:
+    """Include the current standing of a supplier decision without changing its history."""
+    fields = governance_fields(d)
+    if fields["user_disposition"] == "supplier":
+        fields["supplier_basis_changed"] = not await supplier_terms_match(session, d)
+    return fields
+
+
 async def approve_owned(
     session: AsyncSession,
     ulid: str,
@@ -1264,6 +1272,9 @@ def _line_inputs(key: str, est: dict, labor_rate: Optional[float]) -> dict:
     return out
 
 
+SUPPLIER_REVIEW = "Review the supplier price, source and quantity before relying on the saved decision."
+
+
 def build_cost_inputs_csv(
     decision: Any,
     *,
@@ -1298,6 +1309,8 @@ def build_cost_inputs_csv(
         stale_reason.append(rates.get("text") or "")
     if governance.get("is_stale") and not (rates.get("out_of_date") and str(governance.get("stale_reason") or "").startswith("rate_library_published")):
         stale_reason.append(str(governance.get("stale_reason") or "changed since it was checked").replace("_", " "))
+    if governance.get("supplier_basis_changed"):
+        stale_reason.append(SUPPLIER_REVIEW)
     record = [
         getattr(decision, "ulid", ""),
         getattr(decision, "filename", ""),
@@ -1305,7 +1318,7 @@ def build_cost_inputs_csv(
         exported_at.isoformat(),
         rates.get("priced", ""),
         rates.get("current", ""),
-        bool(rates.get("out_of_date") or governance.get("is_stale")),
+        bool(stale_reason),
         "; ".join(x for x in stale_reason if x),
     ]
     buf = io.StringIO()
