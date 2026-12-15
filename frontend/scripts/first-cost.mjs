@@ -407,6 +407,76 @@ async function checkAsymmetricRange({ page, base, metal, target, selected, frame
   }
 }
 
+// Inspect a partial cost breakdown on a disposable response. No change reaches the record.
+export function gapResponse(detail, price) {
+  const data = structuredClone(detail);
+  const { process, material, quantity } = price;
+  const rows = data.result.estimates.filter(e =>
+    e.process === process && e.material === material && e.quantity === quantity);
+  assert.deepEqual(rows, [price]);
+  const keys = Object.keys(price.line_items);
+  assert(keys.length > 0 && price.unit_cost_usd > 1);
+  rows[0].line_items = Object.fromEntries(keys.map((k, i) => [k, i === 0 ? 0.004 : 0]));
+  data.user_disposition = "outside";
+  data.disposition_basis = { process, material, quantity };
+  return data;
+}
+
+async function checkInputGap({ page, base, metal, frame, fits, visit }) {
+  const endpoint = base + "/api/proxy/cost-decisions/" + encodeURIComponent(metal.id);
+  const [price] = metal.stored.estimates.filter(e => e.process === "cnc_3axis" && e.quantity === quantity);
+  const amount = money(price.unit_cost_usd);
+  const query = new URLSearchParams({ record: metal.id, lens: "cost", qty: String(quantity),
+    proc: price.process, material: price.material });
+  const screens = [
+    ["part", "/app/part/" + metal.hash + "?" + query, "The answer"],
+    ["record", "/app/parts/records/" + encodeURIComponent(metal.id), "The selected record"],
+  ];
+  let reads = 0;
+  const fixture = async route => {
+    assert.equal(route.request().method(), "GET");
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    const detail = await response.json();
+    assert.equal(detail.id, metal.id);
+    reads++;
+    await route.fulfill({ response, json: gapResponse(detail, price) });
+  };
+  await page.route(endpoint, fixture);
+  try {
+    const views = [];
+    for (const [screen, path, name] of screens) {
+      const before = reads;
+      await visit(path);
+      const sheet = page.getByRole("complementary", { name, exact: true });
+      const warning = sheet.getByRole("status").filter({ hasText: "The source lines add to $0.0040." });
+      await warning.waitFor();
+      assert(reads > before);
+      const value = screen === "part"
+        ? sheet.locator(".rank").getByRole("button", { name: /^3-axis milling/, pressed: true }).locator(".c.num")
+        : sheet.locator(".lines .tot b");
+      assert.equal(await value.innerText(), amount);
+      assert.doesNotMatch(await sheet.locator(".lines").innerText(), /Rounding/);
+      for (const width of [320, 1440]) {
+        await page.setViewportSize({ width, height: width === 320 ? 770 : 900 });
+        await warning.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+        await frame("finished-gap-" + screen + "-" + width);
+        const text = await warning.innerText();
+        assert.match(text, /Check the difference/);
+        const stated = Number(text.split("from $").at(-1).replaceAll(",", "").replace(/\.$/, ""));
+        assert.equal(stated, price.unit_cost_usd);
+        assert(await warning.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+        await fits();
+        views.push({ screen, width, amount, text });
+      }
+    }
+    return views;
+  } finally {
+    await page.unroute(endpoint, fixture);
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
+}
+
 export function assertSavedShop({ amount, row, subtitle, detail }, { unit, material, own }) {
   const expected = unit == null ? "Not priced" : money(unit);
   assert.equal(amount, expected);
@@ -777,6 +847,9 @@ export async function checkFinishedPrice({ page, base, proof, result, reprice, f
   const rangeProbe = await checkAsymmetricRange({ page, base, metal, target, selected, frame, fits });
   const jobShop = await checkJobShop({ page, base, metal, frame, fits, visit });
   proof.checks.push({ name: proof.current, evidence, breakdown, rangeProbe, jobShop });
+  proof.current = "A partial set of inputs flags a difference on the part and the saved record";
+  const inputGap = await checkInputGap({ page, base, metal, frame, fits, visit });
+  proof.checks.push({ name: proof.current, inputGap });
 
   proof.current = "Open the saved aluminum and plastic records";
   await visit("/app/parts/compare?" + new URLSearchParams({ a: metal.id, b: plastic.id }));

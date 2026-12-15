@@ -121,6 +121,8 @@ The same browser job compares a saved row against what a person reads. Keep the 
 
 Use the browser’s disposable response for the same 3-axis operation, material and 100 parts. The job shop should show $19.73 each and 7 to 10 days. Switch to the existing supplier and back. The job shop must keep its own amount and dates. Its card must leave out machine time, confidence and cost lines from the in-house estimate for that record. Check `finished-job-shop-320.png` and `finished-job-shop-1440.png`. Reopen Make with the practice response set to an outside decision at $19.7301. The summary and 3-axis row must agree. Expand the row and check for the job shop’s 7 to 10 days. Remove just the outside offer from the response and reload. Both amounts should say “Not priced” and the choice should still say “outside”. Inspect `finished-job-saved-*.png` and `finished-job-withdrawn-*.png`, including the row captures at 320 and 1440. Confirm zero writes to the decision, then compare the saved recommendation and estimates with the originals.
 
+In a separate response keep the price of 10,000 pieces and reduce its input total to $0.0040. Compare the warning and unchanged price on the part and its saved record. Neither view should add a rounding line for the missing cost. Check `finished-gap-part-*.png` and `finished-gap-record-*.png` at both widths.
+
 Repeat the comparison in the Node tests with equal prices, a missing operation and a duplicate row. Opening History, copying the decision or inspecting saved costs must preserve which side supplied the figure.
 
 ### Check an uneven range

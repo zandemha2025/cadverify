@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assertSavedShop, assertSearchTarget, assertTransfer, checkUnitColumn, expectedPrices, expectedUnit } from "./first-cost.mjs";
+import { assertSavedShop, gapResponse, assertSearchTarget, assertTransfer, checkUnitColumn, expectedPrices, expectedUnit } from "./first-cost.mjs";
 
 const blank = { quantity: 10000, process: "investment_casting", unit_cost_usd: 1.75,
   finish_machining_excluded: { per_part_usd: 0.4, once_usd: 21 } };
@@ -94,4 +94,17 @@ test("the Make proof catches machine pricing, delivery and cost evidence leaking
   assertSavedShop(gone, { ...shop, unit: null });
   for (const bad of [{ amount: view.amount }, { row: "$46.71" }, { detail: view.detail }, { subtitle: view.subtitle }])
     assert.throws(() => assertSavedShop({ ...gone, ...bad }, { ...shop, unit: null }));
+});
+
+test("the incomplete-input fixture changes one grade at one quantity and leaves the record alone", () => {
+  const other = { ...mill, material: "6061", quantity: 100, line_items: { material: 12.12 } };
+  const priced = { ...other, quantity: 10000, line_items: { material: 11, labor: 1.12 } };
+  const detail = { id: "M", result: { estimates: [other, priced] } };
+  const before = structuredClone(detail);
+  const shown = gapResponse(detail, priced);
+  assert.deepEqual(detail, before);
+  assert.deepEqual(shown.result.estimates, [other, { ...priced, line_items: { material: 0.004, labor: 0 } }]);
+  for (const bad of [{ material: "6063" }, { quantity: 1 }, { process: "fdm" }, { unit_cost_usd: 4 }])
+    assert.throws(() => gapResponse(detail, { ...priced, ...bad }));
+  assert.throws(() => gapResponse({ result: { estimates: [priced, priced] } }, priced));
 });
