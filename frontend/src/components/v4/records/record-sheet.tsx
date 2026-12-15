@@ -10,7 +10,6 @@ import * as React from "react";
 import { inputMismatch } from "@/lib/cost-lines";
 import Link from "next/link";
 import { SupplierReview } from "@/components/cost/SupplierReview";
-import { recordedSupplierPrice } from "@/lib/cost-disposition";
 import { useAuth } from "@/components/ui/auth-provider";
 import { canMutateWorkspace } from "@/lib/role-capabilities";
 import { R } from "../routes";
@@ -18,6 +17,7 @@ import { days } from "../part/model";
 import { Chip, Src, cx } from "../ui";
 import { approve, errorText, exportRecord, partFacts, reopen, setOutcome, shareRecord, unshareRecord, useMembers, usePartContext, useRecord } from "./api";
 import { Confirm, Glyph, NotFound, PublicLink, RecSheet, Skeleton, linkStateOf } from "./common";
+import { comparisonEstimate, supplierOrder } from "./supplier-order";
 import {
   cheapestAt,
   costLines,
@@ -91,6 +91,8 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
   const [routePick, setRoutePick] = React.useState<string | null>(null);
   const routeVal = options.find((o) => o.value === routePick)?.value ?? (basisValue && options.some((o) => o.value === basisValue) ? basisValue : options[0]?.value ?? null);
   const route = options.find((o) => o.value === routeVal) ?? null;
+  const supplier = supplierOrder(detail);
+  const comparison = supplier ? comparisonEstimate(route, q) : null;
   const hasMine = q != null && inHouseAt(r, q).length > 0;
   const locks = outcomeLocks(r, route, q, hasMine);
 
@@ -191,8 +193,13 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
           Record {detail.id}
           {detail.engine_version ? ` · engine ${detail.engine_version}` : ""}
         </p>
-        <div className="figs" aria-live="polite">
-          {shop && q != null ? (
+        <div className="figs" aria-live="polite" style={{ overflowWrap: "anywhere" }}>
+          {supplier ? (
+            <>
+              <Fig {...supplier} tone={stale ? "warn" : approved ? "ok" : undefined} />
+              {comparison && <Fig {...comparison} small />}
+            </>
+          ) : shop && q != null ? (
             <>
               <Fig k={`Job shop at ${num(q)}`} v={money(offer?.unit_cost_usd)} s={`${way(shop.process)} · ${shop.material}`} />
               <Fig small k="Job shop lead time" v={days(offer?.lead_low_days, offer?.lead_high_days)} s={offer ? "Estimate" : "No finished price"} />
@@ -233,11 +240,9 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
             {dec ? `${outcomeLabel(dec)}${basis ? (basis.supplier ? ` · at ${num(basis.quantity)}` : ` · ${wayLower(basis.process)} at ${num(basis.quantity)}`) : ""}` : "None recorded"}
           </span>
         </div>
-        {dec === "supplier" && basis?.supplier && (
+        {supplierChanged && (
           <div className="stale" role="note">
-            <b>Saved supplier terms</b>
-            <span dir="ltr">{recordedSupplierPrice(basis)} · {parts(basis.quantity)}</span>
-            {supplierChanged && <span>The supplier price or source changed. Choose the supplier again to review the current terms before signing off.</span>}
+            The supplier price or source changed. Choose the supplier again to review the current terms before signing off.
           </div>
         )}
         {canEdit ? (
@@ -412,6 +417,12 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
           </div>
         ) : null}
         <div className="sign">
+          {supplier && (
+            <div role="group" aria-label="Supplier terms for approval" style={{ flexBasis: "100%", minWidth: 0, overflowWrap: "anywhere", fontSize: 13 }}>
+              <b>{supplier.k}</b>
+              <div dir="ltr">{supplier.v} · {supplier.s}</div>
+            </div>
+          )}
           <Chip tone={stale ? "warn" : approved ? "ok" : "unk"}>{stale ? approved ? "Prior approval" : "Out of date" : approved ? "Approved" : "Not reviewed"}</Chip>
           <span>
             {approved

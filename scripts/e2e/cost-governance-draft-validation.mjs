@@ -18,6 +18,19 @@ export async function assertApprovalDraftGuard(page, dirty) {
 const button = (scope, name) => scope.getByRole("button", { name, exact: typeof name === "string" });
 const outcomeNote = scope => scope.getByRole("textbox", { name: /^Outcome note(?: \(optional\))?$/ });
 
+async function checkSupplierTerms(panel, approved) {
+  const title = approved ? "Approved supplier price" : "Recorded supplier price";
+  const figures = panel.locator(".top .figs .fig");
+  const order = figures.first();
+  await order.getByText(title, { exact: true }).waitFor();
+  assert.equal(await order.locator("b").innerText(), "$6.20 each");
+  assert.equal(await order.locator("small").innerText(), "entered manually · 100 parts");
+  const approval = panel.getByRole("group", { name: "Supplier terms for approval" });
+  await approval.getByText(title, { exact: true }).waitFor();
+  await approval.getByText("$6.20 each · entered manually · 100 parts", { exact: true }).waitFor();
+  return { order, approval, figures };
+}
+
 export async function assertApprovalQuantity(panel, saved, other, capture) {
   assert.notEqual(saved, other);
   const qty = panel.getByLabel("Outcome quantity", { exact: true });
@@ -45,6 +58,7 @@ export async function assertApprovalQuantity(panel, saved, other, capture) {
 /** Use the new, unreviewed recheck in the disposable machine comparison workspace. */
 export async function checkRecordedOrder({ page, base, metal, frame, fits, proof }) {
   const { disposable } = await import("../../frontend/scripts/workspace-privacy.mjs");
+  const { expectedUnit } = await import("../../frontend/scripts/first-cost.mjs");
   assert(base === "http://localhost:3000" && disposable(process.env));
   const current = new URL(page.url());
   const id = current.searchParams.get("record");
@@ -96,7 +110,7 @@ export async function checkRecordedOrder({ page, base, metal, frame, fits, proof
     expected_review: { disposition_updated_at: null, approved_at: null },
   });
   await review.waitFor({ state: "hidden" });
-  await panel.getByText("$6.20 each · entered manually · 100 parts", { exact: true }).waitFor();
+  await checkSupplierTerms(panel, false);
   const recorded = await read();
   assert.equal(recorded.disposition_note, rationale);
   assert(recorded.disposition_updated_at);
@@ -108,6 +122,7 @@ export async function checkRecordedOrder({ page, base, metal, frame, fits, proof
     proof.current = "Restore the recorded quantity and note before approval at " + width;
     await page.setViewportSize({ width, height: 900 });
     await assertApprovalQuantity(panel, 100, other, async () => {
+      await checkSupplierTerms(panel, false);
       await fits();
       await frame("approval-guard-" + width);
     });
@@ -133,6 +148,34 @@ export async function checkRecordedOrder({ page, base, metal, frame, fits, proof
   assert.equal(signed.approval_status, "approved");
   assert.deepEqual(signed.disposition_basis, terms);
   assert.equal(signed.disposition_note, rationale);
-  await frame("approval-signed-1280");
-  proof.checks.push({ name: proof.current, approved: true, terms });
+  await checkSupplierTerms(panel, true);
+  const milling = signed.result.estimates.filter(e => e.quantity === 100 && e.process === "cnc_3axis" && e.owned_in_house);
+  assert.equal(milling.length, 1);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  for (const width of [320, 1280]) {
+    proof.current = "Read signed supplier terms beside approval after reload at " + width;
+    await page.setViewportSize({ width, height: 900 });
+    await button(panel, "Reopen").waitFor();
+    const { order, approval, figures } = await checkSupplierTerms(panel, true);
+    assert.equal(await figures.count(), 2);
+    const comparison = figures.nth(1);
+    assert.equal(await comparison.locator("span").innerText(), "In-house estimate at 100");
+    const estimate = await comparison.locator("b").innerText();
+    assert.equal(estimate, expectedUnit(milling[0].unit_cost_usd) + " each");
+    assert.notEqual(estimate, "$6.20 each");
+    for (const [target, label] of [[order, "order"], [approval, "signed"]]) {
+      const visible = await target.evaluate(async el => {
+        await document.fonts.ready;
+        el.scrollIntoView({ block: "center", behavior: "instant" });
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const box = el.getBoundingClientRect();
+        return box.top >= 0 && box.bottom <= innerHeight && el.scrollWidth <= el.clientWidth + 1 &&
+          el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+      });
+      assert(visible, "The supplier order must fit and be visible");
+      await fits();
+      await frame("approval-" + label + "-" + width);
+    }
+    proof.checks.push({ name: proof.current, approved: true, terms, estimate });
+  }
 }

@@ -11,6 +11,7 @@ import { recordedSupplierPrice } from "@/lib/cost-disposition";
 import { unitDollars } from "../measurements";
 import { partFacts, rememberSupplierPrice, setOutcome, shareRecord } from "../records/api";
 import { outOfDate } from "../records/facts";
+import { supplierOrder } from "../records/supplier-order";
 import { cadNotice, draftNext, isDraft, singlePartPackage } from "../records/package-cad";
 import { ShareDialog } from "../share/share-dialog";
 import { R } from "../routes";
@@ -265,6 +266,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
   const pair = pairAt(p.data.cost, p.q);
   const usingSupplierPrice = (p.data.context?.buy_price?.usd_each ?? 0) > 0;
   const estimate = offAt ? null : decisionEstimate(p.data.cost, chosen, p.q);
+  const savedSupplier = !offAt && isSaved ? supplierOrder(gov) : null;
   const figs: FigItem[] = [];
   if (estimate && chosen) {
     figs.push({
@@ -283,6 +285,8 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
     figs.push({ k: "Job shop estimate each", v: unitDollars(chosen.cost), s: `${methodName(chosen.route.process)} · ${chosen.route.material}` });
     const lead = days(chosen.jobShop.lead_low_days, chosen.jobShop.lead_high_days);
     if (lead !== "—") figs.push({ k: "Estimated lead time", v: lead });
+  } else if (savedSupplier) {
+    figs.push(savedSupplier);
   } else if (!offAt && chosen?.kind === "supplier" && chosen.cost != null) {
     figs.push({
       k: "Supplier price each",
