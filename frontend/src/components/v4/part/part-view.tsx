@@ -342,7 +342,7 @@ export function PartView({
       const price = c?.prices.get(qq);
       if (!c || !price) continue;
       items.push({
-        id: `cheap-${qq}`, group: "This part", label: `Cheapest at ${qtyWord(qq)}`, words: `cost price quantity ${qq}`,
+        id: `cheap-${qq}`, group: "This part", label: `Cheapest at ${qtyWord(qq)}`, words: `cost price quantity ${qq} cheapest at ${qq}`,
         answer: { text: `${c.name} · ${c.short} ${price.material}: ${money(price.unit_cost_usd)} each`, source: `cost model, ${src}` },
         href: partViewHref(data.key, data.decisionId, "cost", qq, price),
       });

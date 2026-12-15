@@ -197,7 +197,9 @@ export function Palette({ onPickFile, onShortcuts, singleKeys, checkBlocked = nu
           words: "spec specs requirements finish anodize ra roughness heat treatment inspection fai first article as9102 cmm certification certifications as9100 iso 9001 nadcap itar tolerance tolerances iso 2768",
         }]
       : []),
-    ...GO.map(([label, sub, href, key, alias]) => ({ id: `g-${href}`, group: "Go to", label, sub, href, key, alias, words: alias?.join(" ") })),
+    // Only use the records list as a fallback when this part has no breakdown to open.
+    ...GO.filter(([label]) => label !== "Cost breakdown" || !extra.some(item => item.id === "breakdown"))
+      .map(([label, sub, href, key, alias]) => ({ id: `g-${label}`, group: "Go to", label, sub, href, key, alias, words: alias?.join(" ") })),
   ];
   const recItems: PaletteItem[] = findRecords(recs ?? [], q).map((f) => ({ ...f, group: "Cost records" }));
   // Parts first: by file name or program, then by a declared spec ("anodize", "AS9100", "2768").
