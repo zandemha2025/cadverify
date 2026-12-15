@@ -160,6 +160,14 @@ test("a recorded job shop choice keeps its own figures when the recommendation i
   assert.equal(unavailable.est, null);
   assert.equal(unavailable.jobShop?.price, null);
   assert.match(unavailable.label, /No finished price/);
+
+  // A historic recommendation may outlive its machine-fit evidence.
+  const partial = { ...r, verification: undefined };
+  const choices = routeOptions(partial, 10, route);
+  assert.equal(choices.length, 1);
+  assert.equal(choices[0].jobShop?.price, null);
+  assert.ok(outcomeLocks(partial, choices[0], 10, false).outside);
+  assert.deepEqual(routeOptions(partial, 10), []);
 });
 
 test("cheapest is the engine's recommendation; your way is your machine's cheapest surviving material", () => {

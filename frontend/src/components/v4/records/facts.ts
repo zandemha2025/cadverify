@@ -308,7 +308,7 @@ export function routeOptions(r: CostReport | null | undefined, q: number | null,
       process: shop.process, material: shop.material, mine: false, jobShop: { price }, est: null,
     });
   }
-  if (ch?.est && !out.some((o) => !o.jobShop && o.process === ch.process && o.material === ch.material)) {
+  if (ch?.est && !machinePrice(r, q, ch) && !out.some((o) => !o.jobShop && o.process === ch.process && o.material === ch.material)) {
     out.push({ value: routeValue(ch.process, ch.material), label: `Cheapest: ${way(ch.process)} · ${money(ch.usd)}`, process: ch.process, material: ch.material, mine: false, est: ch.est });
   }
   return out;
