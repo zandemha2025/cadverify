@@ -138,6 +138,7 @@
 .ob .nb-aha .nb-quantities button{height:auto;min-height:44px;min-width:0;text-align:center}
 .ob .nb-aha .mr{overflow-wrap:anywhere}
 .ob .nb-aha .mr .c{max-width:min(36vw,10rem)}
+.ob .nb-aha .row1 .seg{flex:none;white-space:nowrap}
 .ob .nb-aha .row1{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}
 .ob .nb-aha .pst{list-style:none;margin:0;padding:4px 22px}
 .ob .nb-aha .pst li{display:grid;grid-template-columns:24px minmax(0,1fr);gap:10px;padding:10px 0;border-top:1px solid var(--rule)}
@@ -167,7 +168,8 @@
 .ob .nb-aha .sfoot{display:flex;gap:8px;align-items:center;padding:12px 22px 16px;border-top:1px solid var(--rule)}
 .ob .nb-aha .sfoot span{margin-left:auto;color:var(--ink3);font-size:12.5px;text-align:right}
 .ob .nb-fine{margin:8px 12px 0;color:var(--ink3);font-size:12.5px}
-.ob .nb-tk{overflow-wrap:anywhere;position:absolute;left:572px;top:404px;width:340px;z-index:3;padding:14px 16px;border-radius:18px;background:var(--solid);border:1px solid var(--rule);box-shadow:0 10px 30px rgba(20,24,31,.09);display:flex;flex-direction:column;gap:3px;transition:opacity 220ms var(--ease),transform 300ms var(--sheet)}
+/* Keep the price to the right of the machine height and 20px clear of the answer sheet. */
+.ob .nb-tk{overflow-wrap:anywhere;position:absolute;left:calc(33% + 178px);right:492px;top:414px;width:auto;max-width:340px;z-index:3;padding:14px 16px;border-radius:18px;background:var(--solid);border:1px solid var(--rule);box-shadow:0 10px 30px rgba(20,24,31,.09);display:flex;flex-direction:column;gap:3px;transition:opacity 220ms var(--ease),transform 300ms var(--sheet)}
 @starting-style{.ob .nb-tk{opacity:0;transform:translateY(8px)}}
 .ob .nb-tk .k{color:var(--ink3);font-size:13px}
 .ob .nb-tk .big{font-family:var(--v4-disp);font-size:30px;font-weight:600;letter-spacing:-.02em;line-height:1.1}
@@ -177,10 +179,12 @@
 .ob .nb-empty2{position:absolute;left:100px;top:360px;width:370px;height:330px;z-index:2;border:2px dashed var(--rule2);border-radius:20px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;color:var(--ink3);font-size:13px;padding:16px}
 .ob .nb-empty2 b{color:var(--ink2);font-size:14.5px;font-weight:600}
 @media (max-width:1180px){.ob .nb-tk{display:none}}
-/* Leave 20px between the empty state, price card and 452px answer sheet. */
+@media (min-width:1181px){
+.ob .pv:has(>.nb-aha){min-height:844px}
+}
 @media (min-width:1181px) and (max-width:1404px){
-.ob .nb-tk{left:auto;right:492px}
-.ob .nb-empty2{width:min(370px,calc(100% - 952px))}
+.ob .nb-tk{padding:12px}
+.ob .nb-tk .big{font-size:22px}
 }
 
 /* ---------- phones (N7) ---------- */
