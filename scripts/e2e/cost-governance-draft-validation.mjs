@@ -55,6 +55,30 @@ export async function assertApprovalQuantity(panel, saved, other, capture) {
   assert(await approve.isEnabled(), "restoring the saved order must allow approval again");
 }
 
+async function checkRecordLabels(page, id, width, frame) {
+  const list = page.getByRole("region", { name: "Records by part" });
+  const selected = list.getByRole("button", { pressed: true });
+  await selected.waitFor();
+  assert.match(await selected.locator("b").innerText(), /\b100 parts\b/);
+  assert((await selected.locator("small").innerText()).endsWith("#" + id.slice(-6)));
+  const example = list.getByRole("button", { name: /for 1 part\b/ }).last();
+  await example.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  const labels = await list.locator("button[aria-pressed]").evaluateAll(async buttons => {
+    await document.fonts.ready;
+    return buttons.map(button => {
+      const title = button.querySelector("b");
+      const detail = button.querySelector("small");
+      const readable = el => el.clientWidth > 0 && el.clientHeight > 0 &&
+        el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1;
+      return readable(title) && readable(detail) &&
+        title.getBoundingClientRect().bottom <= detail.getBoundingClientRect().top + 1;
+    });
+  });
+  assert(labels.length >= 2 && labels.every(Boolean), "A record hides its quantity, range or ID at " + width);
+  await frame("record-quantities-" + width);
+  return labels.length;
+}
+
 /** Use the new, unreviewed recheck in the disposable machine comparison workspace. */
 export async function checkRecordedOrder({ page, base, metal, frame, fits, proof }) {
   const { disposable } = await import("../../frontend/scripts/workspace-privacy.mjs");
@@ -187,6 +211,7 @@ export async function checkRecordedOrder({ page, base, metal, frame, fits, proof
     proof.current = "Read signed supplier terms beside approval after reload at " + width;
     await page.setViewportSize({ width, height: 900 });
     await button(panel, "Reopen").waitFor();
+    const visibleRecordLabels = await checkRecordLabels(page, id, width, frame);
     const { order, approval, figures } = await checkSupplierTerms(panel, true);
     assert.equal(await figures.count(), 2);
     const comparison = figures.nth(1);
@@ -223,6 +248,6 @@ export async function checkRecordedOrder({ page, base, metal, frame, fits, proof
       await fits();
       await frame("approval-" + label + "-" + width);
     }
-    proof.checks.push({ name: proof.current, approved: true, terms, estimate, controls });
+    proof.checks.push({ name: proof.current, approved: true, terms, estimate, controls, visibleRecordLabels });
   }
 }
