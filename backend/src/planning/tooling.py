@@ -131,7 +131,7 @@ def needs_tooling_review(case, report):
         held = _calendar_blocked(report.get("blockers", [])) or case["calendar"].get("material_ready") is None
         for row in report.get("options", []):
             window = row.get("calendar") or {}
-            unavailable = held or row.get("cycles_short")
+            unavailable = held or row.get("cycles_short") or row.get("short_min")
             if unavailable and window.get("assignments"):
                 return True
             if (unavailable or window.get("conflicts")) and window.get("arrival_min") is not None:
@@ -687,7 +687,7 @@ def tooling(case: dict) -> dict:
             if life > available and cycles > available:
                 limit = {"rated": tool["rated"], "reserved": reserved, "available": available}
             life = min(life, available)
-        calendar = _option_schedule(case, starts, opt, calendar_blocked or cycles > life)
+        calendar = _option_schedule(case, starts, opt, calendar_blocked or cycles > life or mins > free)
         if calendar is not None:
             shipping = sum(case["calendar"].get(k, 0) for k in ("packing_min", "freight_min", "receiving_min"))
             completion = max((row["available"] for row in calendar["assignments"]), default=0)

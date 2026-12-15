@@ -201,7 +201,7 @@ async def test_prior_refurbishment_overbooking_requires_a_new_revision(planning,
     assert fresh["report"]["sector"]["options"][0]["calendar"]["arrival_min"] is None
 
 
-@pytest.mark.parametrize("change", ["week", "material", "receipt", "bid", "fixture"])
+@pytest.mark.parametrize("change", ["week", "material", "receipt", "bid", "fixture", "shift"])
 async def test_prior_tooling_claims_are_readable_but_cannot_anchor_new_returns(planning, plant, change):
     owner = planning["owner"]
     body = {"sector": "tooling", "inputs": forecast()}
@@ -213,6 +213,8 @@ async def test_prior_tooling_claims_are_readable_but_cannot_anchor_new_returns(p
         case["calendar"].pop("material_ready")
     elif change == "receipt":
         case["transfer"].pop("receipts")
+    elif change == "shift":
+        case["shift_min"] -= 1
     elif change == "fixture":
         for use in case["uses"]:
             if use["id"] in {"MLNA", "MRNA"}:
@@ -223,6 +225,14 @@ async def test_prior_tooling_claims_are_readable_but_cannot_anchor_new_returns(p
     assert not saved["stale"] and saved["report"]["sector"]["plan"] == "hold"
     path = api.SCENARIOS + "/" + saved["id"]
     # Recreate an intact old snapshot with a claim predating this guard.
+    if change == "shift":
+        windows = {row["action"]: row["calendar"] for row in prior["report"]["sector"]["options"]}
+        prior["report"] = deepcopy(saved["report"])
+        repair = next(row for row in prior["report"]["sector"]["options"] if row["action"] == "refurbish")
+        assert repair["short_min"] == 1 and repair["calendar"]["arrival_min"] is None
+        repair["calendar"] = windows["refurbish"]
+        assert repair["calendar"]["arrival_min"] == 582
+        prior["result_sha256"] = digest(prior["report"])
     async with get_session_factory()() as db:
         await db.execute(
             update(ScenarioRevision)

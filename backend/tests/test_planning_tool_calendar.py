@@ -68,3 +68,33 @@ def test_a_conflicting_commitment_keeps_the_diagnostic_without_promising_an_arri
     assert not needs_tooling_review(case, result)
     window["arrival_min"] = 582
     assert needs_tooling_review(case, result)
+
+
+@pytest.mark.parametrize("change", ["short shift", "more committed", "longer downtime"])
+def test_one_missing_shift_minute_withholds_only_the_affected_arrival(change):
+    inputs = sample()
+    case = inputs["tooling"]
+    if change == "short shift":
+        case["shift_min"] -= 1
+    elif change == "more committed":
+        case["committed_min"] += 1
+    else:
+        case["options"][0]["stop_min"] += 1
+    held = run(inputs)
+    repair, replace = held["options"][:2]
+    assert repair["short_min"] == 1 and repair["plan"] == "hold"
+    assert not repair["calendar"]["assignments"]
+    assert repair["calendar"]["arrival_min"] is None
+    assert replace["short_min"] == 0 and replace["calendar"]["arrival_min"] == 462
+    assert not needs_tooling_review(case, held)
+    repair["calendar"]["arrival_min"] = 582
+    assert needs_tooling_review(case, held)
+
+    case["shift_min"] += 1
+    if change == "longer downtime":
+        case["calendar"]["due"] += 1
+    corrected = run(inputs)
+    repair = corrected["options"][0]
+    assert repair["short_min"] == 0 and repair["plan"] == "review"
+    assert repair["calendar"]["arrival_min"] == case["calendar"]["due"]
+    assert not needs_tooling_review(case, corrected)
