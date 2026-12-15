@@ -410,7 +410,12 @@
       "Reopening approval closes the same signed link in the reply, record and list",
       "A fresh link appears on the signed record before Withdraw",
       "Withdrawing a signed outcome removes the link, copy controls and Shared marker before reload",
-      "Withdrawing a signed outcome closes the same signed link in the reply, record and list"
+      "Withdrawing a signed outcome closes the same signed link in the reply, record and list",
+      "History shows the shared Fusion record and the session scenario",
+      "The workbench offers the existing link before reopening",
+      "Reopening from search closes the link without replacing the tab",
+      "After Back, Share offers creation and hides the retired link",
+      "The same tab keeps its scenario and shows the reopened record as private"
     ],
     "artifact": "history-320.png"
   },

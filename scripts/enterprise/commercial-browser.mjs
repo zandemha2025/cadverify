@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { assertApprovalQuantity } from "../e2e/cost-governance-draft-validation.mjs";
-import { liveRecordLink, retiredRecordLink } from "../e2e/record-link-validation.mjs";
+import { liveRecordLink, recordLinkMask, retiredRecordLink } from "../e2e/record-link-validation.mjs";
 // Fusion pins literal loopback addresses. Sign in at the same origin as the tested handoff.
 if (/^http:\/\/localhost:\d+$/.test(process.env.APP_URL ?? "")) {
   process.env.APP_URL = process.env.APP_URL.replace("localhost", "127.0.0.1");
@@ -648,6 +648,7 @@ await checkWorkspace(async (workspace) => {
   );
   await view(p, "report-exclusions-390");
   await supplierReview(workspace, fx);
+  await workbenchReturn(workspace, fx);
 });
 
 // Use the invoice's real saved record and signed-in owner. Only the failed read is injected.
@@ -948,4 +949,76 @@ async function checkRecordLinks(workspace, sheet, id, reason) {
         patch.user_disposition === "supplier" && patch.disposition_note === reason && patch.disposition_basis?.quantity === 50));
     await frames(action.toLowerCase().replace(" ", "-"), off);
   }
+}
+
+// Use the packaged Fusion run for its actual line items. Saving a scenario stays in this tab.
+async function workbenchReturn(workspace, fx) {
+  const { p, req, rec, view, button, link, noClip, clickFor } = workspace;
+  const record = "cost-decisions/" + fx.id;
+  const signed = await req(p, record + "/approve", "POST", {});
+  rec("The Fusion revision is approved for the return check",
+    signed.status === 200 && signed.data?.approval_status === "approved" && signed.data.id === fx.id);
+  const issued = await req(p, record + "/share", "POST", { quantity: 50, include_cad: false, include_cost: false });
+  rec("The signed Fusion revision has a disposable 50-part link",
+    issued.status === 200 && issued.data?.share_shows?.quantity === 50);
+  await noClip(p, 1280);
+  await p.goto("/app/part/" + fx.cad + "/cost?tab=lines&decision=" + fx.id + "&q=50");
+  const tabs = p.getByRole("navigation", { name: "Cost breakdown" });
+  const scenario = p.getByRole("button", { name: /^Recall / });
+  await button(p, "Save as scenario").click();
+  await scenario.waitFor();
+  await link(tabs, "History").click();
+  const current = p.getByRole("list", { name: "Saved decisions for this file" }).locator('a[aria-current="true"]');
+  await current.getByText("Shared", { exact: true }).waitFor();
+  const original = await scenario.innerText();
+  rec("History shows the shared Fusion record and the session scenario",
+    (await current.getAttribute("href")) === "/app/parts/records/" + fx.id && / at 50$/.test(original) &&
+    await current.getByText("Approved", { exact: true }).isVisible());
+  await current.scrollIntoViewIfNeeded();
+  await view(p, "supplier-workbench-shared");
+  await link(tabs, "Summary").click();
+  const share = button(p.getByRole("complementary", { name: "The decision" }), "Share");
+  await share.click();
+  const active = p.getByRole("dialog", { name: "Share this decision" });
+  rec("The workbench offers the existing link before reopening",
+    liveRecordLink(issued.data, await active.getByRole("textbox").inputValue(), workspace.base));
+  await view(p, "supplier-workbench-copy");
+  await button(active, "Done").click();
+  await active.waitFor({ state: "hidden" });
+  const summary = p.url();
+  const opened = await p.evaluate(() => performance.timeOrigin);
+  await p.keyboard.press("Control+k");
+  const palette = p.getByRole("dialog", { name: "Search and commands" });
+  await palette.getByRole("combobox").fill(fx.id);
+  await palette.getByRole("group", { name: "Cost records" }).getByRole("option")
+    .filter({ hasText: "Cost record #" + fx.id.slice(-6) }).click();
+  const sheet = p.getByRole("complementary", { name: "The selected record" });
+  await button(sheet, "Copy link").waitFor();
+  await button(sheet, "Reopen").click();
+  await sheet.getByRole("alertdialog", { name: "Reopen approval" }).waitFor();
+  const patch = await clickFor(p, "Reopen", "/" + record + "/approve", 200, "DELETE");
+  await sheet.getByText(/The last link was switched off\./).waitFor();
+  const saved = await req(p, record);
+  rec("Reopening from search closes the link without replacing the tab",
+    (await p.evaluate(() => performance.timeOrigin)) === opened && saved.status === 200 &&
+    retiredRecordLink(fx.id, issued.data, patch, saved.data));
+
+  await p.goBack();
+  await p.waitForURL(summary);
+  await share.click();
+  const create = p.getByRole("dialog", { name: "Share this part" });
+  await button(create, "Create and copy").waitFor();
+  rec("After Back, Share offers creation and hides the retired link",
+    await button(create, "Create and copy").isEnabled() && !(await active.count()) &&
+    !(await button(p, "Copy link").count()) && !(await recordLinkMask(p).count()));
+  await view(p, "supplier-workbench-create");
+  await button(create, "Cancel").click();
+  await link(tabs, "History").click();
+  await current.getByText("Private", { exact: true }).waitFor();
+  rec("The same tab keeps its scenario and shows the reopened record as private",
+    (await p.evaluate(() => performance.timeOrigin)) === opened && (await scenario.innerText()) === original &&
+    (await current.getAttribute("href")) === "/app/parts/records/" + fx.id &&
+    await current.getByText("Unreviewed", { exact: true }).isVisible() && !(await current.getByText("Shared", { exact: true }).count()));
+  await current.scrollIntoViewIfNeeded();
+  await view(p, "supplier-workbench-private");
 }
