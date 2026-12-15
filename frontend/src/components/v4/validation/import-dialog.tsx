@@ -431,7 +431,7 @@ function RowView({ r, parts, choice, onChoose }: { r: PreviewRow; parts: PartPic
   const sid = `row-${r.line}`;
   return (
     <div className="val-row" role="listitem">
-      <span className="ln">Row {r.line}</span>
+      <span className="val-line">Row {r.line}</span>
       <span>
         <b>{who}</b>
         <small>{[...nums, v.process ? methodWord(v.process) : null, v.machine, v.date].filter(Boolean).join(" · ")}</small>
