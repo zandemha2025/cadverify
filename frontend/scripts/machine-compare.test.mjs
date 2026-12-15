@@ -47,6 +47,7 @@ test("the comparison names the new machine and keeps the change in price separat
 
 test("the full quantity picker must fit inside the visible comparison before and after selection", () => {
   const view = {
+    toggleLines: [["Before", 1], ["Now", 1]],
     width: 320, height: 780, left: 35, right: 285, overflow: 0, navOverlap: 0, ticketOverlap: 0, ticketWidth: 0,
     choices: ["1", "100", "1,000", "2,000", "5,000", "10,000"].map((label, i) => ({
       label, left: 38 + 81 * (i % 3), right: 119 + 81 * (i % 3),
@@ -67,11 +68,22 @@ test("the full quantity picker must fit inside the visible comparison before and
     v => { v.width = 1280; },
     v => { v.ticketOverlap = 104; },
     v => { v.navOverlap = 64; },
+    v => { v.toggleLines[0][1] = 2; },
+    v => { v.toggleLines[1][1] = 2; },
   ]) {
     const changed = structuredClone(view);
     corrupt(changed);
     assert.throws(() => checkOrderControls(changed));
   }
+  const desktop = {
+    ...view, width: 1280, ticketWidth: 188,
+    dimensions: [["406.4 mm", 243], ["762 mm", 421], ["508 mm", 103]],
+  };
+  checkOrderControls(desktop, true);
+  const covered = structuredClone(desktop);
+  covered.dimensions[2][1] = -33;
+  assert.throws(() => checkOrderControls(covered, true));
+  assert.throws(() => checkOrderControls({ ...desktop, dimensions: [] }, true));
 });
 
 test("a plant label changes only the display name and must survive the full comparison", () => {

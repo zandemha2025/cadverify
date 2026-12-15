@@ -42,7 +42,13 @@ export function checkComparison({ quantity, before, now, rows, machine, note, wi
   return b.unit_cost_usd;
 }
 
-export function checkOrderControls({ width, height, left, right, choices, overflow, navOverlap, ticketOverlap, ticketWidth }) {
+export function checkOrderControls(layout, showingMachine = false) {
+  const { width, height, left, right, choices, overflow, navOverlap, ticketOverlap, ticketWidth } = layout;
+  assert.deepEqual(layout.toggleLines, [["Before", 1], ["Now", 1]]);
+  if (showingMachine && width > 1180) {
+    assert.deepEqual(layout.dimensions.map(([label]) => label), ["406.4 mm", "762 mm", "508 mm"]);
+    assert(layout.dimensions.every(([, gap]) => gap >= 0), "The price covers a machine dimension");
+  }
   assert.deepEqual(choices.map(c => c.label), ["1", "100", "1,000", "2,000", "5,000", "10,000"]);
   assert(overflow <= 1, "The sheet scrolls sideways");
   assert(navOverlap <= 1, "Part navigation overlaps the answer");
@@ -54,7 +60,7 @@ export function checkOrderControls({ width, height, left, right, choices, overfl
   }
 }
 
-async function checkPicker(sizes) {
+async function checkPicker(sizes, showingMachine = false) {
   const layout = await sizes.evaluate(async group => {
     await document.fonts.ready;
     group.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
@@ -65,6 +71,15 @@ async function checkPicker(sizes) {
     const nav = sheet.parentElement.querySelector("nav.dial").getBoundingClientRect();
     const card = sheet.parentElement.querySelector(".nb-tk");
     const ticket = card?.getBoundingClientRect();
+    const toggleLines = [...sheet.querySelectorAll(".row1 .seg button")].map(b => {
+      const range = document.createRange();
+      range.selectNodeContents(b);
+      return [b.textContent.trim(), range.getClientRects().length];
+    });
+    const markers = sheet.parentElement.querySelectorAll(".layer:not(.off) .shopdraw > .num");
+    const dimensions = ticket?.width ? [...markers].map(el => [
+      el.textContent.trim(), ticket.left - el.getBoundingClientRect().right,
+    ]) : [];
     const choices = [...group.querySelectorAll("button")].map(b => {
       const { left, right, top, bottom } = b.getBoundingClientRect();
       const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
@@ -72,7 +87,7 @@ async function checkPicker(sizes) {
     });
     const panes = [sheet, group, ...sheet.querySelectorAll(".top, .scroll, .cr, .mr, .lead, .seg button")];
     return {
-      width: innerWidth, height: innerHeight, left, right, choices,
+      width: innerWidth, height: innerHeight, left, right, choices, toggleLines, dimensions,
       overflow: Math.max(...panes.map(el => el.scrollWidth - el.clientWidth)),
       navOverlap: innerWidth <= 900 ? nav.bottom - panel.top : 0,
       ticketWidth: ticket?.width ?? 0,
@@ -80,7 +95,7 @@ async function checkPicker(sizes) {
       ticketOverlap: ticket?.width ? ticket.right - panel.left : 0,
     };
   });
-  checkOrderControls(layout);
+  checkOrderControls(layout, showingMachine);
   return layout;
 }
 
@@ -191,7 +206,7 @@ export async function checkMachineChange({ page, base, metal, proof, frame, fits
     await button(toggle, "Now").click();
     await machine.waitFor();
     assert.equal(await sheet.locator(".lead em").textContent(), label);
-    const now = await checkPicker(sizes);
+    const now = await checkPicker(sizes, true);
     await fits();
     await frame("machine-now-" + width);
     await sheet.locator(".nb-cmp").scrollIntoViewIfNeeded();
