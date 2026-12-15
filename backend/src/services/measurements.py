@@ -1,6 +1,8 @@
 """Dollar amounts shared by job comparisons, parts lists and annual demand."""
 import re
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
+from decimal import Decimal, InvalidOperation
+
+from src.money import line_dollars
 
 
 MAX_PRICE_USD = 10_000_000
@@ -38,15 +40,6 @@ def matching_lot(unit: float, data: dict | None) -> dict | None:
     return {"price_usd": float(amount), "per": per}
 
 
-def line_dollars(amount: float | Decimal, quantity: int, per: int = 1) -> Decimal:
-    """Multiply the declared lot before dividing. Round just once for each order or annual use."""
-    with localcontext() as ctx:
-        # A full assembly can contain (2**31 - 1) ** 2 units before multiplying by the price.
-        ctx.prec = 60
-        value = Decimal(str(amount)) * quantity / per
-        return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-
-
 def annual_spend(price: dict | None, quantity: int | None) -> Decimal | None:
     if not price or price.get("usd_each") is None or quantity is None:
         return None
@@ -75,28 +68,3 @@ def cell_number(raw: str, *, dollars: bool = False) -> Decimal:
         return Decimal(s)
     except InvalidOperation:
         raise ValueError("The number is out of range.") from None
-
-
-def amount_text(x: float, *, detailed: bool = False) -> str:
-    """Match the import preview's six decimals, extending to six significant digits for small values."""
-    if not detailed:
-        return f"{x:,.2f}"
-    if 0 < abs(x) < 1e-9:
-        return f"{x:.6g}".replace("e-0", "e-")
-    value = Decimal(str(x))
-    places = max(6, 5 - value.adjusted())
-    with localcontext() as ctx:
-        ctx.rounding = ROUND_HALF_UP
-        whole, fraction = f"{value:,.{places}f}".split(".")
-    return whole + "." + fraction[:2] + fraction[2:].rstrip("0")
-
-
-def unit_dollars(x: float) -> str:
-    return "$" + amount_text(x, detailed=True)
-
-
-def headline_saving(v: float) -> str:
-    if abs(v) < 1000 and not float(v).is_integer():
-        return unit_dollars(v)
-    dollars = Decimal(str(abs(v))).to_integral_value(rounding=ROUND_HALF_UP)
-    return f"{'−' if v < 0 else ''}${dollars:,.0f}"

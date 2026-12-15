@@ -32,8 +32,8 @@ from sqlalchemy import select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.costing.price_scope import display_decision
+from src.money import headline_saving, unit_dollars
 from src.services import accuracy_service as acc
-from src.services.measurements import headline_saving, unit_dollars
 
 logger = logging.getLogger("cadverify.pilot_report")
 

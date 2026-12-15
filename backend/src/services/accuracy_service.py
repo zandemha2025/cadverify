@@ -58,8 +58,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.costing.groundtruth import MIN_RESIDUALS
 from src.costing.price_scope import eligible, eligible_pick, scoped_estimates
+from src.money import amount_text
 from src.services.groundtruth_service import MIN_REAL_RECORDS
-from src.services.measurements import amount_text
 
 MIN_PARTS = MIN_REAL_RECORDS          # 8 parts give a fair picture
 MIN_PER_METHOD = MIN_RESIDUALS        # 3 actuals per method before a per-method claim
