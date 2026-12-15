@@ -337,7 +337,7 @@ export function PartView({
     });
   }, [data.key, data.fileName, data.decisionId, pricedQty, costPick, setCurrentPart]);
   const views = React.useMemo(
-    () => machineViews(data.machines, methods, data.cost, q, data.validation?.geometry.bounding_box_mm ?? data.cost?.geometry.bbox_mm ?? null),
+    () => machineViews(data.machines, methods, data.cost, q, data.validation?.geometry.bounding_box_mm ?? data.cost?.geometry?.bbox_mm ?? null),
     [data.machines, methods, data.cost, data.validation, q],
   );
   const paletteItems = React.useMemo<PaletteItem[]>(() => {
@@ -384,17 +384,17 @@ export function PartView({
   // HUD facts
   const v = data.validation;
   const g = v?.geometry;
-  const bbox = g?.bounding_box_mm ?? data.cost?.geometry.bbox_mm ?? null;
+  const bbox = g?.bounding_box_mm ?? data.cost?.geometry?.bbox_mm ?? null;
   const { unit } = useUnits();
   const dims = bbox && bbox.length ? unitDims(bbox, unit) : dimsText(bbox);
-  const faces = g?.faces ?? data.cost?.geometry.face_count ?? null;
+  const faces = g?.faces ?? data.cost?.geometry?.face_count ?? null;
   const cadFaces = g?.cad_faces ?? null;
   // Several closed bodies: their volume, and "4 closed bodies" rather than "not watertight".
   const bodiesClosed = !!bodies && bodies.pt.all_closed === true && !bodies.pt.provisional;
   const volume = bodiesClosed
     ? bodies!.pt.bodies.reduce((n, x) => n + x.volume_mm3, 0) / 1000
-    : g ? g.volume_mm3 / 1000 : data.cost?.geometry.volume_cm3 ?? null;
-  const watertight = g?.is_watertight ?? data.cost?.geometry.watertight ?? null;
+    : g ? g.volume_mm3 / 1000 : data.cost?.geometry?.volume_cm3 ?? null;
+  const watertight = g?.is_watertight ?? data.cost?.geometry?.watertight ?? null;
   const tightWord = bodiesClosed ? `${bodies!.pt.body_count} closed bodies` : watertight == null ? null : watertight ? "watertight" : "not watertight";
   // While the picture is still on its way the header says so, not "unavailable".
   const pictureComing = !has3d && (mesh.loading || (!!mesh.url && viewer === "loading"));

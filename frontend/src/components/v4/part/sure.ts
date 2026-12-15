@@ -54,11 +54,11 @@ function hasEnv(env: ServiceEnvironment | null | undefined): boolean {
 
 function shapeItem(i: SureInput): SureItem | null {
   const g = i.validation?.geometry;
-  const bbox = g?.bounding_box_mm ?? i.cost?.geometry.bbox_mm ?? null;
+  const bbox = g?.bounding_box_mm ?? i.cost?.geometry?.bbox_mm ?? null;
   const dims = dimsText(bbox);
   if (!dims) return null;
-  const faces = g?.faces ?? i.cost?.geometry.face_count ?? null;
-  const tight = g?.is_watertight ?? i.cost?.geometry.watertight ?? null;
+  const faces = g?.faces ?? i.cost?.geometry?.face_count ?? null;
+  const tight = g?.is_watertight ?? i.cost?.geometry?.watertight ?? null;
   return { kind: "file", k: "Shape", v: [`measured from your file: ${dims}`, faces != null ? `${faces.toLocaleString("en-US")} mesh triangles` : null, tight == null ? null : tight ? "closed solid" : "not a closed solid"].filter(Boolean).join(", ") };
 }
 
@@ -133,7 +133,7 @@ export function sureOf(lens: SureLens, i: SureInput): Sure | null {
     const material = materialItem(i);
     items.push(material.item);
     items.push(conditionsItem(i));
-    const line = `Shape from your file · ${pack ? "your rule pack" : "typical design rules"} · ${material.line}`;
+    const line = `${shape ? "Shape from your file" : "Part size unavailable"} · ${pack ? "your rule pack" : "typical design rules"} · ${material.line}`;
     return { line, items, next: hasEnv(i.env) ? null : { text: "Set where it’s used", to: "conditions" } };
   }
   if (lens === "cost" || lens === "decide") return costEvidence(i, shape, lens === "decide");
@@ -144,7 +144,7 @@ export function sureOf(lens: SureLens, i: SureInput): Sure | null {
   // In-house
   const m = machinesItem(i);
   const items = shape ? [shape, m] : [m];
-  return { line: i.machines.length ? `${plural(i.machines.length, "machine")} as you entered them · part size from your file` : "No machines yet · nothing checked in-house", items, next: i.machines.length ? null : { text: "Add a machine", to: "machines" } };
+  return { line: i.machines.length ? `${plural(i.machines.length, "machine")} as you entered them · ${shape ? "part size from your file" : "part size unavailable"}` : "No machines yet · nothing checked in-house", items, next: i.machines.length ? null : { text: "Add a machine", to: "machines" } };
 }
 
 function machinesItem(i: SureInput): SureItem {

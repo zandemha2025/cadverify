@@ -173,7 +173,7 @@ function RepairBody({ P, file, close }: { P: Problem; file: File | null; close: 
   const needFile = !file && !picked && rr?.s === "error" && !!rr.notKept;
   const kept = fx.origin.server != null;
   const canGo = !!key && !needFile;
-  const faces = p.data.validation?.geometry.faces ?? p.data.cost?.geometry.face_count ?? null;
+  const faces = p.data.validation?.geometry.faces ?? p.data.cost?.geometry?.face_count ?? null;
   const edges = P.where.match(/^([\d,]+) open edges/)?.[1] ?? null;
   const name = p.data.fileName;
   const brep = /^(step|stp|iges|igs)$/i.test(p.data.fileType) || /\.(step|stp|iges|igs)$/i.test(name);

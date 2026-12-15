@@ -22,7 +22,7 @@ import { pairAt } from "./choice";
 import { machineSummary, pickedMachineId, rankMachines } from "./machine-rank";
 
 function bboxOf(p: ReturnType<typeof usePart>): [number, number, number] | null {
-  const b = p.data.validation?.geometry.bounding_box_mm ?? p.data.cost?.geometry.bbox_mm ?? null;
+  const b = p.data.validation?.geometry.bounding_box_mm ?? p.data.cost?.geometry?.bbox_mm ?? null;
   return b && b.length === 3 ? [b[0], b[1], b[2]] : null;
 }
 

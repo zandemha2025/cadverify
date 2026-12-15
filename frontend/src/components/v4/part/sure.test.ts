@@ -172,3 +172,20 @@ test("Cost and Decision never borrow another row's confidence for a supplier, mi
   }
   assert.ok(sureOf("make", { ...i, costError: "Prices failed" }));
 });
+
+test("A saved price without dimensions still opens without claiming a measured shape", () => {
+  const saved = input({ validation: null });
+  const machine = { name: "Mill" } as SureInput["machines"][number];
+  for (const geometry of [undefined, null, {}]) {
+    const cost = { ...saved.cost!, geometry } as CostReport;
+    const partial = { ...saved, cost, machines: [machine] };
+    for (const lens of ["make", "cost", "decide", "shop", "use"] as const) {
+      const evidence = sureOf(lens, partial)!;
+      assert.doesNotMatch(evidence.line, /shape from your file|part size from your file/i);
+      assert.equal(evidence.items.some((item) => item.k === "Shape"), false);
+    }
+    const restored = sureOf("make", { ...partial, validation: input().validation })!;
+    assert.match(restored.line, /Shape from your file/);
+    assert.match(restored.items.find((item) => item.k === "Shape")!.v, /20 × 15 × 10/);
+  }
+});

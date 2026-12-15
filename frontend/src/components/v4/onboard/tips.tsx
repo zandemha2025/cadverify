@@ -132,7 +132,7 @@ export function Tips({
 
   if (step === "done") return <div ref={hostRef} hidden />;
 
-  const faces = p.data.validation?.geometry.faces ?? p.data.cost?.geometry.face_count ?? null;
+  const faces = p.data.validation?.geometry.faces ?? p.data.cost?.geometry?.face_count ?? null;
   const next = () => onStep(nextTip(plan, step));
   const W = 304;
   const clampX = (x: number) => (a.host ? Math.max(12, Math.min(x, a.host.w - W - 12)) : x);
