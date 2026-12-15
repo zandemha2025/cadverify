@@ -12,6 +12,7 @@
  * approval and outcome are patched from each write's response).
  */
 import * as React from "react";
+import { dispositionRequest, reviewStamp, type DispositionInput } from "../../../lib/decision-review.ts";
 import { API_BASE } from "@/lib/api-base";
 import { browserWorkspace, UNCONFIRMED_WORKSPACE, workspaceFetchRequired } from "@/lib/workspace-binding";
 import type {
@@ -263,25 +264,21 @@ export function rememberSupplierPrice(mesh: string, price: BuyPrice | null): voi
 
 export async function setOutcome(
   id: string,
-  input: { disposition: string | null; note?: string; quantity?: number; process?: string; material?: string },
+  input: DispositionInput,
+  reviewed: CostDecisionGovernance,
 ): Promise<void> {
-  const payload: Record<string, unknown> = { disposition: input.disposition, note: input.disposition ? input.note?.trim() || null : null };
-  if (input.disposition && input.quantity != null) payload.quantity = input.quantity;
-  if (input.disposition && input.process) {
-    payload.process = input.process;
-    if (input.material) payload.material = input.material;
-  }
+  const payload = dispositionRequest(reviewed, input);
   const res = await json<CostDecisionGovernance>(`/cost-decisions/${encodeURIComponent(id)}/disposition`, body("PUT", payload));
   rememberGovernance(id, res);
 }
 
-export async function approve(id: string, note: string): Promise<void> {
-  const res = await json<CostDecisionGovernance>(`/cost-decisions/${encodeURIComponent(id)}/approve`, body("POST", { note: note.trim() || null }));
+export async function approve(id: string, note: string, reviewed: CostDecisionGovernance): Promise<void> {
+  const res = await json<CostDecisionGovernance>(`/cost-decisions/${encodeURIComponent(id)}/approve`, body("POST", { note: note.trim() || null, expected_review: reviewStamp(reviewed) }));
   rememberGovernance(id, res);
 }
 
-export async function reopen(id: string): Promise<void> {
-  const res = await json<CostDecisionGovernance>(`/cost-decisions/${encodeURIComponent(id)}/approve`, { method: "DELETE" });
+export async function reopen(id: string, reviewed: CostDecisionGovernance): Promise<void> {
+  const res = await json<CostDecisionGovernance>(`/cost-decisions/${encodeURIComponent(id)}/approve`, body("DELETE", { expected_review: reviewStamp(reviewed) }));
   rememberGovernance(id, res);
 }
 

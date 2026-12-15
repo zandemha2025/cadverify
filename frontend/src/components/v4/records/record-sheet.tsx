@@ -8,6 +8,7 @@
  */
 import * as React from "react";
 import Link from "next/link";
+import { SupplierReview } from "@/components/cost/SupplierReview";
 import { inputMismatch } from "@/lib/cost-lines";
 import { useAuth } from "@/components/ui/auth-provider";
 import { canMutateWorkspace } from "@/lib/role-capabilities";
@@ -129,11 +130,10 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
   const route = options.find((o) => o.value === routeVal) ?? null;
   const hasMine = q != null && inHouseAt(r, q).length > 0;
   const locks = outcomeLocks(r, route, q, hasMine);
-  if (reviewSupplier) locks.supplier = "Review the current supplier price on the part before recording this decision again.";
 
   const [note, setNote] = React.useState(savedNote);
   const [apNote, setApNote] = React.useState("");
-  const [confirm, setConfirm] = React.useState<"withdraw" | "reopen" | null>(null);
+  const [confirm, setConfirm] = React.useState<"withdraw" | "reopen" | "supplier" | null>(null);
   const [why, setWhy] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState<string | null>(null);
   const [err, setErr] = React.useState<string | null>(null);
@@ -172,6 +172,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
   const reopened = (t: string) => (approved ? `${t}; approval reopened` : t);
 
   const pick = (k: OutcomeKey) => {
+    if (busy || !canEdit) return;
     const lock = locks[k];
     if (lock) {
       setWhy(lock);
@@ -179,17 +180,17 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
     }
     setWhy(null);
     if (k === "supplier") {
-      if (selected(k) || q == null) return;
-      void run(k, () => setOutcome(detail.id, { disposition: k, note, quantity: q }), reopened("Outcome saved"));
+      if (q != null) setConfirm("supplier");
       return;
     }
+    setConfirm(null);
     if (selected(k) || !route || q == null) return;
-    void run(k, () => setOutcome(detail.id, { disposition: k, note, quantity: q, process: route.process, material: route.material }), reopened("Outcome saved"));
+    void run(k, () => setOutcome(detail.id, { disposition: k, note, quantity: q, process: route.process, material: route.material }, detail), reopened("Outcome saved"));
   };
 
   const saveNote = () => {
     if (!dec || !dirty) return;
-    void run("note", () => setOutcome(detail.id, { disposition: dec, note }), reopened("Note saved"));
+    void run("note", () => setOutcome(detail.id, { disposition: dec, note }, detail), reopened("Note saved"));
   };
 
   const est = route?.est ?? null;
@@ -297,6 +298,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
                 aria-label="Outcome quantity"
                 value={q ?? ""}
                 onChange={(e) => {
+                  setConfirm(null);
                   setQ(Number(e.target.value));
                   setRoutePick(null);
                   setWhy(null);
@@ -313,6 +315,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
                   aria-label="Route the outcome is about"
                   value={routeVal ?? "none"}
                   onChange={(e) => {
+                    setConfirm(null);
                     setRoutePick(e.target.value);
                     setWhy(null);
                   }}
@@ -346,6 +349,21 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
                 );
               })}
             </div>
+            {confirm === "supplier" && q != null ? (
+              <SupplierReview
+                recordId={detail.id}
+                meshHash={detail.mesh_hash}
+                quantity={q}
+                approved={approved}
+                busy={!!busy}
+                onCancel={() => setConfirm(null)}
+                onConfirm={(terms) => {
+                  void run("supplier", () => setOutcome(detail.id, {
+                    disposition: "supplier", note, quantity: q, expected_supplier: terms,
+                  }, detail), "Supplier decision recorded").then((ok) => ok && setConfirm(null));
+                }}
+              />
+            ) : null}
             {outcomeWhy ? (
               <p className="why" role="status">
                 {outcomeWhy}
@@ -369,7 +387,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
               </span>
             </div>
             <div className="bar2">
-              <button type="button" className={cx("btn sm", dec && dirty && "ink")} disabled={!dec || !dirty || !!busy} onClick={saveNote}>
+              <button type="button" className={cx("btn sm", dec && dirty && "ink")} disabled={!dec || !dirty || !!busy || confirm === "supplier"} onClick={saveNote}>
                 {busy === "note" ? "Saving…" : "Save note"}
               </button>
               {dec && confirm !== "withdraw" ? (
@@ -385,7 +403,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
                 action="Withdraw"
                 onCancel={() => setConfirm(null)}
                 onConfirm={async () => {
-                  const ok = await run("withdraw", () => setOutcome(detail.id, { disposition: null }), reopened("Outcome withdrawn"));
+                  const ok = await run("withdraw", () => setOutcome(detail.id, { disposition: null }, detail), reopened("Outcome withdrawn"));
                   if (ok) setConfirm(null);
                 }}
               />
@@ -444,10 +462,10 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
               <button
                 className={cx("btn sm", !dirty && "ink")}
                 type="button"
-                aria-disabled={dirty || !!busy}
+                aria-disabled={dirty || !!busy || confirm === "supplier"}
                 onClick={() => {
-                  if (dirty || busy) return;
-                  void run("approve", () => approve(detail.id, apNote), "Approved").then((ok) => ok && setApNote(""));
+                  if (dirty || busy || confirm === "supplier") return;
+                  void run("approve", () => approve(detail.id, apNote, detail), "Approved").then((ok) => ok && setApNote(""));
                 }}
               >
                 {busy === "approve" ? "Approving…" : "Approve"}
@@ -469,7 +487,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
             action="Reopen"
             onCancel={() => setConfirm(null)}
             onConfirm={async () => {
-              const ok = await run("reopen", () => reopen(detail.id), "Approval reopened");
+              const ok = await run("reopen", () => reopen(detail.id, detail), "Approval reopened");
               if (ok) setConfirm(null);
             }}
           />
