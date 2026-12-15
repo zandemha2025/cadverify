@@ -502,6 +502,7 @@ def tooling(case: dict) -> dict:
     base = cycles * run_cost + len(orders) * setup_cost if None not in (run_cost, setup_cost) else None
     site, tool = case.get("facility", {}), case.get("tool", {})
     extended = bool(tool)
+    assignment_gap = fixture_gap(case) if extended else None
     reserved = 0
     issues = []
     if base is None or target is None:
@@ -566,10 +567,9 @@ def tooling(case: dict) -> dict:
                 in_transit=True, available_cycles=0, cycle_sensitivity={"rating_only": 0, "with_service": 0}
             )
         uses = _uses(case, tool)
-        gap = fixture_gap(case)
-        if gap:
+        if assignment_gap:
             uses["pairs_possible"] = False
-            details.update(fixture_gap=gap, scope_eligible=False)
+            details.update(fixture_gap=assignment_gap, scope_eligible=False)
         missing, coverage, findings = material_review(case, site)
         transfer_missing = _missing_transfer(case)
         if transfer_missing:
@@ -587,7 +587,7 @@ def tooling(case: dict) -> dict:
             )
         bid = case.get("bid")
         bid_missing = _missing_bid(bid)
-        converted = None if gap else _bid(bid, site, pairs, tool["revision"], case)
+        converted = None if assignment_gap else _bid(bid, site, pairs, tool["revision"], case)
         if bid is not None and bid_missing:
             details["bid_missing"] = bid_missing
             # The original starter showed an exchange calculation with neither field present.
@@ -612,9 +612,9 @@ def tooling(case: dict) -> dict:
             (
                 not uses["pairs_possible"] or uses["conflicts"],
                 "pair",
-                "The selected fixture does not cover the order." if gap else "Incomplete pair or conflicting unit.",
+                "The selected fixture does not cover the order." if assignment_gap else "Incomplete pair or conflicting unit.",
                 "Product data",
-                "Check the fixture ID on each ordered use and size." if gap else "Check side, cavity and market.",
+                "Check the fixture ID on each ordered use and size." if assignment_gap else "Check side, cavity and market.",
             ),
             (
                 uses["affected_uses"] or not received,
@@ -635,7 +635,7 @@ def tooling(case: dict) -> dict:
                 "Check material lot and edition.",
             ),
             (
-                bid and not comparable and not gap,
+                bid and not comparable and not assignment_gap,
                 "bid",
                 "Bid missing " + ", ".join(bid_missing) + "." if bid_missing else "Bid terms differ.",
                 "Buyer",
@@ -653,7 +653,7 @@ def tooling(case: dict) -> dict:
             report_findings=findings,
             evidence_status="hold" if missing else "review",
             transfer_status="review"
-            if eligibility == "review" and received and not gap and not uses["affected_uses"]
+            if eligibility == "review" and received and not assignment_gap and not uses["affected_uses"]
             else "hold",
             transfer_differences=sorted(
                 k
@@ -724,8 +724,8 @@ def tooling(case: dict) -> dict:
             }
         )
     if extended:
-        reference = None if gap else _invoice_route(case)
-        if case.get("invoices") and gap:
+        reference = None if assignment_gap else _invoice_route(case)
+        if case.get("invoices") and assignment_gap:
             details["invoice_comparison_hold"] = (
                 "Check the ordered uses against the selected fixture before comparing the invoice to the estimate."
             )
