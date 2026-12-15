@@ -45,6 +45,14 @@ export function checkComparison({ quantity, before, now, rows, machine, note, wi
 export function checkOrderControls(layout, showingMachine = false) {
   const { width, height, left, right, choices, overflow, navOverlap, ticketOverlap, ticketWidth } = layout;
   assert.deepEqual(layout.toggleLines, [["Before", 1], ["Now", 1]]);
+  if (width > 1180) {
+    const { heading } = layout;
+    assert.equal(heading.name, "Desk organizer — T-slot.stl");
+    assert.equal(heading.clipped, false);
+    assert(heading.toolGap >= 8, "Part tools cover the file name");
+    assert.deepEqual(heading.actions, ["X-ray", "Orientation", "Fit in assembly", "Share", "Export PDF", "Delete"]);
+    if (showingMachine) assert(heading.modelGap > 0, "Part tools cover the enlarged model");
+  }
   if (showingMachine && width > 1180) {
     assert.deepEqual(layout.dimensions.map(([label]) => label), ["406.4 mm", "762 mm", "508 mm"]);
     assert(layout.dimensions.every(([, gap]) => gap >= 0), "The price covers a machine dimension");
@@ -86,6 +94,25 @@ async function checkPicker(sizes, showingMachine = false) {
       range.selectNodeContents(b);
       return [b.textContent.trim(), range.getClientRects().length];
     });
+    let heading = null;
+    if (innerWidth > 1180) {
+      const stage = sheet.parentElement.querySelector(".stage");
+      const title = stage.querySelector(".hud h1");
+      const tools = stage.querySelector(".ptools");
+      const bar = tools.getBoundingClientRect();
+      const model = stage.querySelector(".layer:not(.off) .shopdraw circle")?.getBoundingClientRect();
+      heading = {
+        name: title.innerText,
+        clipped: title.clientWidth === 0 || title.scrollWidth > title.clientWidth,
+        toolGap: bar.left - title.getBoundingClientRect().right,
+        modelGap: model ? model.top - bar.bottom : null,
+        actions: [...tools.querySelectorAll("button, a")].map(action => {
+          const box = action.getBoundingClientRect();
+          const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+          return action.contains(hit) ? action.innerText : null;
+        }),
+      };
+    }
     const markers = sheet.parentElement.querySelectorAll(".layer:not(.off) .shopdraw > .num");
     const dimensions = ticket?.width ? [...markers].map(el => [
       el.textContent.trim(), ticket.left - el.getBoundingClientRect().right,
@@ -97,7 +124,7 @@ async function checkPicker(sizes, showingMachine = false) {
     });
     const panes = [sheet, group, ...sheet.querySelectorAll(".top, .scroll, .cr, .mr, .lead, .seg button")];
     return {
-      width: innerWidth, height: innerHeight, left, right, choices, toggleLines, dimensions,
+      width: innerWidth, height: innerHeight, left, right, choices, toggleLines, dimensions, heading,
       overflow: Math.max(...panes.map(el => el.scrollWidth - el.clientWidth)),
       navOverlap: innerWidth <= 900 ? nav.bottom - panel.top : 0,
       ticketWidth: ticket?.width ?? 0,

@@ -77,9 +77,18 @@ test("the full quantity picker must fit inside the visible comparison before and
   }
   const desktop = {
     ...view, width: 1280, ticketWidth: 188, amountLines: 1,
+    heading: {
+      name: "Desk organizer — T-slot.stl", clipped: false, toolGap: 16, modelGap: 8,
+      actions: ["X-ray", "Orientation", "Fit in assembly", "Share", "Export PDF", "Delete"],
+    },
     dimensions: [["406.4 mm", 243], ["762 mm", 421], ["508 mm", 103]],
   };
   checkOrderControls(desktop, true);
+  for (const mismatch of [
+    { toolGap: -74 }, { name: "Other.stl" }, { clipped: true }, { modelGap: -3 }, { actions: [] },
+  ]) {
+    assert.throws(() => checkOrderControls({ ...desktop, heading: { ...desktop.heading, ...mismatch } }, true));
+  }
   for (const amountLines of [0, 2]) assert.throws(() => checkOrderControls({ ...desktop, amountLines }, true));
   const covered = structuredClone(desktop);
   covered.dimensions[2][1] = -33;
