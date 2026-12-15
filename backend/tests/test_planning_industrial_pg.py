@@ -199,3 +199,40 @@ async def test_unbound_calendar_keeps_history_but_must_be_rechecked_before_revie
     fresh = await api.post(owner, path + "/revisions", {"expected_version": 1, "inputs": saved["inputs"]})
     assert not fresh["stale"] and fresh["report"]["sector"]["arrival_min"] == 395
     assert "site" not in (await owner.get(path + "?version=1")).json()["inputs"]["spares"]["calendar"]
+
+
+async def test_an_arrival_that_omitted_setup_from_free_minutes_requires_a_new_review(planning, plant):
+    owner = planning["owner"]
+    body = preview_body("spares-replay")
+    minutes = body["inputs"]["spares"]["free_minutes"]
+    # The earlier result for 369 free minutes priced the same route as an exact fit.
+    minutes["mill"] = 370
+    previous = (await api.post(owner, api.BASE + "/preview", body, 200))["report"]
+    assert previous["sector"]["arrival_min"] == 395
+    minutes["mill"] = 369
+    saved = await api.post(owner, api.SCENARIOS, {**body, "title": "Two mill setups"})
+    path = api.SCENARIOS + "/" + saved["id"]
+    current = saved["report"]["sector"]
+    assert current["overload_min"]["mill"] == 1 and current["arrival_min"] is None
+    assert current["alternatives"][-1]["total_cents"] is None
+    previous["sector"]["packet_sha256"] = current["packet_sha256"]
+    async with get_session_factory()() as db:
+        await db.execute(
+            update(ScenarioRevision)
+            .filter_by(org_id=plant[0]["org"], scenario_id=saved["id"], version=1)
+            .values(report=previous, result_sha256=digest(previous))
+        )
+        await db.commit()
+
+    old = (await owner.get(path)).json()
+    assert old["integrity"] and old["stale"] and old["recheck_industrial"]
+    assert old["report"] == previous and (await owner.get(path + "/packet")).status_code == 409
+    replay = (await owner.post(path + "/replay?version=1")).json()
+    assert replay["stale"] and not replay["matches"] and replay["report"] == saved["report"]
+
+    minutes["mill"] = 370
+    fresh = await api.post(owner, path + "/revisions", {"expected_version": 1, "inputs": body["inputs"]})
+    assert not fresh["stale"] and fresh["report"]["sector"]["arrival_min"] == 395
+    assert (await owner.get(path + "/packet")).status_code == 200
+    assert (await owner.get(path + "/packet?version=1")).status_code == 409
+    assert (await owner.get(path + "?version=1")).json()["report"] == previous

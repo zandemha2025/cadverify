@@ -439,9 +439,16 @@ def _calendar_plants(case, candidates, sites):
 
 
 def needs_calendar_review(case, report):
-    """Legacy calendars named no site and could promise another plant's arrival."""
+    """Older reports could borrow another site's shifts or omit setup from free minutes."""
     timing = case.get("calendar")
-    return bool(timing and not timing.get("site") and "calendar_hold" not in report)
+    if not timing:
+        return False
+    if not timing.get("site") and "calendar_hold" not in report:
+        return True
+    if not timing.get("setup_min"):
+        return False
+    _, overload = _station_minutes(case)
+    return report.get("overload_min") != overload
 
 
 def _alternatives(case, candidates, calendar_plants, scheduled, comparable):
@@ -499,18 +506,27 @@ def _alternatives(case, candidates, calendar_plants, scheduled, comparable):
     return rows
 
 
-def _load(case, calendar_plants):
+def _station_minutes(case):
     free = case["free_minutes"]
     jobs = case["jobs"]
+    setup = (case.get("calendar") or {}).get("setup_min", 0)
     overload = {}
     required = {}
     for resource in sorted(set(free).union(*jobs)):
         needs = [job.get(resource) for job in jobs]
-        total = None if None in needs else sum(needs)
+        # The first stage books every active resource for setup, once per job.
+        total = None if None in needs else sum(minutes + setup for minutes in needs if minutes)
         required[resource] = total
         overload[resource] = (
             None if free.get(resource) is None or total is None else max(0, total - free[resource])
         )
+    return required, overload
+
+
+def _load(case, calendar_plants):
+    free = case["free_minutes"]
+    jobs = case["jobs"]
+    required, overload = _station_minutes(case)
     windows = {r: [[0, n]] if n else [] for r, n in free.items()}
     timing = case.get("calendar") or {}
     arithmetic_only = "source" in case and case["source"] is None
