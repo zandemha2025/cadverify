@@ -152,3 +152,55 @@ def test_shop_adjustment_cannot_change_a_job_shops_price_range_or_delivery():
             assert row["cost"]["inside"] is True
             assert "at a job shop" in row["compared_with"]
             assert acc.proposal([row])["processes"] == []
+
+
+def test_an_invoice_tracks_the_original_outside_price_when_a_regular_route_was_adjusted():
+    from src.services.calibration_service import overlay
+
+    outside = _est("sls", 500, 10.0, .2)
+    outside["confidence"].update(low_usd=9.9, high_usd=10.1, point_usd=10.0, validated=True, method="measured-residual")
+    outside["est_error_band_pct"] = 35
+    result = deepcopy(RECORD["result_json"])
+    result["estimates"].append(outside)
+    result["decision"]["options"]["500"]["outside"] = {
+        "process": "sls", "material": "SS316L", "unit_cost_usd": 10.0, "low_usd": 9.9, "high_usd": 10.1,
+    }
+    adjusted = overlay(result, {"sls": {"cost": 1.5, "cost_parts": 8}}, calibration_id="C", applied_at=None)
+    before = deepcopy(adjusted)
+    assert adjusted["decision"]["options"]["500"]["outside"]["unit_cost_usd"] == 15
+    invoice = {**_actual("invoice", 10.0), "process": "sls"}
+    compared = acc.compare(invoice, {**RECORD, "result_json": adjusted})
+    assert compared["cost"]["estimate"] == 10
+    assert (compared["cost"]["low"], compared["cost"]["high"]) == (9.9, 10.1)
+    assert compared["cost"]["error_pct"] == 0 and compared["calibrated_record"]
+    assert adjusted == before
+    for change in ("lost", "ambiguous", "other grade", "other lot", "other price", "other adjustment"):
+        snapshot = deepcopy(adjusted)
+        row = snapshot["estimates"][-1]
+        if change == "lost":
+            del row["calibration"]["before"]
+        elif change == "ambiguous":
+            snapshot["estimates"].append(deepcopy(row))
+        elif change == "other grade":
+            row["material"] = "PLA"
+        elif change == "other lot":
+            row["quantity"] = 250
+        elif change == "other price":
+            row["unit_cost_usd"] = 14.99
+        else:
+            row["calibration"]["id"] = "different"
+        assert acc.buy_price_at(snapshot, 500) is None, change
+
+
+def test_an_old_adjusted_job_shop_price_has_no_recoverable_original_for_an_invoice():
+    result = deepcopy(RECORD["result_json"])
+    result["calibration"] = {"id": "C", "processes": ["cnc_3axis"]}
+    result["estimates"][0]["calibration"] = {"id": "C", "before": {"unit_cost_usd": 26.17}}
+    result["decision"]["options"]["500"]["outside"]["unit_cost_usd"] = 46.26
+    for source in ("invoice", "quote"):
+        row = acc.compare(_actual(source, 38.55), {**RECORD, "result_json": result})
+        assert row["cost"] is None
+        assert "before calibration" in row["note"]
+    # Removing the application summary cannot turn the adjusted offer into an original.
+    del result["calibration"]
+    assert acc.buy_price_at(result, 500) is None

@@ -676,3 +676,11 @@ def test_machine_adjustment_replays_small_original_variable_and_machine_costs():
     restored, = cost_record(out)["estimates"]
     assert restored["variable_cost_usd"] == restored["unit_cost_usd"] == .0001
     assert restored["line_items"] == {"machine": .0001}
+
+
+def test_a_missing_before_value_cannot_calibrate_the_same_output_twice():
+    for marker in ({"id": "C"}, {"before": {}}, {"before": {"low_usd": 9}}, True):
+        rec = _record(_est("cnc_3axis", 100, 44.0, 3.9, calibration=marker))
+        row = acc.compare(_actual("k", hours=4.1, cost=40.0), rec)
+        assert row["hours"] is row["cost"] is None
+        assert "before calibration" in row["note"]
