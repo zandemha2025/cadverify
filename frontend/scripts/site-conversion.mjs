@@ -597,6 +597,14 @@ async function provePhoneHandoff(userId) {
   verified({ wrongAccountLookup: 409, simulated: "lookup, code and send conflicts", messagesSent: 0 });
 }
 
+// Background requests can outlive the access decision. Each caller checks its visible effect.
+async function openAccessPage(route, policy) {
+  await Promise.all([
+    expectStatus(page.waitForResponse(policy)),
+    expectStatus(page.goto(base + route, { waitUntil: "domcontentloaded" })),
+  ]);
+}
+
 async function proveWorkspaceHold(mode) {
   const textUnavailable = mode === "phone-unavailable";
   step(textUnavailable ? "A phone rule cannot ask for a number when texts are unavailable" :
@@ -618,13 +626,7 @@ async function proveWorkspaceHold(mode) {
     for (const route of routes) {
       const width = route === "/app" ? 320 : 1440;
       await page.setViewportSize({ width, height: 780 });
-      // Background requests can outlive this check. Wait for this page's access decision.
-      const [access, navigation] = await Promise.all([
-        page.waitForResponse(path),
-        page.goto(base + route, { waitUntil: "domcontentloaded" }),
-      ]);
-      assert.equal(navigation?.status(), 200);
-      assert.equal(access.status(), 200);
+      await openAccessPage(route, path);
       // Chromium can discard a response body across navigation. Require the policy's effect
       // on the new document, including the reason, available actions and recovery.
       await main.getByRole("heading", {
@@ -664,7 +666,7 @@ async function proveRoleAndBatch(usage) {
       await route.fulfill({ response, json: { ...data, account_can_write: false } });
     });
     await page.setViewportSize({ width: 320, height: 740 });
-    await page.goto(base + "/app/check", { waitUntil: "networkidle" });
+    await openAccessPage("/app/check", orgs);
     const readOnly = main.getByRole("note", { name: "Read-only access" });
     await readOnly.getByText(/Your account is read-only/).waitFor();
     assert.equal(await page.locator('input[type="file"]').count(), 0);
@@ -675,7 +677,8 @@ async function proveRoleAndBatch(usage) {
     await frame("account-read-only-320");
     await parts.tap();
     await page.waitForURL(base + "/app/parts");
-    await page.waitForLoadState("networkidle");
+    await main.getByRole("heading", { name: "Parts", exact: true }).waitFor();
+    await main.getByText("No parts", { exact: true }).waitFor();
     await page.unroute(orgs);
     verified({ simulated: "read-only account", picker: false, savedPartsReachable: true });
 
@@ -690,7 +693,7 @@ async function proveRoleAndBatch(usage) {
     });
     for (const width of [1440, 320]) {
       await page.setViewportSize({ width, height: 820 });
-      await page.goto(base + "/app/many?new=1", { waitUntil: "networkidle" });
+      await openAccessPage("/app/many?new=1", usage);
       const notice = page.getByRole("heading", { name: "Phone codes unavailable for batches" });
       await notice.waitFor();
       await page.getByRole("heading", { name: "Recent batches" }).waitFor();
