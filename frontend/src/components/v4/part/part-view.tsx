@@ -120,7 +120,7 @@ export function PartView({
   mesh: MeshSource;
   destination?: PartDestination;
   canRecheck: boolean;
-  onRecheck: (opts?: { materialClass?: string | null; qty?: number }) => void;
+  onRecheck: PartCtxValue["recheck"];
   onRetryPrices: () => void;
   onAnswerFocus?: () => void;
   onDropFile?: (file: File) => void;

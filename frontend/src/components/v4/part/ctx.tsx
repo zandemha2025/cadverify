@@ -55,6 +55,19 @@ export interface Toast {
   link?: { label: string; href: string };
 }
 
+export interface ShopUpdate {
+  before: CostReport;
+  machines: OwnedMachine[];
+  file?: File;
+}
+
+export interface RecheckOptions {
+  materialClass?: string | null;
+  orientation?: string | null;
+  qty?: number;
+  shop?: ShopUpdate;
+}
+
 export interface PartCtxValue {
   data: PartData;
   session: CheckSession | null;
@@ -87,7 +100,7 @@ export interface PartCtxValue {
   patchData: (p: Partial<PartData>) => void;
   /** Run the check again: from the file in memory, or ask for it. */
   /** Price it again from the kept file: in another material, or at a quantity the user typed (computed, not interpolated). */
-  recheck: (opts?: { materialClass?: string | null; qty?: number }) => void;
+  recheck: (opts?: RecheckOptions) => void;
   canRecheck: boolean;
   retryPrices: () => void;
   pickFile: () => void;

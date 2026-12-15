@@ -22,8 +22,8 @@ import * as homeApi from "../home/data";
 import { shopCardDue, tipPlan, tipsDue, type TipStep, type TipsState } from "./first-run";
 import { Tips } from "./tips";
 import { ShopSheet } from "./shop-sheet";
-import { Aha } from "./aha";
-import { closeShopSheet, openShopSheet, readTips, useRecheck, useShopSheet, writeTips } from "./state";
+import { Aha, type ShopComparison } from "./aha";
+import { closeShopSheet, openShopSheet, readTips, useShopSheet, writeTips } from "./state";
 import "./onboard.css";
 
 function useParam(name: string): string | null {
@@ -56,14 +56,13 @@ function useModalOpen(enabled: boolean): boolean {
   return open;
 }
 
-export function FirstRun() {
+export function FirstRun({ rc }: { rc: ShopComparison | null }) {
   const p = usePart();
   const fx = useFix();
   const { user } = useAuth();
   const { checkBlocked } = useShell();
   const uid = user?.id ?? null;
   const key = p.data.key;
-  const rc = useRecheck(key);
   const sheetOpen = useShopSheet(key);
   const [guideRequested, requestGuide] = React.useState(false);
   const modal = useModalOpen(guideRequested);
