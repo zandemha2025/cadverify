@@ -614,7 +614,20 @@ async function proveWorkspaceHold(mode) {
     for (const route of routes) {
       const width = route === "/app" ? 320 : 1440;
       await page.setViewportSize({ width, height: 780 });
-      await page.goto(base + route, { waitUntil: "networkidle" });
+      // Background requests can outlive this check. Wait for this page's access decision.
+      const [access, navigation] = await Promise.all([
+        page.waitForResponse(path),
+        page.goto(base + route, { waitUntil: "domcontentloaded" }),
+      ]);
+      assert.equal(navigation?.status(), 200);
+      assert.equal(access.status(), 200);
+      const policy = await access.json();
+      if (textUnavailable) {
+        assert.equal(policy.phone_verification_required, true);
+        assert.equal(policy.phone_verification_available, false);
+      } else {
+        assert.equal(policy.upload_mode, mode);
+      }
       await main.getByRole("heading", {
         name: textUnavailable ? "Phone codes unavailable" : "Controlled uploads only", exact: true,
       }).waitFor();
@@ -625,6 +638,7 @@ async function proveWorkspaceHold(mode) {
       assert.equal(await action.getAttribute("href"), textUnavailable ? "/contact#general" : "/app/decisions/controls");
       await fits();
       await frame(mode + "-" + route.split("/").pop() + "-" + width);
+      await checkNoFileControls(page);
     }
     assert.deepEqual(posts.slice(start).filter(path => /\/(phone|validate|batch|uploads)(\/|$)/.test(path)), []);
   } finally {
