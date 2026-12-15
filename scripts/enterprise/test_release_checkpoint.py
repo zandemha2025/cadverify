@@ -2,13 +2,80 @@
 import json
 import subprocess
 import tempfile
+import time
 import unittest
 from hashlib import sha256
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import release_checkpoint as cp
+import release_quiescence as quiescence
 from release_identity import WORKER_SCHEMA
+
+
+class DrainTests(unittest.TestCase):
+    def setUp(self):
+        self.queue = Mock()
+        self.queue.info.return_value = {"role": "master"}
+        self.queue.zcard.return_value = 0
+        self.stamp = str(time.time_ns() // 1_000_000)
+        self.row = [WORKER_SCHEMA, self.stamp, *(["0"] * len(quiescence.PENDING))]
+        self.counts = dict.fromkeys(quiescence.COUNTS, 0)
+
+    def test_counts_only_after_read_only_sample_between_queue_checks(self):
+        events = []
+
+        def depth(key):
+            events.append(key)
+            return 0
+
+        def sql(statement):
+            events.append("postgres")
+            self.assertIn(quiescence.SQL, statement)
+            self.assertIn("READ ONLY", statement)
+            for name, value in quiescence.DB_SETTINGS.items():
+                self.assertIn(f"SET LOCAL {name} = '{value}';", statement)
+            return "|".join(self.row)
+
+        self.queue.zcard.side_effect = depth
+        receipt = cp.assert_drained(sql, self.queue)
+        self.assertEqual(events, [quiescence.QUEUE, "postgres", quiescence.QUEUE])
+        self.assertEqual(receipt, self.counts)
+        self.assertTrue(cp.confirmed_drained(receipt))
+
+    def test_each_busy_source_and_queue_change_stops_checkpoint(self):
+        for offset, name in enumerate(quiescence.PENDING, 2):
+            row = self.row.copy()
+            row[offset] = "1"
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                cp.assert_drained(lambda _: "|".join(row), self.queue)
+        for depths in ((0, 1), (1, 0), (False, 0), (0, 0.0)):
+            self.queue.zcard.side_effect = depths
+            with self.subTest(depths=depths), self.assertRaises(ValueError):
+                cp.assert_drained(lambda _: "|".join(self.row), self.queue)
+
+    def test_unverified_sample_never_counts_as_idle(self):
+        row = "|".join(self.row)
+        for bad in (None, "", row + "|0", row[:-2], row + "\n" + row, row[:-1] + "0.0",
+                    row.replace(WORKER_SCHEMA, "0065_draft_editor"), row.replace(self.stamp, "1")):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                cp.assert_drained(lambda _: bad, self.queue)
+        self.queue.info.return_value = {"role": "slave"}
+        with self.assertRaises(ValueError):
+            cp.assert_drained(lambda _: row, self.queue)
+
+    def test_probe_failure_hides_private_diagnostics(self):
+        sql = Mock(side_effect=RuntimeError("private connection details"))
+        with self.assertRaisesRegex(ValueError, "^Private workload sample unavailable$"):
+            cp.assert_drained(sql, self.queue)
+
+    def test_replay_requires_every_count_without_metadata_or_coercions(self):
+        for name in quiescence.COUNTS:
+            for bad in (False, "0", 0.0, None, -1, 1):
+                self.assertFalse(cp.confirmed_drained({**self.counts, name: bad}))
+            self.assertFalse(cp.confirmed_drained({k: v for k, v in self.counts.items() if k != name}))
+        self.assertFalse(cp.confirmed_drained(None))
+        self.assertFalse(cp.confirmed_drained({**self.counts, "schema": WORKER_SCHEMA}))
 
 
 class CheckpointTests(unittest.TestCase):

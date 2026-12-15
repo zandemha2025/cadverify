@@ -6,13 +6,47 @@ import re
 import secrets
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
+import release_quiescence as quiescence
 from release_identity import WORKER_SCHEMA
 
 _TREES = ("objects", "sources")
 _HASHES = ("marker_sha256", "dump_sha256", "files_sha256")
+
+
+def confirmed_drained(summary) -> bool:
+    return (
+        type(summary) is dict and summary.keys() == set(quiescence.COUNTS)
+        and all(type(value) is int and value == 0 for value in summary.values())
+    )
+
+
+def assert_drained(sql, queue) -> dict[str, int]:
+    """Sample the stopped lab. The caller keeps intake and writers paused."""
+    settings = "\n".join(f"SET LOCAL {key} = '{value}';" for key, value in quiescence.DB_SETTINGS.items())
+    statement = f"BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY;\n{settings}\n{quiescence.SQL};\nCOMMIT;"
+    try:
+        role = queue.info("replication").get("role")
+        before = queue.zcard(quiescence.QUEUE)
+        row = sql(statement)
+        after = queue.zcard(quiescence.QUEUE)
+    except Exception:
+        raise ValueError("Private workload sample unavailable") from None
+
+    # The private psql callback returns one unaligned row in the shared query's column order.
+    fields = row.split("|") if isinstance(row, str) else []
+    if (role != "master" or len(fields) != len(quiescence.PENDING) + 2 or fields[0] != WORKER_SCHEMA
+            or not all(re.fullmatch(r"0|[1-9][0-9]{0,18}", value) for value in fields[1:])
+            or not 0 <= time.time_ns() // 1_000_000 - int(fields[1]) <= 30_000):
+        raise ValueError("Incomplete or stale workload sample")
+    counts = dict(zip(quiescence.PENDING, map(int, fields[2:]), strict=True),
+                  queue_before=before, queue_after=after)
+    if not confirmed_drained(counts):
+        raise ValueError("Release workload has not drained")
+    return counts
 
 
 @dataclass(frozen=True, repr=False)
