@@ -53,6 +53,7 @@ export function checkOrderControls(layout, showingMachine = false) {
   assert(overflow <= 1, "The sheet scrolls sideways");
   assert(navOverlap <= 1, "Part navigation overlaps the answer");
   assert(width <= 1180 || ticketWidth > 0, "The desktop price is missing");
+  if (width > 1180) assert.equal(layout.amountLines, 1, "Keep the entire price on one line");
   assert(ticketOverlap <= 1, "The sheet covers the price");
   for (const c of choices) {
     assert(c.left >= Math.max(0, left) - 1 && c.right <= Math.min(width, right) + 1 && c.right > c.left, c.label);
@@ -71,6 +72,15 @@ async function checkPicker(sizes, showingMachine = false) {
     const nav = sheet.parentElement.querySelector("nav.dial").getBoundingClientRect();
     const card = sheet.parentElement.querySelector(".nb-tk");
     const ticket = card?.getBoundingClientRect();
+    const price = card?.querySelector(".big");
+    let amountLines = 0;
+    if (ticket?.width) {
+      // The unit can wrap. Splitting the last digit changes the price a person reads.
+      const amount = document.createRange();
+      amount.setStart(price.firstChild, 0);
+      amount.setEnd(price.firstChild, price.firstChild.textContent.split(" ")[0].length);
+      amountLines = amount.getClientRects().length;
+    }
     const toggleLines = [...sheet.querySelectorAll(".row1 .seg button")].map(b => {
       const range = document.createRange();
       range.selectNodeContents(b);
@@ -91,7 +101,7 @@ async function checkPicker(sizes, showingMachine = false) {
       overflow: Math.max(...panes.map(el => el.scrollWidth - el.clientWidth)),
       navOverlap: innerWidth <= 900 ? nav.bottom - panel.top : 0,
       ticketWidth: ticket?.width ?? 0,
-      ticketPrice: ticket?.width ? card.querySelector(".big").innerText : null,
+      ticketPrice: ticket?.width ? price.innerText : null, amountLines,
       ticketOverlap: ticket?.width ? ticket.right - panel.left : 0,
     };
   });

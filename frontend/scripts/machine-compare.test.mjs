@@ -76,10 +76,11 @@ test("the full quantity picker must fit inside the visible comparison before and
     assert.throws(() => checkOrderControls(changed));
   }
   const desktop = {
-    ...view, width: 1280, ticketWidth: 188,
+    ...view, width: 1280, ticketWidth: 188, amountLines: 1,
     dimensions: [["406.4 mm", 243], ["762 mm", 421], ["508 mm", 103]],
   };
   checkOrderControls(desktop, true);
+  for (const amountLines of [0, 2]) assert.throws(() => checkOrderControls({ ...desktop, amountLines }, true));
   const covered = structuredClone(desktop);
   covered.dimensions[2][1] = -33;
   assert.throws(() => checkOrderControls(covered, true));
