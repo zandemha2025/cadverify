@@ -778,7 +778,7 @@
   "E05": {
     "title": "Frozen prediction and actuals",
     "source": "docs/enterprise/evidence.md#L40",
-    "shows": "After a part is checked again, the saved run still compares the actual cost with the original estimate.",
+    "shows": "A saved run compares actual costs with the original estimate. If supplier terms change, the pilot opens the original record for review and the new terms need their own sign-off.",
     "browser": [
       {
         "journey": "commercial",
@@ -831,13 +831,42 @@
       {
         "journey": "commercial",
         "label": "The three in three-axis milling stays before the process name"
+      },
+      {
+        "journey": "commercial",
+        "label": "The supplier signature remains on the original $0.004 per part"
+      },
+      {
+        "journey": "commercial",
+        "label": "A changed supplier price requires review in history and private exports"
+      },
+      {
+        "journey": "commercial",
+        "label": "The pilot flags the old approval and opens its recorded quantity"
+      },
+      {
+        "journey": "commercial",
+        "label": "A missing supplier read disables buying until a successful retry"
+      },
+      {
+        "journey": "commercial",
+        "label": "The new supplier price needs its own decision and signature"
+      },
+      {
+        "journey": "commercial",
+        "label": "The refreshed report retains the newly signed supplier decision"
       }
     ],
     "tests": [
       "backend/tests/test_actuals_history_pg.py::test_run_stays_bound_to_original_decision_and_outcome",
       "backend/tests/test_actuals_legacy_import.py::test_qualified_invoice_currency_survives_preview_and_import",
       "backend/tests/test_actuals_legacy_import.py::test_per_hundred_invoice_keeps_the_price_and_order_size",
-      "backend/tests/test_actuals_legacy_import.py::test_seconds_are_normalized_once_before_saving_and_replaying"
+      "backend/tests/test_actuals_legacy_import.py::test_seconds_are_normalized_once_before_saving_and_replaying",
+      "backend/tests/test_part_specs_api.py::test_supplier_review_follows_the_recorded_price_and_source",
+      "backend/tests/test_supplier_decision_basis.py::test_private_pdf_cache_follows_supplier_review_and_recovers_the_original_after_restore",
+      "backend/tests/test_supplier_decision_basis.py::test_supplier_history_checks_each_price_on_a_page_with_one_context_read",
+      "backend/tests/test_actuals_history_pg.py::test_all_parts_excludes_an_older_signature_but_the_selected_run_retains_it",
+      "backend/tests/test_actuals_history_pg.py::test_an_older_supplier_signature_survives_the_fifty_row_report_limit"
     ],
     "gap": "Compare frozen predictions with independent job records that include timing, yield and delivered cost."
   },

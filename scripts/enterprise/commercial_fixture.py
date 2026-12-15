@@ -84,12 +84,13 @@ async def prepare():
             await db.flush()
             db.add(BatchItem(batch_id=batch.id, org_id=org, filename=demo.filename,
                              status="completed", cost_decision_id=demo.id))
-            old, run_id = demo.ulid, batch.ulid
+            old, run_id, micro_id = demo.ulid, batch.ulid, micro.ulid
         try:
             app = FastAPI()
             app.include_router(router, prefix="/api/v1")
             receipt = await packaged(app, Path(tmp), org, token, web)
-            return {"micro": micro_hash, "historical": old, "held_run": run_id, "report_org": org, **receipt}
+            return {"micro": micro_hash, "micro_id": micro_id, "historical": old,
+                    "held_run": run_id, "report_org": org, **receipt}
         finally:
             async with get_session_factory()() as db, db.begin():
                 key = (await db.scalars(select(ApiKey).filter_by(org_id=org, prefix=prefix))).one()

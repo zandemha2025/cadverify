@@ -389,7 +389,13 @@
       "Retry counts existing entries without duplicating the import",
       "Report separates unverified invoices and quotes",
       "The matched count stays before its label in a right-to-left layout",
-      "The three in three-axis milling stays before the process name"
+      "The three in three-axis milling stays before the process name",
+      "The supplier signature remains on the original $0.004 per part",
+      "A changed supplier price requires review in history and private exports",
+      "The pilot flags the old approval and opens its recorded quantity",
+      "A missing supplier read disables buying until a successful retry",
+      "The new supplier price needs its own decision and signature",
+      "The refreshed report retains the newly signed supplier decision"
     ],
     "artifact": "history-320.png"
   },

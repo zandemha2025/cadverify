@@ -638,4 +638,118 @@ await checkWorkspace(async (workspace) => {
     (await deferred.first().innerText()).includes("1 unverified supplier invoice excluded"),
   );
   await view(p, "report-exclusions-390");
+  await supplierReview(workspace, fx);
 });
+
+// Use the invoice's real saved record and signed-in owner. Only the failed read is injected.
+async function supplierReview(workspace, fx) {
+  const { p, rec, req, button, clickFor, noClip, view } = workspace;
+  const record = "cost-decisions/" + fx.micro_id;
+  const context = "part-context/" + fx.micro;
+  const price = (usd_each) => req(p, context, "PUT", { buy_price: { usd_each } });
+  const write = (extra) => req(p, record + "/disposition", "PUT", { disposition: "supplier", note: "Keep", ...extra });
+  const approve = () => req(p, record + "/approve", "POST", {});
+  const first = await price(0.004);
+  const original = await write({ quantity: 50 });
+  const signed = await approve();
+  const changed = await price(0.05);
+  const retry = await write({});
+  const blocked = await approve();
+  const old = retry.data?.disposition_basis;
+  rec(
+    "The supplier signature remains on the original $0.004 per part",
+    [first, original, signed, changed, retry].every((r) => r.status === 200) &&
+      signed.data.signoff?.by && !signed.data.signoff.stale && retry.data.approved_at === signed.data.approved_at &&
+      old?.quantity === 50 && old.usd_each === 0.004 && old.price_source === "you" &&
+      retry.data.signoff?.stale_reason === "supplier_basis_changed" &&
+      blocked.status === 409 && blocked.data?.detail?.code === "supplier_basis_changed",
+  );
+  const history = await req(p, "cost-decisions?mesh_hash=" + fx.micro);
+  const detail = await req(p, record);
+  const saved = await req(p, record + "/export.json");
+  const csv = await p.evaluate(async (path) => {
+    const response = await fetch("/api/proxy/" + path + "/export.csv");
+    return response.ok ? response.text() : "";
+  }, record);
+  rec(
+    "A changed supplier price requires review in history and private exports",
+    history.data?.cost_decisions?.some((d) => d.id === fx.micro_id && d.supplier_basis_changed && !d.is_stale) &&
+      detail.data?.supplier_basis_changed && detail.data.signoff?.stale && detail.data.signoff.by === signed.data.signoff.by &&
+      saved.data?.governance?.supplier_basis_changed && saved.data.governance.disposition_basis.usd_each === 0.004 &&
+      csv.includes("Review the supplier price, source and quantity before relying on the saved decision."),
+  );
+  const report = async () => {
+    await p.goto("/app/many/report");
+    const result = await req(p, "actuals/report");
+    const d = result.data?.decisions?.find((item) => item.cost_decision_id === fx.micro_id);
+    const row = p.locator("tr").filter({ hasText: "Micro.step" }).filter({ hasText: "Keep" });
+    const link = row.getByRole("link", { name: "Micro.step", exact: true });
+    await link.waitFor();
+    return { d, row, link, counts: result.data.signoffs };
+  };
+  const before = await report();
+  const href = new URL(await before.link.getAttribute("href"), p.url());
+  const stale = "Out of date: the supplier price, source or quantity changed";
+  rec(
+    "The pilot flags the old approval and opens its recorded quantity",
+    before.d?.quantity === 50 && before.d.signoff?.stale_reason === "supplier_basis_changed" &&
+      before.counts.out_of_date === 1 && (await before.row.textContent()).includes(stale) &&
+      href.pathname === "/app/part/" + fx.micro && href.searchParams.get("record") === fx.micro_id &&
+      href.searchParams.get("lens") === "decide" && href.searchParams.get("qty") === "50",
+  );
+  for (const width of [1280, 320]) {
+    await noClip(p, width, width === 320 ? "rtl" : "ltr");
+    await before.row.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await view(p, "supplier-report-" + width);
+  }
+  const read = (url) => url.pathname === "/api/proxy/" + context;
+  const fail = (route) => route.fulfill({ status: 503, json: { detail: "Practice interruption" } });
+  await p.route(read, fail);
+  await before.link.click();
+  const sheet = p.getByRole("complementary", { name: "The answer" });
+  const supplier = sheet.getByRole("radio", { name: /^Keep buying from our supplier/ });
+  const again = button(p, "Retry supplier price");
+  await again.waitFor();
+  await again.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await view(p, "supplier-retry-320");
+  const unavailable = await supplier.isDisabled() && await button(sheet, "Record decision").isDisabled();
+  await p.unroute(read, fail);
+  const [fresh] = await Promise.all([
+    p.waitForResponse((r) => read(new URL(r.url())) && r.request().method() === "GET"),
+    again.click(),
+  ]);
+  await supplier.locator(".c.num").filter({ hasText: /^\$0\.05$/ }).waitFor();
+  const prior = sheet.getByText("Prior approval", { exact: true });
+  await prior.waitFor();
+  rec(
+    "A missing supplier read disables buying until a successful retry",
+    unavailable && fresh.status() === 200 && await supplier.isEnabled() &&
+      (await sheet.innerText()).includes("$0.004 each") && !(await button(sheet, "Sign off").count()) &&
+      new URL(p.url()).searchParams.get("record") === fx.micro_id,
+  );
+  await noClip(p, 320);
+  await supplier.click();
+  await prior.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await view(p, "supplier-reprice-320");
+  const revised = await clickFor(p, "Record decision", "/" + record + "/disposition", 200, "PUT");
+  await button(sheet, "Sign off").waitFor();
+  const approved = await clickFor(p, "Sign off", "/" + record + "/approve");
+  await button(sheet, "Reopen sign-off").waitFor();
+  rec(
+    "The new supplier price needs its own decision and signature",
+    revised.disposition_basis?.usd_each === 0.05 && revised.disposition_basis.quantity === 50 &&
+      !revised.supplier_basis_changed && revised.approval_status === "unreviewed" && revised.signoff === null &&
+      approved.approval_status === "approved" && approved.signoff?.by === signed.data.signoff.by &&
+      !approved.signoff.stale && approved.disposition_basis.usd_each === 0.05 && !(await prior.count()),
+  );
+  await noClip(p, 1280);
+  await sheet.locator(".signoff").evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await view(p, "supplier-signed-1280");
+  const after = await report();
+  rec(
+    "The refreshed report retains the newly signed supplier decision",
+    after.counts.out_of_date === 0 && after.d?.signoff?.by === approved.signoff.by &&
+      !after.d.signoff.stale && !(await after.row.textContent()).includes("Out of date") &&
+      (await after.row.textContent()).includes(approved.signoff.by),
+  );
+}
