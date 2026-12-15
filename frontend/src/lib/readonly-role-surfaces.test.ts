@@ -15,7 +15,8 @@ test("cost-decision mutations are absent for read-only session roles", async () 
   assert.match(source, /\{canMutate && \(\s*<Button[\s\S]*?RFQ ZIP/);
   assert.match(source, /<GovernancePanel[\s\S]*?canMutate=\{canMutate\}/);
   assert.match(source, /data-testid="cost-decision-read-only"/);
-  assert.match(source, /!approved && canMutate &&/);
+  assert.match(source, /canMutate && \(approved \|\| !warning\) &&/);
+  assert.match(source, /!approved && !warning && canMutate && \(\s*<Textarea/);
 });
 
 test("Design Studio hides and guards every create, revise, and archive surface", async () => {
