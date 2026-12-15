@@ -356,3 +356,77 @@ async def test_supplier_review_follows_the_recorded_price_and_source():
             assert reopened.status_code == 200 and reopened.json()["signoff"] is None
     finally:
         await _cleanup(org, users)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("edit_first", [False, True])
+async def test_an_edit_and_approval_cannot_both_win_on_the_same_review(monkeypatch, edit_first):
+    import asyncio
+
+    from httpx import ASGITransport, AsyncClient
+
+    from src.services import usage_access
+
+    tag = uuid.uuid4().hex[:10]
+    org, users = await _seed(tag)
+    mesh = uuid.uuid4().hex * 2
+    try:
+        uid = await _decision(org, users["member"][0], mesh, tag)
+        base = f"/api/v1/cost-decisions/{uid}"
+        editor, reviewer = _build_app(), _build_app()
+        _act_as(editor, users["member"][0])
+        _act_as(reviewer, users["admin"][0])
+        async with (
+            AsyncClient(transport=ASGITransport(app=editor), base_url="http://t") as member,
+            AsyncClient(transport=ASGITransport(app=reviewer), base_url="http://t") as admin,
+        ):
+            action = base + "/disposition"
+            # The team knows the quantity, but has no supplier price yet.
+            choice = {"disposition": "supplier", "quantity": 50, "note": "Provisional",
+                      "expected_supplier": {"usd_each": None, "source": None}}
+            initial = await member.put(action, json=choice)
+            assert initial.status_code == 200, initial.text
+            seen = {k: initial.json()[k] for k in ("disposition_updated_at", "approved_at")}
+            assert seen["disposition_updated_at"] and seen["approved_at"] is None
+
+            async def edit():
+                return await member.put(action, json={**choice, "note": "Request terms", "expected_review": seen})
+
+            async def approve():
+                return await admin.post(base + "/approve", json={"note": "Reviewed", "expected_review": seen})
+
+            # Both requests must read the same version before the winner commits.
+            paused, resume = asyncio.Event(), asyncio.Event()
+            lock = usage_access.lock_key
+
+            async def pause_before_lock(session, *key):
+                if key == ("mesh", org, mesh) and not paused.is_set():
+                    paused.set()
+                    await resume.wait()
+                await lock(session, *key)
+
+            monkeypatch.setattr(usage_access, "lock_key", pause_before_lock)
+            async with asyncio.timeout(20), asyncio.TaskGroup() as group:
+                delayed = group.create_task(approve() if edit_first else edit())
+                await paused.wait()
+                winner = await (edit() if edit_first else approve())
+                resume.set()
+
+            assert winner.status_code == 200, winner.text
+            refused = delayed.result()
+            assert refused.status_code == 409 and refused.json()["code"] == "decision_changed"
+            saved = (await member.get(base)).json()
+            assert saved["disposition_basis"] == {
+                "supplier": True, "quantity": 50, "usd_each": None, "price_source": None,
+            }
+            assert saved["disposition_updated_at"] == winner.json()["disposition_updated_at"]
+            assert saved["approved_at"] == winner.json()["approved_at"]
+            if edit_first:
+                assert saved["disposition_note"] == "Request terms" and saved["signoff"] is None
+                assert saved["disposition_updated_at"] != seen["disposition_updated_at"]
+            else:
+                assert saved["disposition_note"] == "Provisional"
+                assert saved["signoff"]["by"] == "Ada Admin" and not saved["signoff"]["stale"]
+                assert saved["signoff"]["note"] == "Reviewed" and saved["approved_at"]
+    finally:
+        await _cleanup(org, users)
