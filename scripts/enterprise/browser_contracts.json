@@ -401,7 +401,16 @@
       "A failed review in Records cannot record an empty supplier price",
       "Canceling a supplier review leaves the draft and the signed record intact",
       "The retry shows the recorded 50 parts and separates the prior signer from the next action",
-      "Viewing 100 parts blocks approval until the buyer restores the 50-part supplier order"
+      "Viewing 100 parts blocks approval until the buyer restores the 50-part supplier order",
+      "A fresh link appears on the signed record before Save note",
+      "Saving a revised outcome note removes the link, copy controls and Shared marker before reload",
+      "Saving a revised outcome note closes the same signed link in the reply, record and list",
+      "A fresh link appears on the signed record before Reopen",
+      "Reopening approval removes the link, copy controls and Shared marker before reload",
+      "Reopening approval closes the same signed link in the reply, record and list",
+      "A fresh link appears on the signed record before Withdraw",
+      "Withdrawing a signed outcome removes the link, copy controls and Shared marker before reload",
+      "Withdrawing a signed outcome closes the same signed link in the reply, record and list"
     ],
     "artifact": "history-320.png"
   },

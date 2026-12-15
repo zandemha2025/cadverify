@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { assertApprovalQuantity } from "../e2e/cost-governance-draft-validation.mjs";
+import { liveRecordLink, retiredRecordLink } from "../e2e/record-link-validation.mjs";
 // Fusion pins literal loopback addresses. Sign in at the same origin as the tested handoff.
 if (/^http:\/\/localhost:\d+$/.test(process.env.APP_URL ?? "")) {
   process.env.APP_URL = process.env.APP_URL.replace("localhost", "127.0.0.1");
@@ -874,4 +875,77 @@ async function supplierReview(workspace, fx) {
       untouched.data.disposition_updated_at === approved.disposition_updated_at &&
       untouched.data.signoff?.note === reviewNote && !untouched.data.signoff.stale,
   );
+  await checkRecordLinks(workspace, detailSheet, fx.micro_id, reason);
+}
+
+async function checkRecordLinks(workspace, sheet, id, reason) {
+  const { p, button, clickFor, req, rec, noClip, view } = workspace;
+  const record = "cost-decisions/" + id;
+  const selected = p.getByRole("region", { name: "Records by part" }).getByRole("button", { pressed: true });
+  const shared = selected.getByText("Shared", { exact: true });
+  const count = p.locator(".pagehead .pmeta > span").filter({ hasText: /^\d+ shared$/ });
+  const before = Number.parseInt(await count.textContent(), 10);
+  const opened = await p.evaluate(() => performance.timeOrigin);
+  const off = sheet.getByText(/The last link was switched off\./);
+  const url = sheet.getByRole("textbox", { name: "Link", exact: true });
+  const open = sheet.locator('a[href*="/s/cost/"]');
+  const copy = button(sheet, "Copy link");
+  const frames = async (label, focus) => {
+    await p.locator(".rc-toastwrap .toast").waitFor({ state: "hidden" });
+    for (const width of label === "save-note" ? [320, 1280] : [1280, 320]) {
+      await noClip(p, width, width === 320 ? "rtl" : "ltr");
+      await focus.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await view(p, "supplier-link-" + label + "-" + width);
+    }
+  };
+  const issued = new Set();
+  for (const [action, change] of [
+    ["Save note", "Saving a revised outcome note"],
+    ["Reopen", "Reopening approval"],
+    ["Withdraw", "Withdrawing a signed outcome"],
+  ]) {
+    if (action !== "Save note") await clickFor(p, "Approve", "/" + record + "/approve");
+    await button(sheet, "Reopen").waitFor();
+    await button(sheet, "Share").click();
+    const dialog = p.getByRole("dialog", { name: "Share this part" });
+    await button(dialog, "Create and copy").waitFor();
+    await dialog.getByLabel("Quantity", { exact: true }).and(p.locator('[value="50"]')).waitFor();
+    rec("CAD and prices start off for the 50-part link before " + action,
+      (await dialog.getByRole("checkbox").count()) === 2 && !(await dialog.getByRole("checkbox", { checked: true }).count()));
+    const link = await clickFor(p, "Create and copy", "/" + record + "/share");
+    const made = p.getByRole("dialog", { name: "Link made" });
+    await button(made, "Done").click();
+    await made.waitFor({ state: "hidden" });
+    await copy.waitFor();
+    await shared.waitFor();
+    const visible = await url.inputValue();
+    rec("A fresh link appears on the signed record before " + action,
+      liveRecordLink(link, visible, workspace.base) && !issued.has(link.share_url) &&
+      link.share_shows.quantity === 50 && (await open.getAttribute("href")) === visible &&
+      (await count.textContent()) === (before + 1) + " shared");
+    issued.add(link.share_url);
+    if (action === "Save note") await frames("active", copy);
+    if (action === "Withdraw") await button(sheet, "Withdraw outcome").click();
+    if (action === "Reopen") {
+      await button(sheet, "Reopen").click();
+      await sheet.getByRole("alertdialog", { name: "Reopen approval" }).waitFor();
+    }
+    const patch = action === "Reopen"
+      ? await clickFor(p, action, "/" + record + "/approve", 200, "DELETE")
+      : await clickFor(p, action, "/" + record + "/disposition", 200, "PUT");
+    await off.waitFor();
+    await button(sheet, "Share").waitFor();
+    rec(change + " removes the link, copy controls and Shared marker before reload",
+      (await p.evaluate(() => performance.timeOrigin)) === opened && await selected.isVisible() &&
+      !(await shared.count()) && (await count.textContent()) === before + " shared" &&
+      !(await url.count()) && !(await open.count()) && !(await copy.count()) && !(await button(sheet, "Switch off").count()));
+    const detail = await req(p, record);
+    const list = await req(p, "cost-decisions?limit=50");
+    const row = list.data?.cost_decisions?.find(d => d.id === id);
+    rec(change + " closes the same signed link in the reply, record and list",
+      detail.status === 200 && list.status === 200 && retiredRecordLink(id, link, patch, detail.data, row) &&
+      (action === "Withdraw" ? patch.user_disposition === null :
+        patch.user_disposition === "supplier" && patch.disposition_note === reason && patch.disposition_basis?.quantity === 50));
+    await frames(action.toLowerCase().replace(" ", "-"), off);
+  }
 }

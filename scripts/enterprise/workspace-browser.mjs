@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { grantLocalPaidAccess, isLoopbackOrigin } from "../e2e/local-admin-api-key.mjs";
+import { recordLinkMask, redactRecordLinks } from "../e2e/record-link-validation.mjs";
 import { recordCheck } from "./browser-check.mjs";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const { chromium } = createRequire(new URL("../../frontend/package.json", import.meta.url))("playwright-core");
@@ -111,7 +112,7 @@ export async function checkWorkspace(
   };
   const view = async (p, n, fullPage = false) => {
     if (!fullPage && p === desktop?.page) return captureViewport(p, n);
-    await p.screenshot({ path: dir + "/" + n + ".png", fullPage });
+    await p.screenshot({ path: dir + "/" + n + ".png", fullPage, mask: [recordLinkMask(p)] });
   };
   const req = async (p, endpoint, method = "GET", body = null) =>
     p.evaluate(
@@ -186,8 +187,8 @@ export async function checkWorkspace(
     if (p) await view(p, "failure").catch(() => {});
     console.error(
       e.name,
-      e.stack
-        ?.split("\n")
+      redactRecordLinks(e.stack ?? "")
+        .split("\n")
         .slice(0, 7)
         .join("\n")
         .replace(/[a-z0-9._-]+@example\.test/gi, "[test account]")
