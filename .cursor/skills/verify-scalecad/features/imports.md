@@ -16,6 +16,8 @@ In [the signed import](../../../../scripts/enterprise/commercial-browser.mjs), c
 
 On the same sheet, check that a 900-second practice cycle shows **15 min each**. Switching the unit to **Hours** must block the timed row and leave the separate invoice eligible for import. Restore **Seconds**. In the database test, a total of 900 seconds over 50 parts should save 0.005 hours per part. A replay must leave one record. A conflicting label or an unsupported unit must keep the affected row out.
 
+Use the [signed import](../../../../scripts/enterprise/commercial-browser.mjs) to check a price of **$0.60 per hundred** against a **$0.014** estimate. The review should say **$0.006 each**. Retry after losing the first reply. In **Checked against your real numbers**, find one **Micro.step** row marked **Excluded**. Its calculation should read **$0.014 ÷ $0.006 − 1 = +133.3%**. Check the order of the numbers at 320 pixels with a right-to-left page and at 390 and 1280 pixels with a left-to-right page.
+
 ## Inspection reviews
 
 1. Check the failed lot in [imports-linked](../../../../scripts/enterprise/imports-linked-browser.mjs). A second authorized reviewer can lift the import hold. That action alone does not approve a part or release an order.

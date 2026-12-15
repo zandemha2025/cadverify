@@ -664,17 +664,22 @@ def kind_of(raw: str, default: str = "actual") -> tuple[str, bool]:
 def guess_source(headers: list[str]) -> tuple[Optional[str], Optional[str]]:
     """Whether a file reads as supplier invoices or the shop's own job costs, from its headers:
     ``("bought", "it has a Vendor column")``, ``("made", ...)`` or ``(None, None)``."""
+    def reason(header: str) -> str:
+        name = header.strip()
+        article = "an" if name[:1].lower() in {"a", "e", "i", "o"} else "a"
+        return f"it has {article} {name} column"
+
     for h in headers:
         if re.search(r"\b(quote|quotation|quoted)\b", _norm_header(h)):
-            return "quoted", f"it has a {h.strip()} column"
+            return "quoted", reason(h)
     for h in headers:
         n = _norm_header(h)
         if re.search(r"\b(vendor|supplier|po|po number|purchase order|receipt|receipt date|qty received|invoice)\b", n):
-            return "bought", f"it has a {h.strip()} column"
+            return "bought", reason(h)
     for h in headers:
         n = _norm_header(h)
         if re.search(r"\b(work order|job|machine hours|run time|cycle time|setup hours|operator)\b", n):
-            return "made", f"it has a {h.strip()} column"
+            return "made", reason(h)
     return None, None
 
 

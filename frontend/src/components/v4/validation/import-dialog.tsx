@@ -196,7 +196,7 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
         <button className="btn sm" type="button" onClick={onClose}>
           Cancel
         </button>
-        <span className="fh" style={{ marginLeft: "auto" }} aria-live="polite">
+        <span className="fh" dir="ltr" style={{ marginLeft: "auto" }} aria-live="polite">
           {loading ? "Matching…" : s ? `${s.matched} matched · ${s.ambiguous} to choose · ${s.unmatched} not matched · ${s.error} with a problem` : ""}
         </span>
       </>
@@ -211,7 +211,7 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
         <button className="btn sm" type="button" onClick={onClose} disabled={importing}>
           Cancel
         </button>
-        <span className="fh" style={{ marginLeft: "auto" }} aria-live="polite">
+        <span className="fh" dir="ltr" style={{ marginLeft: "auto" }} aria-live="polite">
           {loading ? "Matching…" : unresolved ? `${unresolved} ${unresolved === 1 ? "row fits" : "rows fit"} more than one part: choose or skip ${unresolved === 1 ? "it" : "them"}.` : "Rows not matched stay out; nothing else changes."}
         </span>
       </>
@@ -406,7 +406,7 @@ function RowView({ r, parts, choice, onChoose }: { r: PreviewRow; parts: PartPic
   const word = r.status === "matched" ? (v.test ? "Matched · test" : "Matched") : r.status === "ambiguous" ? "Choose" : r.status === "error" ? "Problem" : "Not matched";
   const sid = `row-${r.line}`;
   return (
-    <div className="val-row" role="listitem">
+    <div className="val-row" dir="ltr" role="listitem">
       <span className="ln">Row {r.line}</span>
       <span>
         <b dir="auto" style={{ overflowWrap: "anywhere" }}>{who}</b>
@@ -420,7 +420,7 @@ function RowView({ r, parts, choice, onChoose }: { r: PreviewRow; parts: PartPic
         </span>
         {r.status === "matched" && r.part ? (
           <small>
-            {r.part.file_name}
+            <bdi>{r.part.file_name}</bdi>
             {r.basis === "chosen" ? " · chosen by you" : r.basis ? ` · by ${basisWord(r.basis)}` : ""}
           </small>
         ) : null}

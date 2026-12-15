@@ -92,6 +92,8 @@ def test_a_part_none_of_your_machines_makes_takes_its_cheapest_outside_estimate(
 def test_the_import_reads_po_receipts_as_what_we_paid_a_supplier():
     headers = ["Item", "Vendor", "PO", "Receipt Date", "Qty Received", "Unit Cost"]
     assert guess_source(headers) == ("bought", "it has a Vendor column")
+    assert guess_source(["Invoice Currency"]) == ("bought", "it has an Invoice Currency column")
+    assert guess_source(["Operator"]) == ("made", "it has an Operator column")
     m = Mapping.from_json(None, Table(headers=headers, rows=[], lines=[], kind="csv"))
     assert (m.source, m.default_kind) == ("bought", "invoice")
     assert m.public()["source_guess"] == "it has a Vendor column"

@@ -145,7 +145,7 @@ export function ActualsTable({ rows, limit = 40 }: { rows: Comparison[]; limit?:
                   {c.rates && !c.rates_excluded ? <small>{c.rates.text}</small> : null}
                   {c.note ? <small>{c.note}</small> : null}
                 </td>
-                <td data-k="Machine hours each">
+                <td data-k="Machine hours each" dir="ltr">
                   <MetricCell kind="hours" m={c.hours} />
                   {(c.hour_lines ?? []).map((l) => (
                     <small key={l.line} className="num">
@@ -153,7 +153,7 @@ export function ActualsTable({ rows, limit = 40 }: { rows: Comparison[]; limit?:
                     </small>
                   ))}
                 </td>
-                <td data-k="Cost each">
+                <td data-k="Cost each" dir="ltr">
                   <MetricCell kind="cost" m={c.cost} />
                 </td>
                 <td>

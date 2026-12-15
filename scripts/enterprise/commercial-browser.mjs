@@ -446,14 +446,14 @@ await checkWorkspace(async (workspace) => {
   await p.goto("/app/shop/actuals");
   await noClip(p, 390);
   const entries = [
-    ["unknown vendor estimate", "USD", "محاكاة"],
-    ["synthetic quote", "USD", "演習", "900"],
-    ["", "USD", "example-quote"],
-    ["actual", "SAR", "unconverted"],
-    ["invoice", "USD", "example-invoice"],
+    [fx.cad, 100, "unknown vendor estimate", "USD", "محاكاة"],
+    [fx.micro, "0.60", "synthetic quote", "USD", "演習", "900"],
+    [fx.cad, 300, "", "USD", "example-quote"],
+    [fx.cad, 400, "actual", "SAR", "unconverted"],
+    [fx.cad, 500, "invoice", "USD", "example-invoice"],
   ];
   const sheetBytes = ["File hash,Qty,Cost per 100,Invoice Currency,Process,Reference,Kind,Cycle time (seconds)", ...entries.map(
-    ([kind, currency, reference, time], i) => [fx.cad, 50, (i + 1) * 100, currency, "3-axis mill", reference, kind, time].join(","),
+    ([part, amount, kind, currency, reference, time]) => [part, 50, amount, currency, "3-axis mill", reference, kind, time].join(","),
   )].join("\n");
   const responseFor = (endpoint) => p.waitForResponse(
     (r) => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith("/actuals/" + endpoint),
@@ -476,6 +476,9 @@ await checkWorkspace(async (workspace) => {
   const hundred = priceGroup.getByRole("button", { name: "Per 100", exact: true });
   const timeGroup = dialog.getByRole("group", { name: "Machine time unit" });
   const seconds = timeGroup.getByRole("button", { name: "Seconds", exact: true });
+  rec("The practice price stays below one cent in the preview",
+      draft.mapping.source_guess === "it has an Invoice Currency column" &&
+      draft.rows[1].values.cost_each === 0.006 && draft.rows[1].values.test);
   rec("A 900-second cycle previews as a quarter hour",
       draft.mapping.hours_unit === "s" && draft.rows[1].values.hours_each === 0.25 &&
       await seconds.getAttribute("aria-pressed") === "true");
@@ -484,6 +487,11 @@ await checkWorkspace(async (workspace) => {
       draft.rows[4].values.cost_each === 5 && await hundred.getAttribute("aria-pressed") === "true");
   for (const width of [1280, 320, 390]) {
     await noClip(p, width, width === 320 ? "rtl" : "ltr");
+    if (width === 320) {
+      const counts = dialog.locator('span[aria-live="polite"]').filter({ hasText: "3 matched" });
+      rec("Invoice counts read in order beside a right-to-left filename",
+          await counts.evaluate((node) => getComputedStyle(node).direction === "ltr"));
+    }
     for (const [name, controls] of [["time", timeGroup], ["price", priceGroup]]) {
       await controls.scrollIntoViewIfNeeded();
       const fits = await controls.evaluate((group) => {
@@ -538,6 +546,8 @@ await checkWorkspace(async (workspace) => {
   const invoiceRow = dialog.getByRole("listitem").filter({ hasText: "Invoice or PO receipt" });
   const practiceRow = dialog.getByRole("listitem").filter({ hasText: "Practice" });
   rec("The reviewed practice job shows fifteen minutes per part", (await practiceRow.innerText()).includes("15 min each"));
+  rec("The buyer reviews the full practice rate before import",
+      (await practiceRow.innerText()).includes("15 min each · $0.006 each"));
   rec("The buyer sees 50 parts at five dollars each before import",
       (await invoiceRow.innerText()).includes("50 parts · $5.00 each"));
   await invoiceRow.scrollIntoViewIfNeeded();
@@ -548,7 +558,12 @@ await checkWorkspace(async (workspace) => {
     const fits = await dialog.evaluate((panel) => [...panel.querySelectorAll("button, .val-row, select")].every(
       (node) => node.clientWidth === 0 || node.scrollWidth <= node.clientWidth + 1,
     ));
-    rec("Actuals review fits " + width + "px", fits);
+    rec("Actuals review fits " + width + "px", fits &&
+        await invoiceRow.evaluate((row) => getComputedStyle(row).direction === "ltr"));
+    if (width === 320) {
+      await practiceRow.scrollIntoViewIfNeeded();
+      await view(p, "invoice-reviewed-320");
+    }
   }
   await view(p, "preview-390");
   let committed;
@@ -573,6 +588,29 @@ await checkWorkspace(async (workspace) => {
   await view(p, "replay-390");
   const after = await req(p, "ground-truth/calibration/summary");
   rec("Replayed examples and supplier amounts never calibrate", after.data.eligible === 2 && after.data.logged === 12);
+  const accuracy = await req(p, "actuals/accuracy");
+  const savedPractice = accuracy.data.rows.filter((row) => row.part_key === fx.micro);
+  const expected = "$0.014 ÷ $0.006 − 1 = +133.3%";
+  rec("Replay preserves a single excluded comparison below a cent",
+      savedPractice.length === 1 && savedPractice[0].file_name === "Micro.step" && savedPractice[0].test &&
+      savedPractice[0].hours?.actual === 0.25 && savedPractice[0].cost?.actual === 0.006 &&
+      savedPractice[0].cost?.estimate === 0.014 && savedPractice[0].cost.error_pct === 133.33 &&
+      savedPractice[0].cost.shown?.formula === expected);
+  const micro = p.locator("#accuracy .val-t tbody tr").filter({ hasText: "Micro.step" });
+  await micro.getByText("Excluded", { exact: true }).waitFor();
+  const formula = micro.locator('td[data-k="Cost each"] small.num');
+  rec("The comparison shows the original amounts and the matching percentage", await formula.textContent() === expected);
+  for (const width of [1280, 320, 390]) {
+    await noClip(p, width, width === 320 ? "rtl" : "ltr");
+    await formula.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    const fits = await formula.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return getComputedStyle(el).direction === "ltr" && el.scrollWidth <= el.clientWidth + 1 &&
+        rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth;
+    });
+    rec("The practice comparison fits " + width + "px", fits);
+    await view(p, "invoice-precision-" + width);
+  }
   await p.goto("/app/many/report");
   const deferred = p.getByText("1 unverified supplier quote excluded", { exact: false });
   await deferred.first().scrollIntoViewIfNeeded();

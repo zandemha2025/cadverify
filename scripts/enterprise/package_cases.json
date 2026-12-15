@@ -779,6 +779,26 @@
       {
         "journey": "commercial",
         "label": "The reviewed practice job shows fifteen minutes per part"
+      },
+      {
+        "journey": "commercial",
+        "label": "The practice price stays below one cent in the preview"
+      },
+      {
+        "journey": "commercial",
+        "label": "Invoice counts read in order beside a right-to-left filename"
+      },
+      {
+        "journey": "commercial",
+        "label": "The buyer reviews the full practice rate before import"
+      },
+      {
+        "journey": "commercial",
+        "label": "Replay preserves a single excluded comparison below a cent"
+      },
+      {
+        "journey": "commercial",
+        "label": "The comparison shows the original amounts and the matching percentage"
       }
     ],
     "tests": [

@@ -20,6 +20,16 @@ from fastapi import FastAPI
 from sqlalchemy import select, text
 
 
+PRACTICE_RESULT = {
+    "status": "OK", "material_class": "aluminum",
+    "estimates": [{
+        "process": "cnc_3axis", "material": "Aluminum 6061", "quantity": 50, "unit_cost_usd": 0.014,
+        "drivers": [{"name": "cycle_time", "value": 0.25, "unit": "hr", "error_band_pct": 20}],
+        "confidence": {"low_usd": 0.007, "high_usd": 0.021, "point_usd": 0.014, "validated": False},
+    }],
+}
+
+
 async def prepare():
     owner = sys.stdin.read().strip()
     web = os.environ["APP_URL"]
@@ -62,9 +72,15 @@ async def prepare():
                                     applied_at=adjustment.applied_at.isoformat()),
                 approval_status="approved", approved_at=now(), quantities=[250], make_now_process="cnc_3axis",
             )
+            micro_hash = hashlib.sha256(os.urandom(16)).hexdigest()
+            micro = CostDecision(
+                user_id=uid, org_id=org, mesh_hash=micro_hash, params_hash="practice-fractional",
+                engine_version="fixture", filename="Micro.step", file_type="step",
+                quantities=[50], make_now_process="cnc_3axis", result_json=PRACTICE_RESULT,
+            )
             batch = Batch(user_id=uid, org_id=org, status="completed", job_type="catalog", input_mode="zip",
                           manifest_json={"catalog": {"quantity": 250, "items": {}}})
-            db.add_all([demo, batch])
+            db.add_all([demo, batch, micro])
             await db.flush()
             db.add(BatchItem(batch_id=batch.id, org_id=org, filename=demo.filename,
                              status="completed", cost_decision_id=demo.id))
@@ -73,7 +89,7 @@ async def prepare():
             app = FastAPI()
             app.include_router(router, prefix="/api/v1")
             receipt = await packaged(app, Path(tmp), org, token, web)
-            return {"historical": old, "held_run": run_id, "report_org": org, **receipt}
+            return {"micro": micro_hash, "historical": old, "held_run": run_id, "report_org": org, **receipt}
         finally:
             async with get_session_factory()() as db, db.begin():
                 key = (await db.scalars(select(ApiKey).filter_by(org_id=org, prefix=prefix))).one()
