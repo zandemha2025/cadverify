@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { captureBuildIdentity, makeReleaseEvidence } from "./human-sim-release-evidence.mjs";
-import { assertApprovalDraftGuard } from "./cost-governance-draft-validation.mjs";
+import { assertApprovalDraftGuard, assertApprovalQuantity } from "./cost-governance-draft-validation.mjs";
 import { assertHistoryLinks, openHistoryRecordWithKeyboard } from "./history-link-validation.mjs";
 
 const require = createRequire(new URL("../../frontend/package.json", import.meta.url));
@@ -1045,6 +1045,27 @@ asyncio.run(main())
       await assertApprovalDraftGuard(page, false);
       const savedOutcome = await this.fetchGovernanceDecision(id);
       assert(savedOutcome.disposition_note === "P7 revised sourcing rationale", "approval must refer to the saved outcome note");
+      const alternate = Math.max(...this.evidence.governanceFixture.quantities);
+      assert(savedOutcome.disposition_basis?.quantity === quantity, "saved outcome quantity changed");
+      await assertApprovalQuantity(page, quantity, alternate, () => this.shot("classic quantity guard", false, page));
+      const records = await this.primary.context.newPage();
+      try {
+        await records.goto(`${baseUrl}/app/parts/records/${id}`);
+        const panel = records.getByRole("complementary", { name: "The selected record" });
+        await panel.getByRole("radio", { name: "Make outside", checked: true }).waitFor();
+        for (const width of [1280, 320]) {
+          await records.setViewportSize({ width, height: 850 });
+          await assertApprovalQuantity(panel, quantity, alternate, () => this.shot("record quantity guard " + width, false, records));
+          await panel.getByRole("radio", { name: "Make outside", checked: true }).waitFor();
+          assert((await panel.getByLabel("Outcome note", { exact: true }).inputValue()) === savedOutcome.disposition_note,
+            "restoring the quantity must preserve the saved outcome note");
+        }
+      } finally {
+        await records.close();
+      }
+      const restored = await this.fetchGovernanceDecision(id);
+      assert(restored.disposition_updated_at === savedOutcome.disposition_updated_at &&
+        restored.approval_status === "unreviewed", "changing the view must leave the saved decision untouched");
       await page.getByPlaceholder("Optional approval note").fill(governanceApprovalNote);
       await page.getByRole("button", { name: /^Approve$/i }).click();
       await page
