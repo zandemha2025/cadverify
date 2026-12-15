@@ -224,6 +224,11 @@ test("other quantities: the model's own price, with the words that add up to it 
   assert.equal(modelPrice(m, [1, 100], 10000)!.value.toFixed(2), "27.84");
   const note = otherQtyNote([m], [1, 100], "25");
   assert.equal(note.value!.toFixed(2), "40.10");
+  const small = { ...est(1, 0.004), qty_model: {
+    ...qty_model, once_usd: 0, machine_usd: 0.004, per_part_usd: 0, learning_usd: 0, order_min_usd: 0,
+  } };
+  const tiny = otherQtyNote([{ ...m, prices: new Map([[1, small]]) }], [1], "25");
+  assert.ok(tiny.text.startsWith("$0.004 each"));
   // $113.75 ÷ 25 = $4.55, + $35.55 = $40.10
   assert.equal(note.text, "$40.10 each by 3-axis milling at 25, from the model's own lines: $113.75 once for the order ÷ 25 + $35.55 a part.");
 });

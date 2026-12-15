@@ -15,17 +15,15 @@ import type { FitFailure, PerRouteFit } from "@/lib/verify/verification";
 import { estimateInterval } from "../../../lib/cost-range.ts";
 import { gapText, readVerification } from "../../../lib/verify/verification.ts";
 import { onceAndEach, unitCostAt } from "../../../lib/qty-model.ts";
-import { ROUNDING_KEY, foldedTooling, footLines, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
+import { ROUNDING_KEY, cents, foldedTooling, footLines, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
+import { unitDollars as money } from "../measurements.ts";
 import { MACHINE_KIND, processLabel } from "../process-names.ts";
 import { priceSegments } from "./price-path.ts";
 import { finishedRows, hasFinishedPrice, missingOperations, needsRedesign, readyToMake, toolingCrossover } from "./operation-coverage.ts";
 
 /* ── formatting ─────────────────────────────────────────────────────────── */
 
-export function money(v: number | null | undefined): string {
-  if (v == null || !Number.isFinite(v)) return "—";
-  return "$" + v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
+export { money };
 
 export function qtyWord(q: number): string {
   return q.toLocaleString("en-US");
@@ -905,8 +903,10 @@ export function otherQtyNote(methods: Method[], qs: number[], raw: string): { on
   const c = (bestP.est as { calibration?: { cost_factor?: number | null } | null }).calibration?.cost_factor;
   const once = onceAndEach(model, n).once * (typeof c === "number" && c > 0 ? c : 1);
   const each = bestP.value - once / n;
-  const split = once > 0 ? `: ${money(once)} once for the order ÷ ${qtyWord(n)} + ${money(each)} a part` : "";
-  return { on: true, text: `${money(bestP.value)} each by ${best.name.toLowerCase()} at ${qtyWord(n)}, from the model's own lines${split}.`, value: bestP.value };
+  // This quantity has not been priced yet. Keep the projection in cents unless the charge is below a dollar.
+  const projected = (amount: number) => money(Math.abs(amount) < 1 ? amount : cents(amount) / 100);
+  const split = once > 0 ? `: ${projected(once)} once for the order ÷ ${qtyWord(n)} + ${projected(each)} a part` : "";
+  return { on: true, text: `${projected(bestP.value)} each by ${best.name.toLowerCase()} at ${qtyWord(n)}, from the model's own lines${split}.`, value: bestP.value };
 }
 
 /* ── machines (Shop lens) ──────────────────────────────────────────────── */

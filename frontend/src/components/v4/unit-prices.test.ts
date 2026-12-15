@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CostEstimate } from "../../lib/api";
-import { costLines as partLines } from "./part/model.ts";
+import { money as homePrice } from "./home/words.ts";
+import { usd as sharedPrice } from "./home/supplier-view.ts";
+import { money as recordPrice } from "./records/words.ts";
+import { money as breakdownPrice, signedMoney } from "./workbench/words.ts";
+import { costLines as partLines, money as partPrice } from "./part/model.ts";
 import { costLines as savedLines } from "./records/facts.ts";
 import { lineRows, sumCheck } from "./workbench/derive.ts";
 
@@ -36,4 +40,17 @@ test("a whole missing step is not rounding if the inputs were already exact", ()
     assert.equal(sumCheck(e).sum, value);
     assert.ok(!lineRows(e).some(l => l.rounding));
   }
+});
+
+test("a unit price survives the part, account, record, breakdown and shared copy", () => {
+  for (const format of [partPrice, homePrice, recordPrice, breakdownPrice, sharedPrice]) {
+    assert.equal(format(0.004), "$0.004");
+    assert.equal(format(0.0149), "$0.0149");
+    assert.equal(format(1.021), "$1.021");
+    assert.equal(format(1), "$1.00");
+    assert.equal(format(1105.5), "$1,105.50");
+  }
+  assert.equal(signedMoney(-0.0001), "−$0.0001");
+  assert.equal(recordPrice(1105.5, 0), "$1,106");
+  assert.equal(partPrice(null), "—");
 });
