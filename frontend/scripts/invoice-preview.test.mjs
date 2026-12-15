@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkInvoiceRows } from "./invoice-preview.mjs";
+import { checkInvoiceLabel, checkInvoiceRows } from "./invoice-preview.mjs";
 
 test("each invoice preview must match the checked part, payment type, quantity and unit price", () => {
   const hash = "a".repeat(64);
@@ -22,5 +22,13 @@ test("each invoice preview must match the checked part, payment type, quantity a
     const wrong = structuredClone(rows);
     change(wrong);
     assert.throws(() => checkInvoiceRows(wrong, hash), assert.AssertionError);
+  }
+});
+
+test("invoice row labels must stay on one line beside the correct part", () => {
+  const label = { text: "Row 5001", lines: 1, gap: 12 };
+  checkInvoiceLabel(label, 5001);
+  for (const invalid of [{ lines: 4 }, { gap: -1 }, { lines: 0 }, { text: "Row 4" }]) {
+    assert.throws(() => checkInvoiceLabel({ ...label, ...invalid }, 5001), assert.AssertionError);
   }
 });

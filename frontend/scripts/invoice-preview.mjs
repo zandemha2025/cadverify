@@ -12,6 +12,12 @@ export function checkInvoiceRows(rows, hash) {
     invoices.map(r => ["matched", hash, "invoice", r.quantity, r.each]));
 }
 
+export function checkInvoiceLabel(label, line) {
+  assert.equal(label.text, "Row " + line);
+  assert.equal(label.lines, 1, "Invoice row number wraps");
+  assert(label.gap >= 0, "Invoice row number overlaps the part");
+}
+
 async function checkSource(dialog, center, unobstructed) {
   const source = dialog.getByRole("combobox", { name: "Source for rows without a kind", exact: true });
   await source.waitFor();
@@ -25,10 +31,13 @@ async function checkSource(dialog, center, unobstructed) {
 /** Read the real preview for the checked organizer, then cancel without importing any rows. */
 export async function checkInvoicePreview({ page, base, metal, proof, frame, select, center, unobstructed }) {
   assert(base === "http://localhost:3000" && disposable(process.env));
-  const machine = process.env.GITHUB_EVENT_NAME === "pull_request"
+  const stress = process.env.GITHUB_EVENT_NAME === "pull_request";
+  const machine = stress
     ? "Mill 3 · 台中 · ورشة ٤ · " + "LINE03STATION027".repeat(4) : "Mill 3";
+  // Empty CSV lines do not add invoices. They move the last label to Row 5001.
+  const lines = [2, 3, stress ? 5001 : 4];
   const csv = ["Invoice,File name,Process,Machine,Quantity,Total cost", ...invoices.map((r, i) =>
-    `INV-10${i},Desk organizer — T-slot.stl,cnc_3axis,${i === 0 ? machine : "Mill 4"},${r.quantity},${r.total}`
+    (i === 2 ? "\n".repeat(lines[i] - 4) : "") + `INV-10${i},Desk organizer — T-slot.stl,cnc_3axis,${i === 0 ? machine : "Mill 4"},${r.quantity},${r.total}`
   )].join("\n");
   const file = { name: "Invoices.csv", mimeType: "text/csv", buffer: Buffer.from(csv) };
   const api = base + "/api/proxy/actuals/";
@@ -47,7 +56,9 @@ export async function checkInvoicePreview({ page, base, metal, proof, frame, sel
       await page.setViewportSize({ width, height: 900 });
       const [response] = await Promise.all([page.waitForResponse(api + "preview"), select(file, open)]);
       assert.equal(response.status(), 200);
-      checkInvoiceRows((await response.json()).rows, metal.hash);
+      const preview = await response.json();
+      checkInvoiceRows(preview.rows, metal.hash);
+      assert.deepEqual(preview.rows.map(row => row.line), lines);
       await checkSource(dialog, center, unobstructed);
       assert(await dialog.locator(".db").evaluate(el => el.scrollWidth <= el.clientWidth + 1), "Invoice mapping overflows");
       await dialog.getByRole("group", { name: "Cost is" }).getByRole("button", { name: "Whole quantity", pressed: true }).waitFor();
@@ -57,6 +68,16 @@ export async function checkInvoicePreview({ page, base, metal, proof, frame, sel
       await rows.first().waitFor();
       assert.equal(await rows.count(), invoices.length);
       await rows.first().getByText(machine, { exact: false }).waitFor();
+      const labels = await rows.evaluateAll(items => items.map(item => {
+        const marker = item.firstElementChild;
+        const range = document.createRange();
+        range.selectNodeContents(marker);
+        const gap = marker.nextElementSibling.getBoundingClientRect().left - range.getBoundingClientRect().right;
+        // React can split "Row " and its number into two text nodes on the same line.
+        const tops = Array.from(range.getClientRects(), rect => Math.round(rect.top));
+        return { text: marker.textContent, lines: new Set(tops).size, gap };
+      }));
+      labels.forEach((label, i) => checkInvoiceLabel(label, lines[i]));
       for (const [i, invoice] of invoices.entries()) {
         await rows.nth(i).getByText("Invoice or PO receipt", { exact: true }).waitFor();
         const price = rows.nth(i).getByText(invoice.label, { exact: false });
@@ -69,7 +90,7 @@ export async function checkInvoicePreview({ page, base, metal, proof, frame, sel
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
       await dialog.waitFor({ state: "hidden" });
       assert.equal(imports, 0);
-      proof.checks.push({ name: proof.current, prices: invoices.map(r => r.label), imports });
+      proof.checks.push({ name: proof.current, prices: invoices.map(r => r.label), labels, imports });
     }
   } finally {
     await page.unroute(api + "import", guard);

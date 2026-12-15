@@ -407,7 +407,7 @@ function RowView({ r, parts, choice, onChoose }: { r: PreviewRow; parts: PartPic
   const sid = `row-${r.line}`;
   return (
     <div className="val-row" dir="ltr" role="listitem">
-      <span className="ln">Row {r.line}</span>
+      <span className="val-line">Row {r.line}</span>
       <span>
         <b dir="auto" style={{ overflowWrap: "anywhere" }}>{who}</b>
         <small>{origin}</small>
