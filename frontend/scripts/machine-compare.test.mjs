@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkComparison } from "./machine-compare.mjs";
+import { checkComparison, checkOrderControls } from "./machine-compare.mjs";
 
 const rate = (unit, machine, owned) => ({
   quantity: 100, process: "cnc_3axis", material: "6061-T6 Aluminum", unit_cost_usd: unit, owned_in_house: owned,
@@ -36,5 +36,34 @@ test("the comparison names the new machine and keeps the change in price separat
     const changed = structuredClone(data);
     corrupt(changed);
     assert.throws(() => checkComparison(changed));
+  }
+});
+
+test("the full quantity picker must fit inside the visible comparison before and after selection", () => {
+  const view = {
+    width: 320, height: 780, left: 35, right: 285, overflow: 0, navOverlap: 0, ticketOverlap: 0, ticketWidth: 0,
+    choices: ["1", "100", "1,000", "2,000", "5,000", "10,000"].map((label, i) => ({
+      label, left: 38 + 81 * (i % 3), right: 119 + 81 * (i % 3),
+      top: i < 3 ? 190 : 234, bottom: i < 3 ? 234 : 278, reachable: true,
+    })),
+  };
+  checkOrderControls(view);
+  for (const corrupt of [
+    v => { v.choices.pop(); },
+    v => { v.choices[5].right = 333; },
+    v => { v.choices[0].left = 12; },
+    v => { v.choices[0].top = -2; },
+    v => { v.choices[5].bottom = 810; },
+    v => { v.choices[1].reachable = false; },
+    v => { v.choices[5].label = "10,0"; },
+    v => { v.choices[0].bottom -= 4; },
+    v => { v.overflow = 22; },
+    v => { v.width = 1280; },
+    v => { v.ticketOverlap = 104; },
+    v => { v.navOverlap = 64; },
+  ]) {
+    const changed = structuredClone(view);
+    corrupt(changed);
+    assert.throws(() => checkOrderControls(changed));
   }
 });

@@ -31,6 +31,46 @@ export function checkComparison({ quantity, before, now, rows, machine, note }) 
   return b.unit_cost_usd;
 }
 
+export function checkOrderControls({ width, height, left, right, choices, overflow, navOverlap, ticketOverlap, ticketWidth }) {
+  assert.deepEqual(choices.map(c => c.label), ["1", "100", "1,000", "2,000", "5,000", "10,000"]);
+  assert(overflow <= 1, "The sheet scrolls sideways");
+  assert(navOverlap <= 1, "Part navigation overlaps the answer");
+  assert(width <= 1180 || ticketWidth > 0, "The desktop price is missing");
+  assert(ticketOverlap <= 1, "The sheet covers the price");
+  for (const c of choices) {
+    assert(c.left >= Math.max(0, left) - 1 && c.right <= Math.min(width, right) + 1 && c.right > c.left, c.label);
+    assert(c.top >= 0 && c.bottom <= height && c.bottom - c.top >= 44 && c.reachable, c.label);
+  }
+}
+
+async function checkPicker(sizes) {
+  const layout = await sizes.evaluate(async group => {
+    await document.fonts.ready;
+    group.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const sheet = group.closest("aside");
+    const panel = sheet.getBoundingClientRect();
+    const { left, right } = group.parentElement.getBoundingClientRect();
+    const nav = sheet.parentElement.querySelector("nav.dial").getBoundingClientRect();
+    const ticket = sheet.parentElement.querySelector(".nb-tk")?.getBoundingClientRect();
+    const choices = [...group.querySelectorAll("button")].map(b => {
+      const { left, right, top, bottom } = b.getBoundingClientRect();
+      const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+      return { label: b.textContent.trim(), left, right, top, bottom, reachable: b.contains(hit) };
+    });
+    const panes = [sheet, group, ...sheet.querySelectorAll(".top, .scroll, .cr, .mr, .lead, .seg button")];
+    return {
+      width: innerWidth, height: innerHeight, left, right, choices,
+      overflow: Math.max(...panes.map(el => el.scrollWidth - el.clientWidth)),
+      navOverlap: innerWidth <= 900 ? nav.bottom - panel.top : 0,
+      ticketWidth: ticket?.width ?? 0,
+      ticketOverlap: ticket?.width ? ticket.right - panel.left : 0,
+    };
+  });
+  checkOrderControls(layout);
+  return layout;
+}
+
 export async function checkMachineChange({ page, base, metal, proof, frame, fits }) {
   assert.equal(process.env.GITHUB_ACTIONS, "true");
   assert.equal(base, "http://localhost:3000");
@@ -117,22 +157,26 @@ export async function checkMachineChange({ page, base, metal, proof, frame, fits
     proof.current = "Compare the saved machine and outside prices at " + quantity + " on " + width;
     await page.setViewportSize({ width, height: width === 1280 ? 900 : 780 });
     const size = quantity.toLocaleString("en-US");
+    const opened = await checkPicker(sizes);
     await button(sizes, size).click();
     await sizes.getByRole("button", { name: size, exact: true, pressed: true }).waitFor();
     await button(toggle, "Before").click();
     await sheet.getByText("First check", { exact: true }).waitFor();
     await machine.waitFor({ state: "hidden" });
+    const before = await checkPicker(sizes);
     await frame("machine-before-" + width);
     await button(toggle, "Now").click();
     await machine.waitFor();
-    await sheet.locator(".nb-cmp").scrollIntoViewIfNeeded();
+    const now = await checkPicker(sizes);
     await fits();
     await frame("machine-now-" + width);
+    await sheet.locator(".nb-cmp").scrollIntoViewIfNeeded();
+    await frame("machine-lines-" + width);
     const rows = await sheet.locator(".nb-cmp .cr:not(.hd)").evaluateAll(list =>
       list.map(row => [".k", ".b.num", ".a.num"].map(key => row.querySelector(key).firstChild.textContent.trim())));
     const each = checkComparison({ quantity, rows, machine: await machine.locator(".c.num").innerText(),
       note: await sheet.locator(".nb-fine").innerText(), before: metal.estimates, now: record.result.estimates });
-    evidence.push({ width, quantity, each });
+    evidence.push({ width, quantity, each, controls: { opened, before, now } });
   }
 
   proof.current = "Leave the comparison and reopen the same private result";

@@ -177,6 +177,11 @@
 .ob .nb-empty2{position:absolute;left:100px;top:360px;width:370px;height:330px;z-index:2;border:2px dashed var(--rule2);border-radius:20px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;color:var(--ink3);font-size:13px;padding:16px}
 .ob .nb-empty2 b{color:var(--ink2);font-size:14.5px;font-weight:600}
 @media (max-width:1180px){.ob .nb-tk{display:none}}
+/* Leave 20px between the empty state, price card and 452px answer sheet. */
+@media (min-width:1181px) and (max-width:1404px){
+.ob .nb-tk{left:auto;right:492px}
+.ob .nb-empty2{width:min(370px,calc(100% - 952px))}
+}
 
 /* ---------- phones (N7) ---------- */
 @media (max-width:900px){
