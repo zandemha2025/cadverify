@@ -125,6 +125,7 @@ Open `finished-price.json`. Under `machineComparisons`, check the button positio
 
 * At 320 pixels, select 10,000. In `machine-now-320.png`, read the entire quantity and the machine name. In `machine-lines-320.png`, compare $37.4319 outside with $28.716 in-house. The navigation must leave the figures clear.
 * At 390 and 1280 pixels, select 100. The same rates give $46.7115 outside and $37.9956 in-house. Compare `machine-before-1280.png` with `machine-now-1280.png`. Both button labels must stay on one line. Check that the price sits clear of all three machine dimensions, including the 508 mm height. Compare the same price in `machine-card-1181.png` and `machine-card-1440.png`. The word **each** can wrap. All digits of $37.9956 must stay together.
+* At 1181, 1280 and 1440 pixels, read **Desk organizer — T-slot.stl** in full. Check `heading` in the saved comparison. Leave at least 8 pixels between the name and the tools (`toolGap`). Check the center of all six actions from **X-ray** through **Delete** without activating them. Each must receive the pointer. The tools must clear the enlarged model (`modelGap` greater than zero).
 * Open **Next steps**, go back and choose **Decide**. Refresh. Verify that the decision belongs to the same part and the new saved record. The [control tests](../../../../frontend/scripts/machine-compare.test.mjs) reject clipped or blocked controls and a different machine name.
 
 ### Compare your machine with a job shop
