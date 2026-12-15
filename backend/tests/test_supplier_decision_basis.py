@@ -222,3 +222,102 @@ async def test_private_pdf_cache_follows_supplier_review_and_recovers_the_origin
     assert await read(None) == changed
     assert await read(price) == original
     assert len(cache) == render.await_count == 2
+
+
+@pytest.mark.parametrize("current", [
+    None, {"usd_each": 0.0049, "source": "you"}, {"usd_each": 0.004, "source": "parts_list"},
+])
+async def test_recording_requires_the_supplier_terms_the_buyer_reviewed(saved, current):
+    decision, ctx, db = saved
+    before = cd.governance_fields(decision)
+    ctx.buy_price = current
+    with pytest.raises(HTTPException) as exc:
+        await cd.set_disposition_owned(db, "check", 7, disposition="supplier", note="Revised", quantity=100,
+                                       expected_supplier={"usd_each": 0.004, "source": "you"})
+    assert exc.value.status_code == 409 and exc.value.detail["code"] == "supplier_price_changed"
+    db.commit.assert_not_awaited()
+    audit_service.emit_event.assert_not_awaited()
+    assert cd.governance_fields(decision) == before
+
+    reviewed = current or {"usd_each": None, "source": None}
+    await cd.set_disposition_owned(db, "check", 7, disposition="supplier", note="Revised", quantity=100,
+                                   expected_supplier=reviewed)
+    assert decision.approval_status == "unreviewed"
+    assert decision.disposition_basis["usd_each"] == reviewed["usd_each"]
+    assert decision.disposition_basis["price_source"] == reviewed["source"]
+    db.commit.assert_awaited_once()
+
+
+async def test_an_unpriced_choice_does_not_pick_up_a_price_entered_in_another_tab(saved):
+    decision, _, db = saved
+    decision.user_disposition = None
+    decision.disposition_basis = None
+    with pytest.raises(HTTPException) as exc:
+        await cd.set_disposition_owned(db, "check", 7, disposition="supplier", quantity=100,
+                                       expected_supplier={"usd_each": None, "source": None})
+    assert exc.value.status_code == 409 and exc.value.detail["code"] == "supplier_price_changed"
+    assert decision.user_disposition is None and decision.disposition_basis is None
+    db.commit.assert_not_awaited()
+
+
+def _review(decision):
+    fields = cd.governance_fields(decision)
+    return {key: fields[key] for key in ("disposition_updated_at", "approved_at")}
+
+
+@pytest.mark.parametrize("change", ["price", "source", "quantity", "note", "withdraw"])
+async def test_a_signer_must_review_a_replacement_decision_even_at_the_same_price(saved, change):
+    decision, ctx, db = saved
+    decision.approval_status = "unreviewed"
+    decision.approved_by_user_id = decision.approved_at = None
+    decision.disposition_updated_at = datetime(2026, 1, 1, microsecond=101, tzinfo=timezone.utc)
+    reviewed = _review(decision)
+    if change != "price":
+        ctx.buy_price = {"usd_each": 0.004, "source": "parts_list" if change == "source" else "you"}
+    await cd.set_disposition_owned(db, "check", 7, disposition=None if change == "withdraw" else "supplier",
+                                   quantity=500 if change == "quantity" else 100,
+                                   note="Updated" if change == "note" else "Keep")
+    actual = cd.governance_fields(decision)
+    assert actual["disposition_updated_at"] != reviewed["disposition_updated_at"]
+    db.commit.reset_mock()
+    with pytest.raises(HTTPException) as exc:
+        await cd.approve_owned(db, "check", 9, expected_review=reviewed)
+    assert exc.value.status_code == 409 and exc.value.detail["code"] == "decision_changed"
+    db.commit.assert_not_awaited()
+    assert cd.governance_fields(decision) == actual
+    if change != "withdraw":
+        await cd.approve_owned(db, "check", 9, expected_review=_review(decision))
+        assert decision.approved_by_user_id == 9
+
+
+@pytest.mark.parametrize("action", ["sign", "reopen", "withdraw", "replace", "note"])
+async def test_a_new_signature_survives_an_action_from_an_older_tab(saved, action):
+    decision, ctx, db = saved
+    ctx.buy_price = {"usd_each": 0.004, "source": "you"}
+    reviewed = _review(decision)
+    decision.approved_at = decision.approved_at.replace(microsecond=1)
+    decision.approved_by_user_id = 10
+    current = cd.governance_fields(decision)
+    with pytest.raises(HTTPException) as exc:
+        if action == "sign":
+            await cd.approve_owned(db, "check", 9, expected_review=reviewed)
+        elif action == "reopen":
+            await cd.reopen_owned(db, "check", 9, expected_review=reviewed)
+        else:
+            await cd.set_disposition_owned(db, "check", 9, disposition=None if action == "withdraw" else "supplier",
+                                           note="Updated", quantity=500 if action == "replace" else None,
+                                           expected_review=reviewed)
+    assert exc.value.status_code == 409 and exc.value.detail["code"] == "decision_changed"
+    db.commit.assert_not_awaited()
+    audit_service.emit_event.assert_not_awaited()
+    assert cd.governance_fields(decision) == current
+
+
+async def test_replaying_an_identical_choice_after_a_lost_reply_writes_only_once(saved):
+    decision, _, db = saved
+    reviewed = _review(decision)
+    for _ in range(2):
+        await cd.set_disposition_owned(db, "check", 7, disposition="supplier", quantity=50, note="Keep",
+                                       expected_review=reviewed, expected_supplier={"usd_each": 0.05, "source": "you"})
+    db.commit.assert_awaited_once()
+    audit_service.emit_event.assert_awaited_once()

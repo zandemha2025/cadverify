@@ -743,15 +743,29 @@ async def private_governance(session: AsyncSession, d: CostDecision) -> dict:
     return fields
 
 
+def _require_same_review(d: CostDecision, expected: dict | None) -> None:
+    """Compare under the row lock. Older clients may omit the entire precondition."""
+    if expected is not None and expected != {
+        "disposition_updated_at": _iso(getattr(d, "disposition_updated_at", None)),
+        "approved_at": _iso(getattr(d, "approved_at", None)),
+    }:
+        raise HTTPException(status_code=409, detail={
+            "code": "decision_changed",
+            "message": "Someone changed the decision or its approval. Refresh the record and review the latest version.",
+        })
+
+
 async def approve_owned(
     session: AsyncSession,
     ulid: str,
     user_id: int,
     *,
     note: Optional[str] = None,
+    expected_review: dict | None = None,
 ) -> CostDecision:
     """Approve/sign off a saved decision in the caller's org."""
     d = await _lock_review_inputs(session, ulid, user_id)
+    _require_same_review(d, expected_review)
     require_usable_price(d)
     if _is_stale(d):
         raise HTTPException(status_code=409, detail={
@@ -774,9 +788,12 @@ async def reopen_owned(
     session: AsyncSession,
     ulid: str,
     user_id: int,
+    *,
+    expected_review: dict | None = None,
 ) -> CostDecision:
     """Remove approval from a saved decision without deleting the artifact."""
-    d = await get_owned(session, ulid, user_id)
+    d = await get_owned(session, ulid, user_id, lock=True)
+    _require_same_review(d, expected_review)
     if d.share_short_id and d.is_public:
         share_links.close_link(d)
     d.approval_status = APPROVAL_UNREVIEWED
@@ -897,6 +914,8 @@ async def set_disposition_owned(
     quantity: int | None = None,
     process: str | None = None,
     material: str | None = None,
+    expected_supplier: dict | None = None,
+    expected_review: dict | None = None,
 ) -> CostDecision:
     """Persist or withdraw the human outcome on an owned cost decision.
 
@@ -923,6 +942,8 @@ async def set_disposition_owned(
             detail="Disposition note must be 1000 characters or fewer",
         )
 
+    if expected_supplier is not None and (disposition != "supplier" or quantity is None):
+        raise HTTPException(status_code=400, detail="Supplier terms require a supplier choice and a quantity.")
     if disposition == "supplier":
         d = await _lock_review_inputs(session, ulid, user_id)
     else:
@@ -941,6 +962,15 @@ async def set_disposition_owned(
         # A note or retry must not silently replace a signed price with today’s price.
         if previous != "supplier" or quantity is not None:
             basis = await _supplier_basis(session, d, quantity)
+        if expected_supplier is not None:
+            from src.services.signoff_service import supplier_basis_matches
+
+            shown = None if expected_supplier == {"usd_each": None, "source": None} else expected_supplier
+            if quantity is None or not supplier_basis_matches(basis, quantity, shown):
+                raise HTTPException(status_code=409, detail={
+                    "code": "supplier_price_changed",
+                    "message": "The supplier price or its source changed. Refresh the part and review the current price.",
+                })
     elif disposition is not None:
         if quantity is not None or process is not None or previous is None or previous_basis:
             prior = previous_basis if isinstance(previous_basis, dict) else {}
@@ -973,6 +1003,7 @@ async def set_disposition_owned(
     if previous == disposition and previous_note == clean_note and previous_basis == basis:
         return d
 
+    _require_same_review(d, expected_review)
     approval_reopened = (
         getattr(d, "approval_status", APPROVAL_UNREVIEWED) == APPROVAL_APPROVED
     )

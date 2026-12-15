@@ -58,11 +58,30 @@ router = APIRouter(tags=["cost-decisions"])
 public_cost_share_router = APIRouter(tags=["cost-decisions"])
 
 
-class ApprovalBody(BaseModel):
+class ReviewStamp(BaseModel, extra="forbid"):
+    """Echo these timestamps directly from the displayed decision, preserving microseconds."""
+    disposition_updated_at: str | None = Field(max_length=48)
+    approved_at: str | None = Field(max_length=48)
+
+
+class ReviewBody(BaseModel):
+    expected_review: ReviewStamp | None = None
+
+    def reviewed(self) -> dict | None:
+        return self.expected_review.model_dump() if self.expected_review is not None else None
+
+
+class ApprovalBody(ReviewBody):
     note: str | None = Field(default=None, max_length=1000)
 
 
-class DispositionBody(BaseModel):
+class SupplierTerms(BaseModel, extra="forbid"):
+    usd_each: float | None = Field(gt=0, strict=True, allow_inf_nan=False)
+    source: Literal["you", "parts_list"] | None
+
+
+class DispositionBody(ReviewBody):
+    expected_supplier: SupplierTerms | None = None
     disposition: Literal["inhouse", "outside", "acquire", "redesign", "supplier"] | None
     note: str | None = Field(default=None, max_length=1000)
     quantity: int | None = Field(default=None, gt=0, strict=True)
@@ -282,6 +301,8 @@ async def set_cost_decision_disposition(
         quantity=body.quantity,
         process=body.process,
         material=body.material,
+        expected_review=body.reviewed(),
+        expected_supplier=body.expected_supplier.model_dump() if body.expected_supplier is not None else None,
     )
     return {"id": d.ulid, **(await _signoff_fields(session, d))}
 
@@ -303,7 +324,7 @@ async def approve_cost_decision(
     """
     d = await svc.get_owned(session, decision_id, user.user_id)
     await _require_signoff_role(session, d, user)
-    d = await svc.approve_owned(session, decision_id, user.user_id, note=body.note)
+    d = await svc.approve_owned(session, decision_id, user.user_id, note=body.note, expected_review=body.reviewed())
     return {
         "id": d.ulid,
         **(await _signoff_fields(session, d)),
@@ -316,13 +337,14 @@ async def reopen_cost_decision_approval(
     decision_id: str,
     request: Request,
     response: Response,
+    body: ReviewBody | None = None,
     user: AuthedUser = Depends(require_role(Role.analyst)),
     session: AsyncSession = Depends(get_db_session),
 ):
     """Reopen approval/signoff while keeping the saved decision immutable."""
     d = await svc.get_owned(session, decision_id, user.user_id)
     await _require_signoff_role(session, d, user)
-    d = await svc.reopen_owned(session, decision_id, user.user_id)
+    d = await svc.reopen_owned(session, decision_id, user.user_id, expected_review=body.reviewed() if body else None)
     return {
         "id": d.ulid,
         **(await _signoff_fields(session, d)),

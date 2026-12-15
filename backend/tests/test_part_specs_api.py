@@ -311,6 +311,12 @@ async def test_supplier_review_follows_the_recorded_price_and_source():
 
             _act_as(app, member)
             assert (await c.put(context, json={"buy_price": {"usd_each": 0.05}})).status_code == 200
+            stamp = {k: signed[k] for k in ("disposition_updated_at", "approved_at")}
+            old_price = {"usd_each": 0.004, "source": "you"}
+            moved = await c.put(base + "/disposition", json={**choice, "expected_supplier": old_price,
+                                                            "expected_review": stamp})
+            assert moved.status_code == 409 and moved.json()["detail"]["code"] == "supplier_price_changed"
+            assert (await c.get(base)).json()["approved_at"] == signed["approved_at"]
             retry = await c.put(base + "/disposition", json={"disposition": "supplier", "note": "Keep"})
             assert retry.json()["disposition_basis"]["usd_each"] == 0.004
             assert retry.json()["approved_at"] == signed["approved_at"]
@@ -326,12 +332,23 @@ async def test_supplier_review_follows_the_recorded_price_and_source():
             rejected = await c.post(base + "/approve", json={})
             assert rejected.status_code == 409 and rejected.json()["detail"]["code"] == "supplier_basis_changed"
             _act_as(app, member)
-            revised = (await c.put(base + "/disposition", json=choice)).json()
+            revised = (await c.put(base + "/disposition", json={
+                **choice, "expected_supplier": {"usd_each": 0.05, "source": "you"}, "expected_review": stamp,
+            })).json()
             assert revised["disposition_basis"]["usd_each"] == 0.05
             assert not revised["supplier_basis_changed"] and revised["approval_status"] == "unreviewed"
             assert revised["signoff"] is None
             _act_as(app, admin)
-            accepted = await c.post(base + "/approve", json={})
+            wrong = await c.post(base + "/approve", json={"expected_review": stamp})
+            assert wrong.status_code == 409 and wrong.json()["detail"]["code"] == "decision_changed"
+            current = {k: revised[k] for k in stamp}
+            accepted = await c.post(base + "/approve", json={"expected_review": current})
             assert accepted.status_code == 200 and not accepted.json()["signoff"]["stale"]
+            stale = await c.request("DELETE", base + "/approve", json={"expected_review": current})
+            assert stale.status_code == 409 and stale.json()["detail"]["code"] == "decision_changed"
+            assert (await c.get(base)).json()["approved_at"] == accepted.json()["approved_at"]
+            updated = {k: accepted.json()[k] for k in stamp}
+            reopened = await c.request("DELETE", base + "/approve", json={"expected_review": updated})
+            assert reopened.status_code == 200 and reopened.json()["signoff"] is None
     finally:
         await _cleanup(org, users)
