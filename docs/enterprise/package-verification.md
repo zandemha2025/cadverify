@@ -7,7 +7,7 @@ For example, I01 checks that two uses of one design keep their plant prices sepa
 ## Review a specific change
 
 1. In **CI / Build Proof**, check the run ID, attempt and branch head. A pull request tests the merge with its base. The evidence records the tested merge commit. Compare its tree with the proposed release tree.
-2. Open **Verify evidence for 71 work packages**. Download `package-evidence-RUN-ATTEMPT` and read `packages.json`. It must report all 71 IDs and the expected SHA-256 digest of the verification map. Check the test names and browser actions for the package of interest. A shared check can support several decisions.
+2. Open **Verify evidence for 71 work packages**. Download `package-evidence-RUN-ATTEMPT` and read `packages.json`. It must report all 71 IDs. Version 2 records the digest of the verification map in `cases_sha256` and the digest of the sorted, compact JSON for the [pytest parameters](../../scripts/enterprise/package_variants.json) in `variants_sha256`. Check the test names and browser actions for the package of interest. A shared check can support several decisions.
 3. In **Signed enterprise decisions**, use `proof-signed-RUN-ATTEMPT`. Match `decision-proof/status.json` to the commit and tree. Open the named journey's `results.json` or `progress.json`, then inspect its frames. Check the input, action, answer and any reason to withhold approval. A screenshot by itself cannot establish a database write.
 4. Inspect the other relevant jobs. Supplier release and model proofs, migrations, service recovery, container builds and the ordinary first-use journey have their own boundaries. See [release verification](release-verification.md) and [customer data acceptance](acceptance.md).
 
@@ -15,7 +15,9 @@ The [workflow](../../.github/workflows/ci.yml) uses temporary runners and invent
 
 ## Reproduce the join
 
-The [collector](../../scripts/enterprise/package_receipts.py) processes each suite on its own runner. It requires a complete pytest or TAP summary and the named passing cases. Parameterized pytest variants contribute to one selector. Node TAP identifies a test by its exact title, so an ambiguous match fails. The lab checks require passing named methods. A lab test that runs only in the separate rollback job cannot count as a pass here.
+The [collector](../../scripts/enterprise/package_receipts.py) processes each suite on its own runner. It requires a complete pytest or TAP summary and the named passing cases. Node TAP identifies a test by its exact title, so an ambiguous match fails. The lab checks require passing named methods. A lab test that runs only in the separate rollback job cannot count as a pass here.
+
+For each backend test in the map, the collector checks the exact parameter IDs. For example, the buyer price import test must pass with a cached part (`[True]`) and a fresh read (`[False]`). Omitting either ID or substituting a different one fails the check, even if pytest reports a passing suite. Each mapped backend test absent from the parameter list must pass once without parameters.
 
 The browser collector checks the full [journey list](../../scripts/enterprise/browser_contracts.json), result digests, minimum counts and named assertions after the browser harness verifies the bundle. It rejects a partial run even if every requested action in one package succeeded.
 
@@ -53,7 +55,7 @@ The comparison establishes that the reports agree byte for byte. Use the origina
 
 ## Maintain the checks
 
-Change a behavior, its tests and the map in the same revision. Demonstrate that the test fails on the broken behavior. Preserve older failures under their original run IDs. Check the mapping and negative controls with a lightweight command.
+Change a behavior, its tests and the map in the same revision. If a mapped pytest case changes, compare the exact bracketed IDs in the verbose runner output with `package_variants.json`. Review each new or removed input and keep each list sorted. Demonstrate that the test fails on the broken behavior. Preserve older failures under their original run IDs. Check the mapping and negative controls with a lightweight command.
 
 ```sh
 python3 -ISB -m unittest discover -s scripts/enterprise -p 'test_package_receipts.py'
