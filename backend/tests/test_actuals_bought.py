@@ -89,14 +89,26 @@ def test_a_part_none_of_your_machines_makes_takes_its_cheapest_outside_estimate(
     assert row["compared_with"] == "ScaleCAD's outside price for 5-axis milling, at 50"
 
 
+def test_source_suggestion_uses_the_header_as_written_and_clears_after_a_choice():
+    for header, source in (("Invoice", "bought"), ("Operator", "made"), ("工場 Vendor", "bought")):
+        table = Table(headers=["  " + header + "  "], rows=[], lines=[], kind="csv")
+        suggested = Mapping.from_json(None, table).public()
+        assert suggested["source"] == source
+        assert suggested["source_guess"] == f"the file has a column named “{header}”"
+        other = "made" if source == "bought" else "bought"
+        chosen = Mapping.from_json({"columns": {}, "source": other}, table).public()
+        assert chosen["source"] == other and chosen["source_guess"] is None
+
+
 def test_the_import_reads_po_receipts_as_what_we_paid_a_supplier():
     headers = ["Item", "Vendor", "PO", "Receipt Date", "Qty Received", "Unit Cost"]
-    assert guess_source(headers) == ("bought", "it has a Vendor column")
-    assert guess_source(["Invoice Currency"]) == ("bought", "it has an Invoice Currency column")
-    assert guess_source(["Operator"]) == ("made", "it has an Operator column")
+    assert guess_source(headers) == ("bought", "the file has a column named “Vendor”")
+    assert guess_source(["Invoice Currency"]) == ("bought", "the file has a column named “Invoice Currency”")
+    assert guess_source(["Operator"]) == ("made", "the file has a column named “Operator”")
+    assert guess_source(["Quote"]) == ("quoted", "the file has a column named “Quote”")
     m = Mapping.from_json(None, Table(headers=headers, rows=[], lines=[], kind="csv"))
     assert (m.source, m.default_kind) == ("bought", "invoice")
-    assert m.public()["source_guess"] == "it has a Vendor column"
+    assert m.public()["source_guess"] == "the file has a column named “Vendor”"
     # The person's choice wins over the guess; a row's Kind cell wins over both.
     m2 = Mapping.from_json({"columns": {}, "source": "made"}, Table(headers=headers, rows=[], lines=[], kind="csv"))
     assert m2.default_kind == "actual"

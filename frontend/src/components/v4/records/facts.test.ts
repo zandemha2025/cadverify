@@ -416,9 +416,9 @@ test("list rows: summary lines, status, filters and grouping by part", () => {
     is_public: false,
     share_url: null,
   } as CostDecisionSummary;
-  assert.deepEqual(summaryLines(s), { what: "ScaleCAD’s pick: Wire EDM", answer: "priced at 1 to 10,000 · tooling pays off near 4,018 · #AEQ1".replace("#AEQ1", "#KZAEQ1") });
+  assert.deepEqual(summaryLines(s), { what: "ScaleCAD’s pick · Wire EDM for 1 part", answer: "priced at 1 to 10,000 · tooling pays off near 4,018 · #AEQ1".replace("#AEQ1", "#KZAEQ1") });
   const decided = { ...s, user_disposition: "inhouse" as const, user_disposition_label: "Make in-house", disposition_basis: { process: "cnc_3axis", material: "API 13Cr", quantity: 10 } };
-  assert.equal(summaryLines(decided).what, "Make in-house · 3-axis milling at 10");
+  assert.equal(summaryLines(decided).what, "Make in-house · 3-axis milling for 10 parts");
   assert.deepEqual(statusOf(decided), { label: "Decided", tone: "ok" });
   assert.deepEqual(statusOf({ ...decided, approval_status: "approved" }), { label: "Approved", tone: "ok" });
   assert.deepEqual(statusOf({ ...decided, is_stale: true }), { label: "Out of date", tone: "warn" });

@@ -10,6 +10,7 @@
 import { MIN_REAL_RECORDS } from "../calibration-limits.ts";
 import { currentlyApproved, priceHeld, priorStatus } from "../records/standing.ts";
 import { R } from "../routes.ts";
+import { recordChoice } from "../records/facts.ts";
 import type { Bucket, ChangeRow, MachineRow, MakeSummary, PartRow, Posture, RateSource, RecordRow } from "./model.ts";
 import { needsDesignChange, tidyReason } from "./parts-derive.ts";
 import { plural, shortWhen, wayName } from "./words.ts";
@@ -370,13 +371,11 @@ export function recentRows(records: RecordRow[] | null, now: Date = new Date(), 
     if (priceHeld(r)) {
       return { id: r.id, file: r.label || r.filename, sub: "Price quarantined · recheck required", time: shortWhen(r.created_at, now), href: R.record(r.id) };
     }
-    const way = r.make_now_process ? wayName(r.make_now_process) : "No price";
-    const state = priorStatus(r) ? "out of date" : r.supplier_basis_changed ? "supplier terms changed" : r.user_disposition_label
-      ? `decided: ${r.user_disposition_label.toLowerCase()}`
-      : r.approval_status === "approved"
-        ? "approved"
-        : "not reviewed";
-    return { id: r.id, file: r.label || r.filename, sub: `${way} · ${state}`, time: shortWhen(r.created_at, now), href: r.mesh_hash ? R.part(r.mesh_hash, r.id) : R.record(r.id) };
+    const state = priorStatus(r) ? "out of date"
+      : r.supplier_basis_changed ? "supplier terms changed"
+      : r.approval_status === "approved" ? "approved"
+      : r.user_disposition_label ? "decided" : "not reviewed";
+    return { id: r.id, file: r.label || r.filename, sub: `${recordChoice(r)} · ${state}`, time: shortWhen(r.created_at, now), href: r.mesh_hash ? R.part(r.mesh_hash, r.id) : R.record(r.id) };
   });
 }
 

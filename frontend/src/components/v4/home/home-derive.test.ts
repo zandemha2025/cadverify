@@ -114,10 +114,31 @@ test("facts list only loaded counts, with links", () => {
   assert.deepEqual(f.map((x) => `${x.n} ${x.t}`), ["3 need attention", "9 parts", "1+ records", "2 machines"]);
 });
 
+test("recent records label the quantity used for the process, even when the part opens at 100", () => {
+  for (const [quantities, label] of [
+    [[100, 1, 1000], "Filament printing (FDM/FFF) for 1 part"],
+    [[12000, 10000], "Filament printing (FDM/FFF) for 10,000 parts"],
+    [[], "Filament printing (FDM/FFF)"],
+  ] as const) {
+    const [row] = recentRows([rec({ quantities: [...quantities] })]);
+    assert.equal(row.sub, label + " · not reviewed");
+  }
+});
+
+test("a saved choice names its own quantity and process instead of the cheapest one-off", () => {
+  const chosen = rec({ quantities: [1, 100], user_disposition_label: "Keep buying from our supplier",
+    user_disposition: "supplier", approval_status: "approved", disposition_basis: { supplier: true, quantity: 100 } });
+  assert.equal(recentRows([chosen])[0].sub, "Keep buying from our supplier · 100 parts · approved");
+  assert.equal(recentRows([{ ...chosen, supplier_basis_changed: true }])[0].sub,
+    "Keep buying from our supplier · 100 parts · supplier terms changed");
+  assert.equal(recentRows([{ ...chosen, disposition_basis: null }])[0].sub,
+    "Keep buying from our supplier · approved");
+});
+
 test("recent rows say what was picked and where the record stands, and open the part", () => {
   const now = new Date("2026-10-18T12:00:00");
-  const rows = recentRows([rec({ user_disposition_label: "Make in-house", make_now_process: "cnc_3axis" }), rec({ id: "R2", mesh_hash: "n".repeat(64), make_now_process: null, is_stale: true })], now);
-  assert.equal(rows[0].sub, "3-axis milling · decided: make in-house");
+  const rows = recentRows([rec({ user_disposition_label: "Make in-house", disposition_basis: { process: "cnc_3axis", quantity: 10 } }), rec({ id: "R2", mesh_hash: "n".repeat(64), make_now_process: null, is_stale: true })], now);
+  assert.equal(rows[0].sub, "Make in-house · 3-axis milling for 10 parts · decided");
   assert.equal(rows[1].sub, "No price · out of date");
   assert.equal(rows[0].href, `/app/part/${"m".repeat(64)}?record=R1`, "open this exact price on the part");
 });

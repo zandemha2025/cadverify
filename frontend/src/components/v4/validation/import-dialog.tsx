@@ -286,7 +286,7 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
                   {m.source === "made" || !m.source
                     ? "Eligible shop jobs can adjust future estimates."
                     : "Supplier amounts stay out of machine calibration."}
-                  {m.source_guess ? ` Check this choice. ScaleCAD suggested it because ${m.source_guess}.` : ""} A Kind column takes precedence. Unrecognized values require review. Practice rows stay excluded.
+                  {m.source_guess ? ` We suggested this because ${m.source_guess}.` : ""} A Kind column takes precedence. Unrecognized values require review. Practice rows stay excluded.
                 </span>
               </div>
               <p className="val-grp">Which part (one is enough; more narrow it down)</p>

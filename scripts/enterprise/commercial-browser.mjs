@@ -486,7 +486,7 @@ await checkWorkspace(async (workspace) => {
   const timeGroup = dialog.getByRole("group", { name: "Machine time unit" });
   const seconds = timeGroup.getByRole("button", { name: "Seconds", exact: true });
   rec("The practice price stays below one cent in the preview",
-      draft.mapping.source_guess === "it has an Invoice Currency column" &&
+      draft.mapping.source_guess === "the file has a column named “Invoice Currency”" &&
       draft.rows[1].values.cost_each === 0.006 && draft.rows[1].values.test);
   rec("A 900-second cycle previews as a quarter hour",
       draft.mapping.hours_unit === "s" && draft.rows[1].values.hours_each === 0.25 &&

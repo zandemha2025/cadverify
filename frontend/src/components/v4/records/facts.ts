@@ -257,18 +257,42 @@ export function supplierTerms(basis: CostDecisionSummary["disposition_basis"]): 
   return `${qty} · ${recordedSupplierPrice(basis)}`;
 }
 
+export interface RecordChoice {
+  make_now_process: string | null;
+  quantities?: number[];
+  user_disposition_label?: string | null;
+  disposition_basis?: { supplier?: boolean; process?: string | null; quantity: number } | null;
+}
+
+/** A saved decision owns its order. The engine's make-now process is for the smallest priced quantity. */
+export function recordChoice(r: RecordChoice): string {
+  function atSize(method: string, q?: number) {
+    if (q == null || !Number.isSafeInteger(q) || q <= 0) return method;
+    const size = parts(q);
+    return method ? `${method} for ${size}` : size;
+  }
+
+  if (r.user_disposition_label) {
+    const basis = r.disposition_basis;
+    const method = basis?.process && !basis.supplier ? wayLower(basis.process) : "";
+    return [r.user_disposition_label, atSize(method, basis?.quantity)].filter(Boolean).join(" · ");
+  }
+  if (!r.make_now_process) return "No price";
+  const q = r.quantities?.length ? Math.min(...r.quantities) : undefined;
+  return atSize(way(r.make_now_process), q);
+}
+
 /** A list row's two lines from the summary alone (the list endpoint carries no material or verdict). */
 export function summaryLines(r: CostDecisionSummary): { what: string; answer: string } {
   if (priceHeld(r)) return { what: "Historical result only", answer: "Recheck this part before using the price." };
   const qs = [...(r.quantities ?? [])].sort((a, b) => a - b);
   const qText = qs.length ? (qs.length === 1 ? `priced at ${num(qs[0])}` : `priced at ${num(qs[0])} to ${num(qs[qs.length - 1])}`) : "no priced quantity";
-  const basis = r.disposition_basis;
-  let what = r.make_now_process ? `ScaleCAD’s pick: ${wayLower(r.make_now_process)}` : "No process priced";
+  let what = r.make_now_process ? `ScaleCAD’s pick · ${recordChoice(r)}` : "No process priced";
   if (r.user_disposition === "supplier") {
     const label = r.user_disposition_label ?? "Keep buying from our supplier";
-    what = `${r.supplier_basis_changed ? "Out of date · " : ""}${label} · ${supplierTerms(basis)}`;
+    what = `${r.supplier_basis_changed ? "Out of date · " : ""}${label} · ${supplierTerms(r.disposition_basis)}`;
   } else if (r.user_disposition_label) {
-    what = `${r.user_disposition_label}${basis ? ` · ${wayLower(basis.process)} at ${num(basis.quantity)}` : ""}`;
+    what = recordChoice(r);
   }
   const cross = r.crossover_qty != null ? ` · tooling pays off near ${num(Math.round(r.crossover_qty))}` : "";
   return { what, answer: `${qText}${cross} · #${r.id.slice(-6)}` };

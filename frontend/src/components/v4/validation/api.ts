@@ -83,7 +83,7 @@ export type Mapping = {
   test: boolean;
   /** File default for blank Kind cells. */
   source?: "made" | "bought" | "quoted";
-  /** Why ScaleCAD guessed it ("it has a Vendor column"), until the person chooses. */
+  /** The matching column explains the suggestion until the buyer chooses. */
   source_guess?: string | null;
 };
 
