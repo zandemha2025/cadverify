@@ -871,6 +871,10 @@
       {
         "journey": "commercial",
         "label": "Canceling a supplier review leaves the draft and the signed record intact"
+      },
+      {
+        "journey": "commercial",
+        "label": "The retry shows the recorded 50 parts and separates the prior signer from the next action"
       }
     ],
     "tests": [
@@ -891,7 +895,8 @@
       "backend/tests/test_supplier_decision_basis.py::test_an_unpriced_choice_does_not_pick_up_a_price_entered_in_another_tab",
       "backend/tests/test_part_specs_api.py::test_an_edit_and_approval_cannot_both_win_on_the_same_review",
       "backend/tests/test_actuals_history_pg.py::test_catalog_import_keeps_the_buyers_newer_price_and_yearly_quantity",
-      "backend/tests/test_actuals_history_pg.py::test_catalog_spec_review_compares_the_last_committed_finish"
+      "backend/tests/test_actuals_history_pg.py::test_catalog_spec_review_compares_the_last_committed_finish",
+      "backend/tests/test_pilot_report.py::test_all_parts_requires_priced_annual_quantities_before_reporting_yearly_savings"
     ],
     "gap": "Compare frozen predictions with independent job records that include timing, yield and delivered cost."
   },

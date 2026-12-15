@@ -399,7 +399,8 @@
       "A different price between review and save leaves the old decision intact",
       "A change to the rationale blocks approval until the buyer reads it again",
       "A failed review in Records cannot record an empty supplier price",
-      "Canceling a supplier review leaves the draft and the signed record intact"
+      "Canceling a supplier review leaves the draft and the signed record intact",
+      "The retry shows the recorded 50 parts and separates the prior signer from the next action"
     ],
     "artifact": "history-320.png"
   },
