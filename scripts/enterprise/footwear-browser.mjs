@@ -560,6 +560,52 @@ await checkWorkspace(async ({ p, rec, req, button, by, section, clickFor, txt, d
   rec("Restoring the last free shift minute restores refurbishment",
       wholeShift.plan === "review" && wholeShift.options[0].calendar.arrival_min === 582);
   await load();
+  const spent = await editTooling((tooling) => {
+    tooling.shift_min = 60;
+    tooling.calendar.batch_size = 50;
+    tooling.calendar.commitments = [{ resource: "tool", start: 580, end: 590 }];
+  });
+  await calendarText("No confirmed arrival");
+  const required = option.getByText(/552 min required for this order/);
+  await required.waitFor();
+  const deficit = spent.options[0];
+  rec(
+    "Shift extension includes commitments even when no time remains",
+    spent.free_min === 0 && deficit.shift_needed_min === 642 && deficit.short_min === 582 &&
+      !deficit.calendar.assignments.length && deficit.calendar.arrival_min === null &&
+      spent.options.every(row => !row.calendar.conflicts) &&
+      deficit.calendar.unbooked[0].reason === "not enough shift time" &&
+      (await option.innerText()).includes("M · not enough shift time") &&
+      (await required.innerText()).includes("90 min already committed. 642 min in total · 582 min short"),
+  );
+  for (const width of [320, 390, 1280]) {
+    await noClip(p, width, width === 320 ? "rtl" : "ltr");
+    await frame(required, "fixture-committed-" + width);
+  }
+  if (await button(p, "Use form").isVisible()) await button(p, "Use form").click();
+  await open("Good pairs and available time");
+  const shift = by(p, "Shift minutes");
+  await shift.fill(String(Number(await shift.inputValue()) + deficit.short_min));
+  const restoredShift = await rerunOrder();
+  await calendarText("Modeled arrival · Day 1 · 09:42");
+  const slots = option.locator("li small").filter({ hasText: "Batch " });
+  await slots.nth(4).waitFor();
+  const captions = await slots.allInnerTexts();
+  const restored = restoredShift.report.sector.options[0];
+  rec(
+    "The first batch of each size includes its setup once and the order recovers",
+    restoredShift.inputs.tooling.shift_min === 642 && restoredShift.inputs.tooling.calendar.batch_size === 50 &&
+      !restored.calendar.conflicts && restored.calendar.arrival_min === 582 && restored.short_min === 0 &&
+      captions.length === 5 &&
+      ["235 min including 135 min setup", "100 min", "68 min", "115 min including 15 min setup", "34 min"]
+        .every((expected, i) => captions[i].endsWith(expected)) &&
+      captions[2].startsWith("Batch 3 of 3") && captions[4].startsWith("Batch 2 of 2"),
+  );
+  for (const width of [320, 390, 1280]) {
+    await noClip(p, width, width === 320 ? "rtl" : "ltr");
+    await frame(slots.nth(2), "fixture-batches-" + width);
+  }
+  await load();
   const noLot = await editTooling((tooling) => {
     delete tooling.calendar.material_ready;
   });

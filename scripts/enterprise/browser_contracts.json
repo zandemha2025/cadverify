@@ -611,7 +611,9 @@
       "Review opens the exact fixture ID for the ordered use",
       "Correcting both sides restores arrival without moving another market",
       "A shift one minute short removes only the affected arrival",
-      "Restoring the last free shift minute restores refurbishment"
+      "Restoring the last free shift minute restores refurbishment",
+      "Shift extension includes commitments even when no time remains",
+      "The first batch of each size includes its setup once and the order recovers"
     ],
     "artifact": "uncovered.png"
   },

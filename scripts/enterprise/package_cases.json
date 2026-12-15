@@ -1075,7 +1075,7 @@
   "N04": {
     "title": "Shift schedule",
     "source": "docs/enterprise/nike.md#L92",
-    "shows": "A one-minute shift gap removes the affected arrival. A final total of 180 pairs cannot cover an earlier shortfall of 120 pairs.",
+    "shows": "A minute short holds arrival. Adding 582 minutes to an overbooked shift restores five batches with two setups. Later pairs cannot erase the first missed week.",
     "browser": [
       {
         "journey": "footwear",
@@ -1096,13 +1096,25 @@
       {
         "journey": "footwear",
         "label": "Restoring the last free shift minute restores refurbishment"
+      },
+      {
+        "journey": "footwear",
+        "label": "Shift extension includes commitments even when no time remains"
+      },
+      {
+        "journey": "footwear",
+        "label": "The first batch of each size includes its setup once and the order recovers"
       }
     ],
     "tests": [
       "backend/tests/test_planning_weekly_demand.py::test_later_production_cannot_erase_the_first_missed_week",
       "backend/tests/test_own_plans_pg.py::test_private_quantity_history_without_examples",
       "scripts/enterprise/test_lab.py::ScenarioTests.test_timing_without_prices_or_budget",
-      "backend/tests/test_planning_tool_calendar.py::test_one_missing_shift_minute_withholds_only_the_affected_arrival"
+      "backend/tests/test_planning_tool_calendar.py::test_one_missing_shift_minute_withholds_only_the_affected_arrival",
+      "backend/tests/test_planning_tool_calendar.py::test_shift_deficit_includes_commitments_that_already_exceed_the_shift",
+      "backend/tests/test_planning_tool_calendar.py::test_an_unavailable_option_does_not_create_a_tool_conflict_outside_staffed_hours",
+      "frontend/src/components/v4/decisions/simulation.test.ts::each scheduled size carries setup once even when transferred in several batches",
+      "frontend/src/components/v4/decisions/plan-report.test.ts::the shift card accounts for earlier work and shows setup only on the first transfer batch"
     ],
     "gap": "Compare the weekly plan with staffed shifts, observed yields and actual delivery dates."
   },
