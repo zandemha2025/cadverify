@@ -651,6 +651,15 @@ jobs:
             ${{ runner.temp }}/decision-proof/basis/*.json
             ${{ runner.temp }}/decision-proof/basis/*.png
             ${{ runner.temp }}/decision-proof/industrial/calendar-*.png
+            ${{ runner.temp }}/decision-proof/industrial/setup-*.png
+            ${{ runner.temp }}/decision-proof/industrial/failure.png
+            ${{ runner.temp }}/decision-proof/footwear/fixture-*.png
+            ${{ runner.temp }}/decision-proof/footwear/one-minute-short.png
+            ${{ runner.temp }}/decision-proof/footwear/failure.png
+            ${{ runner.temp }}/decision-proof/transition/annual-*.png
+            ${{ runner.temp }}/decision-proof/transition/replayed.png
+            ${{ runner.temp }}/decision-proof/transition/max-demand.png
+            ${{ runner.temp }}/decision-proof/transition/failure.png
             ${{ runner.temp }}/decision-proof/quality/inspection-after-issue.png
             ${{ runner.temp }}/decision-proof/queue/queue-*-zoom.png
             ${{ runner.temp }}/decision-proof/queue/queue-zoom.json
