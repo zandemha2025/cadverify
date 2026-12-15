@@ -433,6 +433,7 @@
       "scripts/enterprise/test_release_drill.py::ReleaseReviewTests.test_distinguish_in_place_fallback_and_fresh_restore",
       "scripts/enterprise/test_release_checkpoint.py::CheckpointTests.test_late_files_are_bound_to_one_store_and_their_actual_bytes",
       "scripts/enterprise/test_release_drill.py::ObservationsTests.test_reopening_requires_the_original_and_its_3d_view",
+      "scripts/enterprise/test_release_drill.py::ObservationsTests.test_preview_honors_one_capacity_wait_and_still_checks_the_same_file",
       "scripts/enterprise/test_release_drill.py::ObservationsTests.test_reopened_files_and_previews_must_match_the_two_histories",
       "scripts/enterprise/test_release_drill.py::ResultTests.test_one_completed_export_matches_the_item_and_original_file",
       "scripts/enterprise/test_release_drill.py::ResultTests.test_a_filename_alone_does_not_identify_the_result",

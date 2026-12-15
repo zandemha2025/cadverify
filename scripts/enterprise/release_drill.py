@@ -378,7 +378,15 @@ def read_view(client, mesh):
     path = f"/api/v1/parts/{mesh}"
     status = client.get(path + "/source-status").raise_for_status().json()
     check(status == {"mesh_hash": mesh, "format": "stl", "kept": True}, "Missing retained source")
-    preview = client.get(path + "/preview.glb").raise_for_status()
+    endpoint = path + "/preview.glb"
+    preview = client.get(endpoint)
+    # Five distinct previews can fill the lab's three slots while completed checks linger.
+    if preview.status_code == 429:
+        delay = preview.headers.get("Retry-After", "")
+        if re.fullmatch(r"[1-9]|10", delay) and preview.json().get("code") == "org_at_capacity":
+            time.sleep(int(delay))
+            preview = client.get(endpoint)
+    preview.raise_for_status()
     data = preview.content
     check(preview.headers.get("content-type") == "model/gltf-binary"
           and preview.headers.get("x-mesh-source") == "stl"

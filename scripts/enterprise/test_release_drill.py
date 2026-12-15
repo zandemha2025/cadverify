@@ -549,12 +549,17 @@ class ResultTests(unittest.TestCase):
 
 
 class ObservationsTests(unittest.TestCase):
-    def test_reopening_requires_the_original_and_its_3d_view(self):
+    @staticmethod
+    def retained_preview():
         mesh = "a" * 64
         status = {"mesh_hash": mesh, "format": "stl", "kept": True}
         headers = {"content-type": "model/gltf-binary", "x-mesh-source": "stl", "x-mesh-face-space": "analysis",
                    "x-mesh-original-faces": "12", "x-mesh-preview-faces": "12"}
         view = b"glTF" + (2).to_bytes(4, "little") + (24).to_bytes(4, "little") + b"0123456789ab"
+        return mesh, status, headers, view
+
+    def test_reopening_requires_the_original_and_its_3d_view(self):
+        mesh, status, headers, view = self.retained_preview()
 
         def read(source=status, body=view, response_headers=headers, code=200):
             def reply(request):
@@ -571,6 +576,38 @@ class ObservationsTests(unittest.TestCase):
                        dict(response_headers={**headers, "x-mesh-preview-faces": "0"})):
             with self.subTest(kwargs=kwargs), self.assertRaises((RuntimeError, httpx.HTTPStatusError)):
                 read(**kwargs)
+
+    def test_preview_honors_one_capacity_wait_and_still_checks_the_same_file(self):
+        mesh, status, headers, view = self.retained_preview()
+        preview = f"/api/v1/parts/{mesh}/preview.glb"
+
+        def read(responses):
+            def reply(request):
+                self.assertEqual(request.method, "GET")
+                if request.url.path == f"/api/v1/parts/{mesh}/source-status":
+                    return httpx.Response(200, json=status)
+                self.assertEqual(request.url.path, preview)
+                return responses.pop(0)
+            with httpx.Client(base_url="http://test.invalid", transport=httpx.MockTransport(reply)) as client:
+                return drill.read_view(client, mesh)
+
+        def busy(delay="5", code="org_at_capacity"):
+            return httpx.Response(429, headers={"Retry-After": delay}, json={"code": code})
+
+        with patch.object(drill.time, "sleep") as pause:
+            self.assertEqual(read([busy(), httpx.Response(200, headers=headers, content=view)]), view)
+            pause.assert_called_once_with(5)
+        with patch.object(drill.time, "sleep") as pause:
+            for response in (busy(""), busy("0"), busy("90"), busy("1.5"), busy(code="other"),
+                             httpx.Response(403), httpx.Response(404), httpx.Response(500)):
+                with self.subTest(response=response), self.assertRaises(httpx.HTTPStatusError):
+                    read([response])
+            pause.assert_not_called()
+        truncated = httpx.Response(200, headers=headers, content=view[:-1])
+        for second, error in ((busy(), httpx.HTTPStatusError), (truncated, RuntimeError)):
+            with patch.object(drill.time, "sleep") as pause, self.assertRaises(error):
+                read([busy("3"), second])
+            pause.assert_called_once_with(3)
 
     def test_reopened_files_and_previews_must_match_the_two_histories(self):
         data = example()

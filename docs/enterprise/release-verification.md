@@ -38,6 +38,8 @@ Keep the first cluster open. The second must be empty and have a different Postg
 
 Open all five parts on each service. The primary has the first four uploads and the later write. The restored service has those first four uploads and the new write. Check the file status through each API, decode each 3D preview and compare its dimensions with the submitted box. The four shared previews must match across services. When both services stop, hash every original in both stores and match each set to the parts that opened.
 
+The fourth preview can reach the workspace limit while the previous three checks still count. For a 429 response with `org_at_capacity` and a `Retry-After` of 1 to 10 seconds, the drill waits that long and requests the same preview once more. A second refusal, a missing original or a damaged preview fails the drill.
+
 The absence of the later write demonstrates the recovery point. A real restore still needs a plan to reconcile every later write and replay restrictions before reopening access.
 
 ## What the rollback proves
