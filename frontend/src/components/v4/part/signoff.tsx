@@ -11,6 +11,7 @@ import * as React from "react";
 import type { CostDecisionDetail } from "@/lib/api";
 import { reviewStamp } from "../../../lib/decision-review.ts";
 import { API_BASE } from "@/lib/api-base";
+import { apiProblemDetail } from "@/lib/api-recovery";
 import { ConfirmButton } from "../ui";
 import { rememberGovernance } from "../records/api";
 import { staleText } from "../records/words";
@@ -71,8 +72,7 @@ async function call(id: string, method: "POST" | "DELETE", note: string, reviewe
   });
   const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
   if (!res.ok) {
-    const d = body?.detail as { message?: string } | string | undefined;
-    throw new Error(typeof d === "string" ? d : d?.message ?? `The sign-off wasn't saved (${res.status}).`);
+    throw new Error(apiProblemDetail(body) ?? `The sign-off wasn't saved (${res.status}).`);
   }
   const updated = (body ?? {}) as Partial<CostDecisionDetail>;
   rememberGovernance(id, updated);

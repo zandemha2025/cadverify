@@ -116,7 +116,7 @@ test("classic decision actions use the reviewed versions and never retry stale t
   const writes: unknown[] = [];
   t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit = {}) => {
     writes.push([init.method, JSON.parse(String(init.body))]);
-    return Response.json({ detail: { code: "decision_changed", message: "Refresh the record and review the latest version." } }, { status: 409 });
+    return Response.json({ code: "decision_changed", message: "Refresh the record and review the latest version." }, { status: 409 });
   });
   const supplier = { disposition: "supplier", quantity: 50, expected_supplier: shown } as const;
   await assert.rejects(api.setCostDecisionDisposition("saved", version, supplier), /Refresh the record/);
