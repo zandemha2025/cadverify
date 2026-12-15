@@ -100,7 +100,7 @@ def _calendar_blocked(issues):
 
 
 def needs_tooling_review(case, report):
-    if report.get("error_each_cents") is not None and _invoice_route(case) is None:
+    if report.get("error_each_cents") is not None and (report.get("fixture_gap") or _invoice_route(case) is None):
         return True
     if case.get("invoices") and report.get("pairs"):
         matched, _, _ = _match_invoices(case)
@@ -724,8 +724,12 @@ def tooling(case: dict) -> dict:
             }
         )
     if extended:
-        reference = _invoice_route(case)
-        if case.get("invoices") and reference is None:
+        reference = None if gap else _invoice_route(case)
+        if case.get("invoices") and gap:
+            details["invoice_comparison_hold"] = (
+                "Check the ordered uses against the selected fixture before comparing the invoice to the estimate."
+            )
+        elif case.get("invoices") and reference is None:
             details["invoice_comparison_hold"] = (
                 "Choose the invoice comparison route in Invoice reconciliation to see the error per pair."
             )

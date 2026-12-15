@@ -205,3 +205,19 @@ def test_another_fixture_uses_its_own_revision_approval():
     other[0]["approved_fixtures"] = ["C"]
     assert needs_tooling_review(case, held)
     assert not needs_tooling_review(case, result(data))
+
+
+def test_mismatched_uses_keep_the_invoice_but_cannot_measure_the_forecast():
+    data = preview_body("tooling-actuals")["inputs"]
+    case = data["tooling"]
+    for use in case["uses"]:
+        if use["size"] == "M" and use["market"] == "NA":
+            use["fixture"] = "F-03"
+    held = result(data)
+    assert held["invoice_cents"] == 27180 and held["target_gap_cents"] == 180
+    assert held["error_each_cents"] is None and "fixture" in held["invoice_comparison_hold"]
+    assert not needs_tooling_review(case, held)
+    assert needs_tooling_review(case, {**held, "error_each_cents": 1})
+    case["demand"][1]["use_id"] = "MLEU"
+    restored = result(data)
+    assert restored["error_each_cents"] == 1 and "invoice_comparison_hold" not in restored
