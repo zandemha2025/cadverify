@@ -83,12 +83,18 @@ function GovernancePanel({
   const warning = approvalWarning(decision);
   const [reviewingSupplier, setReviewingSupplier] = useState(false);
   const quantities = decision.result.quantities?.length ? decision.result.quantities : decision.quantities ?? [];
-  const [outcomeQty, setOutcomeQty] = useState(decision.disposition_basis?.quantity ?? Math.min(...(quantities.length ? quantities : [1])));
+  const basis = decision.disposition_basis;
+  const recordedQty = basis && quantities.includes(basis.quantity) ? basis.quantity : null;
+  const [outcomeQty, setOutcomeQty] = useState(recordedQty ?? Math.min(...(quantities.length ? quantities : [1])));
+  const differentQuantity = !!decision.user_disposition && recordedQty !== outcomeQty;
   const outcomeEstimate = makeNowEstimate(decision.result, outcomeQty);
+  const sameRoute = !!basis && !!outcomeEstimate && outcomeEstimate.process === basis.process && outcomeEstimate.material === basis.material;
   const inhouseError = inhouseDispositionError(decision.result, outcomeEstimate);
   const persistedDispositionNote = decision.disposition_note ?? "";
   const dispositionNoteDirty =
     dispositionNote.trim() !== persistedDispositionNote;
+
+  const approvalLocked = Boolean(savingDisposition) || differentQuantity || dispositionNoteDirty || reviewingSupplier;
 
   useEffect(() => {
     setDispositionNote(decision.disposition_note ?? "");
@@ -100,6 +106,7 @@ function GovernancePanel({
     terms?: SupplierTerms,
   ) {
     if (!canMutate || saving || savingDisposition) return;
+    if (action === "note" && differentQuantity) return;
     if (action === "choice" && next === "supplier" && !terms) {
       setDispositionError(null);
       setReviewingSupplier(true);
@@ -144,7 +151,7 @@ function GovernancePanel({
   }
 
   async function approve() {
-    if (!canMutate || reviewingSupplier || dispositionNoteDirty || warning) return;
+    if (!canMutate || approvalLocked || warning) return;
     setSaving("approve");
     try {
       const patch = await approveCostDecision(decision.id, decision, note);
@@ -184,11 +191,26 @@ function GovernancePanel({
               {warning ? (
                 <StatusBadge tone="warn" label={warning} size="sm" />
               ) : approved ? (
-                <StatusBadge tone="pass" label="Approved" size="sm" />
+                <StatusBadge tone="pass" label={differentQuantity ? "Saved outcome approved" : "Approved"} size="sm" />
               ) : (
                 <StatusBadge tone="neutral" label="Unreviewed" size="sm" />
               )}
             </div>
+            {canMutate && differentQuantity ? (
+              <div className="space-y-1 text-sm" role="status">
+                {recordedQty !== null ? (
+                  <>
+                    <p>Return to the saved quantity to edit the note or approve the outcome.</p>
+                    <Button type="button" size="sm" variant="secondary" disabled={Boolean(saving || savingDisposition)}
+                      onClick={() => { setReviewingSupplier(false); setOutcomeQty(recordedQty); }}>
+                      Show saved outcome
+                    </Button>
+                  </>
+                ) : <p>The recorded quantity is unavailable. Record a new outcome before approval.</p>}
+              </div>
+            ) : canMutate && !approved && !warning && decision.user_disposition && basis ? (
+              <p className="text-sm">Approval covers the saved outcome · {costDispositionBasisLabel(basis)}</p>
+            ) : null}
             {approved ? (
               <p className="text-sm text-muted-foreground">
                 {warning ? "Prior approval" : "Signed off"} by user {decision.approved_by_user_id ?? "—"} on{" "}
@@ -217,7 +239,7 @@ function GovernancePanel({
               <Button
                 size="sm"
                 loading={saving === "approve"}
-                disabled={Boolean(savingDisposition) || dispositionNoteDirty || reviewingSupplier}
+                disabled={approvalLocked}
                 onClick={approve}
               >
                 {saving !== "approve" && <ShieldCheck />} Approve
@@ -265,8 +287,8 @@ function GovernancePanel({
               )}
               <div className="flex flex-wrap gap-2">
               {COST_DISPOSITIONS.map((option) => {
-                const selected = decision.user_disposition === option.key && decision.disposition_basis?.quantity === outcomeQty &&
-                  !(option.key === "supplier" && decision.supplier_basis_changed);
+                const selected = decision.user_disposition === option.key && !differentQuantity &&
+                  (option.key === "supplier" ? !!basis?.supplier && !decision.supplier_basis_changed : sameRoute);
                 const blockedOption = option.key === "supplier"
                   ? !quantities.includes(outcomeQty)
                   : !outcomeEstimate || (!!inhouseError && option.key === "inhouse");
@@ -361,7 +383,7 @@ function GovernancePanel({
                   data-testid="record-disposition-note-save"
                   disabled={
                     !decision.user_disposition ||
-                    !dispositionNoteDirty || reviewingSupplier ||
+                    !dispositionNoteDirty || differentQuantity || reviewingSupplier ||
                     Boolean(savingDisposition || saving)
                   }
                   loading={savingDisposition === "note"}
