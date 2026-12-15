@@ -723,12 +723,14 @@ export function resumeCard(i: {
   if (i.machines == null) return null;
   const methods = cost ? buildMethods({ validation: null, cost, machines: [] }) : [];
   const cheap = q != null ? cheapestAt(methods, q) : null;
-  const cheapText = cheap && q != null ? `cheapest at ${qtyWord(q)} is ${money(priceAt(cheap, q))} by ${cheap.name.toLowerCase()}, outside` : null;
   if (i.machines === 0) {
+    const estimate = cheap && q != null
+      ? `For ${qtyWord(q)} ${q === 1 ? "part" : "parts"}, the lowest estimate from a typical shop is ${money(priceAt(cheap, q))} each with ${cheap.name.toLowerCase()}.`
+      : "This estimate uses typical shop rates.";
     return {
       k: "Next: add your machines",
       title: `${i.file} hasn’t been checked against your machines`,
-      text: `${cheapText ? `It was priced at typical shops: ${cheapText}. ` : "It was priced at typical shops. "}Add what you have and it re-checks.`,
+      text: `${estimate} Add your machines to compare.`,
       meta: "About 2 minutes · re-checking the same file doesn’t use a check",
       go: { label: "Add your machines", href: i.hrefs.addMachines },
       alt: { label: "Open the part", href: i.partHref },

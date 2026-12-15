@@ -299,7 +299,7 @@ test("a labor rate that is already yours is never asked for again (me-07)", () =
 test("pick up where you left off: machines next, then the labor rate", () => {
   const add = resumeCard({ file: "bored-block-mm.iges", partHref: "/p", cost: BEFORE, machines: 0, onMachines: false, hrefs: { addMachines: "/add", rates: "/r", recheck: "/re" } });
   assert.equal(add?.k, "Next: add your machines");
-  assert.match(add!.text, /cheapest at 10 is \$30\.00 by metal deposition, outside/);
+  assert.equal(add!.text, "For 10 parts, the lowest estimate from a typical shop is $30.00 each with metal deposition. Add your machines to compare.");
   assert.doesNotMatch(add!.meta, /uses 1 check/);
   const lab = resumeCard({ file: "bored-block-mm.iges", partHref: "/p", cost: NOW_RATED, machines: 2, onMachines: true, hrefs: { addMachines: "/add", rates: "/r", recheck: "/re" } });
   assert.equal(lab?.title, "bored-block-mm.iges: on your Haas VF-2, $31.38 each at 10");

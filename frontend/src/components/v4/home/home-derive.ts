@@ -8,7 +8,7 @@
  * produces no item and no zero; the screen says which sources didn't load.
  */
 import { R } from "../routes.ts";
-import { outOfDate } from "../records/facts.ts";
+import { outOfDate, recordChoice } from "../records/facts.ts";
 import type { Bucket, ChangeRow, MachineRow, MakeSummary, PartRow, Posture, RateSource, RecordRow } from "./model.ts";
 import { needsDesignChange, tidyReason } from "./parts-derive.ts";
 import { plural, shortWhen, wayName } from "./words.ts";
@@ -360,13 +360,10 @@ export function recentRows(records: RecordRow[] | null, now: Date = new Date(), 
     return true;
   });
   return latest.slice(0, n).map((r) => {
-    const way = r.make_now_process ? wayName(r.make_now_process) : "No price";
-    const state = outOfDate(r)
-      ? "out of date"
-      : r.user_disposition_label
-        ? `decided: ${r.user_disposition_label.toLowerCase()}`
-        : r.approval_status === "approved" ? "approved" : "not reviewed";
-    return { id: r.id, file: r.label || r.filename, sub: `${way} · ${state}`, time: shortWhen(r.created_at, now), href: r.mesh_hash ? R.part(r.mesh_hash, r.id) : R.record(r.id) };
+    const state = outOfDate(r) ? "out of date"
+      : r.approval_status === "approved" ? "approved"
+      : r.user_disposition_label ? "decided" : "not reviewed";
+    return { id: r.id, file: r.label || r.filename, sub: `${recordChoice(r)} · ${state}`, time: shortWhen(r.created_at, now), href: r.mesh_hash ? R.part(r.mesh_hash, r.id) : R.record(r.id) };
   });
 }
 

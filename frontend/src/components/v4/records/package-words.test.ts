@@ -18,7 +18,7 @@ test("the picker prices each record at its quantity, with the pick there, never 
   assert.deepEqual(pickerLine(row, at(null, { quantity: 100, unit_cost_usd: 30.76, process: "fdm", dfm_ready: true, basis: "part_page" })), {
     price: "$30.76 at 100", what: "ScaleCAD’s pick at 100: filament printing (FDM/FFF) · no quantity set" });
   // Before the preview answers, the record's own line and no price.
-  assert.deepEqual(pickerLine(row, undefined), { price: "", what: "ScaleCAD’s pick: 3-axis milling" });
+  assert.deepEqual(pickerLine(row, undefined), { price: "", what: "ScaleCAD’s pick · 3-axis milling for 1 part" });
 });
 
 test("the saved supplier order sets the default, even at a fraction of a cent", () => {
