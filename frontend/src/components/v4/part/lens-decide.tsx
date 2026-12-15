@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useAuth } from "@/components/ui/auth-provider";
 import { createRfqPackage, downloadRfqPackage, type CostDecisionGovernance } from "@/lib/api";
 import { recordedSupplierPrice } from "@/lib/cost-disposition";
-import { partFacts, shareRecord } from "../records/api";
+import { partFacts, rememberSupplierPrice, shareRecord } from "../records/api";
 import { cadNotice, draftNext, isDraft, singlePartPackage } from "../records/package-cad";
 import { ShareDialog } from "../share/share-dialog";
 import { R } from "../routes";
@@ -587,6 +587,7 @@ function BuyPriceBlock({ make }: { make: { usd: number; machine: string } | null
     try {
       const saved = await saveBuyPrice(key, value);
       const base = p.data.context ?? { mesh_hash: key, program: null, parent_assembly: null, units_per_parent: null, annual_volume: null, provenance: "user" as const };
+      rememberSupplierPrice(key, saved);
       p.patchData({ context: { ...base, buy_price: saved } });
       setEditing(false);
       p.toast({ text: clear ? "Current price cleared. The record is unchanged." : "Current price saved on the part. The record is unchanged." });

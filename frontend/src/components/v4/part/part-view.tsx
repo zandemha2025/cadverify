@@ -10,6 +10,7 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { downloadCostPdf } from "@/lib/api";
+import { afterSupplierPrice } from "../records/standing";
 import { partFacts, shareRecord } from "../records/api";
 import { ShareDialog } from "../share/share-dialog";
 import { CAD_ACCEPT } from "../pending-file";
@@ -308,6 +309,10 @@ export function PartView({
     canTurn: has3d && !!highlight,
     patchData: (patch) => setData((d) => {
       if (d.decisionId !== data.decisionId && ("decision" in patch || "decisionError" in patch)) return d;
+      if ("context" in patch && data.key !== d.key) return d;
+      if (patch.context?.buy_price !== undefined && d.decision && !("decision" in patch)) {
+        return { ...d, ...patch, decision: afterSupplierPrice(d.decision, patch.context.mesh_hash, patch.context.buy_price) };
+      }
       return { ...d, ...patch };
     }),
     recheck: onRecheck,

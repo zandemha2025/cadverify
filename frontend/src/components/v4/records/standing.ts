@@ -1,3 +1,5 @@
+import type { CostDecisionGovernance } from "@/lib/api";
+import type { BuyPrice } from "../part/buy-price";
 import type { CostDispositionBasis } from "../../../lib/cost-disposition";
 
 /** A prior approval remains in the audit record after the price stops being current. */
@@ -36,4 +38,21 @@ export function supplierBasisMatches(
   if (amount == null) return source == null && basis.usd_each === null && basis.price_source === null;
   return Number.isFinite(amount) && amount > 0 && (source === "you" || source === "parts_list")
     && basis.usd_each === amount && basis.price_source === source;
+}
+
+/** A successful price edit changes the relevance of each signature, never its history. */
+export function afterSupplierPrice<T extends CostDecisionGovernance & { mesh_hash?: string }>(
+  record: T, mesh: string, price: BuyPrice | null,
+): T {
+  if (record.mesh_hash !== mesh || record.user_disposition !== "supplier") return record;
+  const changed = !supplierBasisMatches(record.disposition_basis, price?.usd_each ?? null, price?.source);
+  if (changed === !!record.supplier_basis_changed) return record;
+  const signoff = record.signoff;
+  return {
+    ...record,
+    supplier_basis_changed: changed,
+    signoff: !signoff || record.is_stale ? signoff : {
+      ...signoff, stale: changed, stale_reason: changed ? "supplier_basis_changed" : null, stale_at: null,
+    },
+  };
 }

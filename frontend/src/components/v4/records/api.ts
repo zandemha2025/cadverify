@@ -29,6 +29,8 @@ import type { AnalysisListRow } from "@/lib/recent-parts";
 import type { ShareLinkFields } from "../datacontrol/api";
 import type { LinkPayload } from "../share/words";
 import type { Portfolio, PortfolioDelta } from "@/lib/verify/program-rollup";
+import { afterSupplierPrice } from "./standing";
+import type { BuyPrice } from "../part/buy-price";
 import { applyPortfolioDelta } from "@/lib/verify/program-rollup";
 
 export class ApiError extends Error {
@@ -243,6 +245,20 @@ function applyGovernance(id: string, patch: Partial<CostDecisionGovernance> & Li
 /** Apply one server reply to both the open detail and any loaded list row. */
 export function rememberGovernance(id: string, record: CostDecisionGovernance): void {
   applyGovernance(id, pickGovernance(record));
+}
+
+/** A part can have more than one signed decision in this session. */
+export function rememberSupplierPrice(mesh: string, price: BuyPrice | null): void {
+  recordList.set((s) => s.rows ? { ...s, rows: s.rows.map((r) => afterSupplierPrice(r, mesh, price)) } : s);
+  details.set((loaded) => {
+    const next = { ...loaded };
+    for (const [id, row] of Object.entries(loaded)) {
+      if (!row.detail) continue;
+      const detail = afterSupplierPrice(row.detail, mesh, price);
+      if (detail !== row.detail) next[id] = { ...row, detail };
+    }
+    return next;
+  });
 }
 
 export async function setOutcome(
