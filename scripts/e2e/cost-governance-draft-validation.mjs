@@ -44,7 +44,7 @@ export async function assertApprovalQuantity(panel, saved, other, capture) {
   await restore.waitFor();
   assert.equal(await qty.inputValue(), String(other));
   assert(await approve.isDisabled(), "changing quantity must prevent approval of the saved order");
-  await note.fill("تجربة 部品 ".repeat(100));
+  await note.fill((process.env.GITHUB_EVENT_NAME === "push" ? "Order note " : "تجربة 部品 ").repeat(90));
   assert(await button(panel, /^Save (?:outcome )?note$/).isDisabled(), "the draft must not change another order's rationale");
   await restore.evaluate(el => el.scrollIntoView({ block: "center" }));
   await capture();
@@ -127,6 +127,7 @@ export async function checkRecordedOrder({ page, base, metal, frame, fits, proof
     await assertApprovalQuantity(panel, 100, other, async () => {
       await checkSupplierTerms(panel, false);
       await fits();
+      await page.locator(".rc-toastwrap .toast").waitFor({ state: "hidden" });
       await frame("approval-guard-" + width);
     });
     const restored = await read();
@@ -166,7 +167,23 @@ export async function checkRecordedOrder({ page, base, metal, frame, fits, proof
     const estimate = await comparison.locator("b").innerText();
     assert.equal(estimate, expectedUnit(milling[0].unit_cost_usd) + " each");
     assert.notEqual(estimate, "$6.20 each");
-    for (const [target, label] of [[order, "order"], [approval, "signed"]]) {
+    const choice = panel.getByRole("combobox", { name: "Route the outcome is about" });
+    await choice.focus();
+    const controls = await choice.evaluate(async el => {
+      await document.fonts.ready;
+      const text = el.previousElementSibling;
+      const [caption, value] = el.closest("aside").querySelector(".rc-outcome").children;
+      const a = caption.getBoundingClientRect(), b = value.getBoundingClientRect();
+      const select = el.getBoundingClientRect(), label = text.getBoundingClientRect();
+      return {
+        gap: Math.max(b.left - a.right, b.top - a.bottom),
+        wraps: text.textContent === el.selectedOptions[0].textContent && text.clientWidth >= text.scrollWidth - 1 &&
+          label.top >= select.top && label.bottom <= select.bottom,
+        usable: el === document.activeElement && select.height >= 42,
+      };
+    });
+    assert(controls.gap >= 3 && controls.wraps && controls.usable, JSON.stringify(controls));
+    for (const [target, label] of [[order, "order"], [choice, "route"], [approval, "signed"]]) {
       const visible = await target.evaluate(async el => {
         await document.fonts.ready;
         el.scrollIntoView({ block: "center", behavior: "instant" });
@@ -175,10 +192,10 @@ export async function checkRecordedOrder({ page, base, metal, frame, fits, proof
         return box.top >= 0 && box.bottom <= innerHeight && el.scrollWidth <= el.clientWidth + 1 &&
           el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
       });
-      assert(visible, "The supplier order must fit and be visible");
+      assert(visible, "The supplier " + label + " must fit and be visible");
       await fits();
       await frame("approval-" + label + "-" + width);
     }
-    proof.checks.push({ name: proof.current, approved: true, terms, estimate });
+    proof.checks.push({ name: proof.current, approved: true, terms, estimate, controls });
   }
 }

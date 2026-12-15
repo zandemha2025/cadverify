@@ -234,7 +234,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
         ) : null}
 
         {/* Outcome */}
-        <div className="gh">
+        <div className="gh rc-outcome">
           <span>Outcome</span>
           <span>
             {dec ? `${outcomeLabel(dec)}${basis ? (basis.supplier ? ` · at ${num(basis.quantity)}` : ` · ${wayLower(basis.process)} at ${num(basis.quantity)}`) : ""}` : "None recorded"}
@@ -265,18 +265,21 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
             </label>
             <label className="row2">
               <span>Route</span>
-              <select
-                aria-label="Route the outcome is about"
-                value={routeVal ?? "none"}
-                disabled={!!busy}
-                onChange={(e) => {
-                  setConfirm(null);
-                  setRoutePick(e.target.value);
-                  setWhy(null);
-                }}
-              >
-                {options.length ? options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>) : <option value="none">No price at this quantity</option>}
-              </select>
+              <span className="rc-route">
+                <span aria-hidden="true" dir="auto">{route?.label ?? "No price at this quantity"}</span>
+                <select
+                  aria-label="Route the outcome is about"
+                  value={routeVal ?? "none"}
+                  disabled={!!busy}
+                  onChange={(e) => {
+                    setConfirm(null);
+                    setRoutePick(e.target.value);
+                    setWhy(null);
+                  }}
+                >
+                  {options.length ? options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>) : <option value="none">No price at this quantity</option>}
+                </select>
+              </span>
             </label>
             <div className="seg4" role="radiogroup" aria-label="Outcome">
               {OUTCOMES.map((o) => {
