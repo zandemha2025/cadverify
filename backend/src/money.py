@@ -1,5 +1,15 @@
 """USD unit prices keep fractional cents. Each order rounds once, after multiplication."""
 from decimal import Decimal, ROUND_HALF_UP, localcontext
+from typing import TypeGuard
+
+
+def positive_price(value: object) -> TypeGuard[float]:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < float("inf")
+
+
+def price_difference(current: float, prior: float) -> float:
+    """Compare two persisted USD prices without rounding away fractional cents."""
+    return float(Decimal(str(current)) - Decimal(str(prior)))
 
 
 def line_dollars(amount: float | Decimal, quantity: int, per: int = 1) -> Decimal:

@@ -28,6 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db.models import PartContext
+from src.money import line_dollars
 from src.services.measurements import MAX_PRICE_USD, price_per_part
 
 logger = logging.getLogger("cadverify.part_context_service")
@@ -195,7 +196,7 @@ def annualized_cost(
     """
     if annual_volume is None or unit_cost is None:
         return None
-    return float(unit_cost) * annual_volume
+    return float(line_dollars(unit_cost, annual_volume))
 
 
 # ---------------------------------------------------------------------------

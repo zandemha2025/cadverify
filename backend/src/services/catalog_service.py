@@ -45,6 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.analysis.process_names import PROCESS_NAME, process_label as shared_process_label
 from src.costing.price_scope import display_decision, eligible, priced_result, scoped_estimates
 from src.db.models import Analysis, CostDecision, PartContext, PartSummary
+from src.money import positive_price, price_difference
 from src.services import part_context_service as pcsvc
 
 logger = logging.getLogger("cadverify.catalog_service")
@@ -697,9 +698,9 @@ def derive_savings(cost_result_json: dict) -> Optional[dict]:
             continue
         make_now_usd = rec_at_q.get("unit_cost_usd")
         redesigned_usd = alt_at_q.get("unit_cost_usd")
-        if make_now_usd is None or redesigned_usd is None or make_now_usd <= 0:
+        if not positive_price(make_now_usd) or not positive_price(redesigned_usd):
             continue
-        save_unit_usd = round(make_now_usd - redesigned_usd, 2)
+        save_unit_usd = price_difference(make_now_usd, redesigned_usd)
         if save_unit_usd <= 0:
             continue  # redesign not cheaper — no saving to claim
         save_pct = round(save_unit_usd / make_now_usd, 4)
@@ -712,8 +713,8 @@ def derive_savings(cost_result_json: dict) -> Optional[dict]:
             # number is always traceable to persisted engine output.
             "basis": "decision.if_redesigned",
             "qty": qty,
-            "make_now_unit_usd": round(make_now_usd, 2),
-            "redesigned_unit_usd": round(redesigned_usd, 2),
+            "make_now_unit_usd": make_now_usd,
+            "redesigned_unit_usd": redesigned_usd,
             "save_unit_usd": save_unit_usd,
             "save_pct": save_pct,
             "redesigned_process": alt_at_q.get("process"),
@@ -786,13 +787,7 @@ def recommendation_basis_at_quantity(
     usd = at_qty.get("unit_cost_usd")
     raw_process = at_qty.get("process")
     process = raw_process.strip() if isinstance(raw_process, str) else ""
-    if (
-        isinstance(usd, bool)
-        or not isinstance(usd, (int, float))
-        or usd <= 0
-        or not process
-        or at_qty.get("dfm_ready") is False
-    ):
+    if not positive_price(usd) or not process or at_qty.get("dfm_ready") is False:
         return None
 
     estimate = next(
@@ -808,7 +803,7 @@ def recommendation_basis_at_quantity(
         return None
     confidence = (estimate or {}).get("confidence") or {}
     return {
-        "usd": round(float(usd), 2),
+        "usd": usd,
         "qty": int(quantity),
         "currency": "USD",
         "process": process,
@@ -830,19 +825,15 @@ def savings_at_quantity(
     if not isinstance(alternative, dict):
         return None
     redesigned = alternative.get("unit_cost_usd")
-    if (
-        isinstance(redesigned, bool)
-        or not isinstance(redesigned, (int, float))
-        or redesigned <= 0
-    ):
+    if not positive_price(redesigned):
         return None
-    save_unit = round(basis["usd"] - float(redesigned), 2)
+    save_unit = price_difference(basis["usd"], redesigned)
     if save_unit <= 0:
         return None
     return {
         "qty": int(quantity),
         "make_now_unit_usd": basis["usd"],
-        "redesigned_unit_usd": round(float(redesigned), 2),
+        "redesigned_unit_usd": redesigned,
         "save_unit_usd": save_unit,
         "redesigned_process": alternative.get("process"),
         "basis": "decision.if_redesigned",
@@ -877,14 +868,14 @@ def annualization_at_quantity(
         }
     saving = savings_at_quantity(cost_result_json, annual_volume)
     annual_cost = pcsvc.annualized_cost(basis["usd"], annual_volume)
-    annual_saving = pcsvc.annualized_cost(
-        (saving or {}).get("save_unit_usd"), annual_volume
-    )
+    redesign_cost = pcsvc.annualized_cost((saving or {}).get("redesigned_unit_usd"), annual_volume)
+    # Savings must reconcile with the two independently rounded orders.
     return {
         "annualized_unit_cost": basis,
-        "annualized_cost_usd": round(annual_cost, 2) if annual_cost is not None else None,
+        "annualized_cost_usd": annual_cost,
         "annualized_savings_usd": (
-            round(annual_saving, 2) if annual_saving is not None else None
+            price_difference(annual_cost, redesign_cost)
+            if annual_cost is not None and redesign_cost is not None else None
         ),
         "annualized_reason": None,
     }
