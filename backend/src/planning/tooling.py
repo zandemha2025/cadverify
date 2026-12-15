@@ -99,6 +99,12 @@ def _calendar_blocked(issues):
     )
 
 
+def _shift_minutes(case, required):
+    """Work already committed can exceed the shift even before this order."""
+    needed = case["committed_min"] + required
+    return needed, max(0, needed - case["shift_min"])
+
+
 def needs_tooling_review(case, report):
     if report.get("error_each_cents") is not None and (report.get("fixture_gap") or _invoice_route(case) is None):
         return True
@@ -126,6 +132,12 @@ def needs_tooling_review(case, report):
     if report.get("pairs") and (case.get("demand") or case.get("ramp")):
         _, due = demand(case)
         if report.get("ramp") != ramp(case.get("ramp", []), report["pairs"], due):
+            return True
+    for row in report.get("options", []):
+        if type(row.get("required_min")) is not int:
+            return True
+        needed, short = _shift_minutes(case, row["required_min"])
+        if row.get("shift_needed_min") != needed or row.get("short_min") != short:
             return True
     if case.get("calendar"):
         held = _calendar_blocked(report.get("blockers", [])) or case["calendar"].get("material_ready") is None
@@ -667,6 +679,7 @@ def tooling(case: dict) -> dict:
     options = []
     for opt in case["options"]:
         mins = runtime + opt["stop_min"]
+        needed, short = _shift_minutes(case, mins)
         fee = 0 if opt.get("fee_included") else opt["fee_cents"]
         extras = [
             amount for key, amount in opt.get("charges", {}).items() if key not in opt.get("included", [])
@@ -687,7 +700,7 @@ def tooling(case: dict) -> dict:
             if life > available and cycles > available:
                 limit = {"rated": tool["rated"], "reserved": reserved, "available": available}
             life = min(life, available)
-        calendar = _option_schedule(case, starts, opt, calendar_blocked or cycles > life or mins > free)
+        calendar = _option_schedule(case, starts, opt, calendar_blocked or cycles > life or short > 0)
         if calendar is not None:
             shipping = sum(case["calendar"].get(k, 0) for k in ("packing_min", "freight_min", "receiving_min"))
             completion = max((row["available"] for row in calendar["assignments"]), default=0)
@@ -698,7 +711,7 @@ def tooling(case: dict) -> dict:
             )
         feasible = (
             not issues
-            and mins <= free
+            and not short
             and variance is not None
             and variance <= 0
             and cycles <= life
@@ -708,8 +721,8 @@ def tooling(case: dict) -> dict:
             {
                 "action": opt["action"],
                 "required_min": mins,
-                "short_min": max(0, mins - free),
-                "shift_needed_min": case["committed_min"] + mins,
+                "short_min": short,
+                "shift_needed_min": needed,
                 "fee_ceiling_cents": ceiling,
                 "total_cents": total,
                 "each_pair_cents": total / pairs if total is not None else None,

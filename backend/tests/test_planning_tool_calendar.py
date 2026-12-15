@@ -98,3 +98,33 @@ def test_one_missing_shift_minute_withholds_only_the_affected_arrival(change):
     assert repair["short_min"] == 0 and repair["plan"] == "review"
     assert repair["calendar"]["arrival_min"] == case["calendar"]["due"]
     assert not needs_tooling_review(case, corrected)
+
+
+@pytest.mark.parametrize("shift", [0, 60, 89, 90, 91, 641, 642, 720])
+def test_shift_deficit_includes_commitments_that_already_exceed_the_shift(shift):
+    inputs = sample()
+    case = inputs["tooling"]
+    case["shift_min"] = shift
+    held = run(inputs)
+    repair = held["options"][0]
+    assert held["free_min"] == max(0, shift - 90)
+    assert repair["required_min"] == 552
+    assert repair["shift_needed_min"] == 642
+    assert repair["short_min"] == max(0, 642 - shift)
+    assert not needs_tooling_review(case, held)
+    if shift < 642:
+        assert repair["calendar"]["arrival_min"] is None
+        case["shift_min"] += repair["short_min"]
+    restored = run(inputs)["options"][0]
+    assert restored["short_min"] == 0 and restored["calendar"]["arrival_min"] == 582
+
+
+def test_a_saved_shortfall_that_ignores_prior_commitments_needs_review_without_a_calendar():
+    inputs = sample()
+    case = inputs["tooling"]
+    case.pop("calendar")
+    case["shift_min"] = 60
+    report = run(inputs)
+    assert not needs_tooling_review(case, report)
+    report["options"][0]["short_min"] = 552
+    assert needs_tooling_review(case, report)
