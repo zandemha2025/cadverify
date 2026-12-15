@@ -1131,7 +1131,11 @@ asyncio.run(main())
         settleMs: 1500,
       });
       const text = await this.scanVisibleText("cost-decision-stale-detail", page);
-      assert(/Stale/i.test(text), "stale status badge was not visible");
+      const title = page.getByRole("heading", { name: "Decision governance", exact: true });
+      const badge = title.locator("..").getByText("Out of date", { exact: true });
+      assert(await badge.isVisible(), "the decision did not show its Out of date badge");
+      const approve = page.getByRole("button", { name: "Approve", exact: true });
+      assert(await approve.count() === 0, "the outdated record still offers approval");
       assert(/Re-cost before relying on this record/i.test(text), "stale re-cost warning copy was not visible");
 
       this.evidence.governanceStale = {
