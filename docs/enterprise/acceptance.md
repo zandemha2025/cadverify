@@ -4,12 +4,13 @@ Use this worksheet when a pilot owner asks to bring real files into an environme
 
 ## Start without a supplier or a budget
 
-Open the generated HTML file in a browser. It works offline. Start with a made-up program name. Leave costs **unpriced** if the buyer has supplied no figure. Choose **Local simulation** for a rehearsal and record anything you cannot verify under **Exceptions**. An unknown region, no written terms or no renewal owner are valid reasons to pause. Do not enter client drawings, secrets, free-form customer records or private signing keys.
+Open the generated HTML file in a browser. It works offline. You can start without supplier contacts or prices. Leave costs **unpriced** if the buyer has supplied no figure. Use invented names and synthetic data only for practice. Choose **Local simulation** for a rehearsal. Do not enter client drawings, secrets, free-form customer records or private signing keys.
 
 1. In **Scope**, name the proposed use and the operations to exclude. Identify who can stop it and who owns deletion. Use **Next gap** to find the next unanswered question.
-2. In **Evidence**, choose the source and enter only a redacted filename, such as `retention-review.pdf`. The page reads no attachment. A complete row says **Awaiting file check**.
-3. In **Exceptions**, list what is missing and who can resolve it. Under **Handoff**, use **Print open items** for the meeting.
-4. Use **Save editable copy** before closing the tab. Reopen the downloaded HTML to continue. Use **Export draft JSON** for the preparation step. Both files contain the answers. Store them privately, outside the source repository. Delete unused downloads according to your retention policy.
+2. In **Evidence**, expand a row to see who might have the record and what to request. For example, **S08** suggests asking the buyer’s procurement lead for a redacted review showing what a supplier could open before and after revocation.
+3. Leave the row open if you cannot verify the source. When you have the record, select its source and fill in the details. Enter only a redacted filename, such as `retention-review.pdf`. The page reads no attachment. A complete row says **Awaiting file check**. Simulations and plans stay open.
+4. In **Exceptions**, list what is missing and who can resolve it. Under **Handoff**, use **Print open items** for the meeting.
+5. Use **Save editable copy** before closing the tab. Reopen the downloaded HTML to continue. Use **Export draft JSON** for the preparation step. The suggestions stay in the worksheet and never become draft answers or printed open items. Store both files privately, outside the source repository. Delete unused downloads according to your retention policy.
 
 This is a useful stopping point if no one can supply the evidence. Rehearse with synthetic inputs and keep customer connections off. No paid sandbox is needed.
 
@@ -60,11 +61,16 @@ Any failure keeps the request on hold. Check `request:tenant` against the buyer'
 
 ## Reproduce the checks
 
-Run the Python tests and the browser exercise with Chromium installed for the frontend. The browser exercise uses a new directory and synthetic answers. It checks file reopening, Unicode, invalid and expired dates, incomplete evidence, printed open items, narrow screens, native 200% zoom and zero outbound requests from the offline page.
+Run the Python tests from the repository root.
 
 ```sh
 "$python" -m unittest discover -s scripts/enterprise -p 'test_acceptance.py'
 "$python" -m unittest discover -s scripts/enterprise -p 'test_release_policy.py'
+```
+
+Run the browser exercise on a disposable GitHub runner with Chromium installed for the frontend. It uses a new directory and synthetic answers. Check the supplier request at 320, 390 and 1280 pixels. The exercise verifies that all 19 suggestions survive reopening the editable copy and resuming the exported draft. It also checks Unicode, invalid and expired dates, printed open items, native 200% zoom and zero outbound requests.
+
+```sh
 PYTHON="$python" node scripts/enterprise/acceptance-browser.mjs "$private/browser"
 ```
 

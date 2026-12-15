@@ -20,6 +20,10 @@ The automatic browser loop covers sharing and supplier quotes. HTTP tests cover 
 * In `test_admin_org_rbac.py`, have the platform administrator change a disposable analyst to viewer. Check that only this account’s session version increases and a repeat changes nothing. In `test_audit.py`, fail the audit write and confirm no commit.
 * In `backend/tests/test_identity_lifecycle_pg.py`, use the simulated identity provider and select **Sign out other browsers**. The replacement session must still meet the organization’s sign-in policy. Both prior sessions must fail. Race a revocation against rotation. Check that rotation cannot refresh the time of a local recovery code. This exercise cannot verify the customer’s identity provider.
 
+## Prepare a private review
+
+Run the [customer worksheet](../../../../docs/enterprise/acceptance.md) with `scripts/enterprise/acceptance-browser.mjs` in the hosted release job. Open the evidence register. Compare `customer-review/guidance-*.png` at phone and desktop widths with `customer-review/results.json`. All 19 entries should tell the reader who could provide a record and what to request. Leave missing answers open. Check that saving and reopening preserves the answers and the hold. Keep filled worksheets and files out of the uploaded evidence.
+
 ## Plan with incomplete records
 
 Use [planning evidence](../../../../docs/enterprise/planning-evidence.md) and the hosted planning and footwear journeys.

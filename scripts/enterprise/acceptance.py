@@ -64,6 +64,27 @@ PROOFS = {
     "dependency_inventory": "Dependency inventory for this release",
     "assessment_disposition": "Disposition of required assessments",
 }
+GUIDANCE = {
+    "S01": "Ask your platform lead for a map of every copy, including backups, with its provider, region and retention period.",
+    "S02": "Ask the buyer’s program lead for approved roles, actions and expiry dates by facility and part revision.",
+    "S03": "Ask the buyer’s identity administrator for a redacted log showing when a suspension blocked sessions and API keys.",
+    "S04": "Ask your hosting provider for processing locations, key owners and the results of key rotation and restore tests.",
+    "S05": "Ask the buyer’s data owner for the retention schedule, hold authority and exit checklist covering all copies.",
+    "S06": "Ask your security lead for redacted audit events and matching delivery receipts from the buyer’s monitoring system.",
+    "S07": "Ask your platform team for CAD worker isolation test results and a list of external services that received data.",
+    "S08": "Ask the buyer’s procurement lead for a redacted review showing what a supplier could open before and after revocation.",
+    "S09": "Ask operations for two restore reports showing recovery time and data loss across records, files and keys.",
+    "S10": "Ask the incident lead for a reviewed response timeline with notification deadlines, recipients and decision owners.",
+    "S11": "Ask the release lead for 30 days of service checks and a rollback report showing when processing recovered.",
+    "software_agreement": "Ask the buyer’s contract manager for the signed software agreement covering this use.",
+    "data_processing_terms": "Ask the buyer’s privacy lead for agreed terms covering data types, purposes, locations and deletion.",
+    "subprocessors": "Ask the buyer’s privacy lead for the approved list of subprocessors, their tasks and processing locations.",
+    "no_unauthorized_reuse": "Ask the contract owner for the agreed clause restricting reuse of drawings, derived data and results.",
+    "image_digests": "Ask the deployment lead for the image digests running in the target environment for this release.",
+    "build_provenance": "Ask the build team for the signed record linking the builder’s identity, this commit and the image digests.",
+    "dependency_inventory": "Ask the release lead for a list of components and exact versions shipped in this release.",
+    "assessment_disposition": "Ask the buyer’s security team for the independent assessment results or a written decision that none applies.",
+}
 FIELDS = (policy.EVIDENCE_FIELDS - {"digest"}) | {"file"}
 SOURCES = ("", "measured", "provider", "simulation", "planned")
 
@@ -109,6 +130,7 @@ def worksheet(draft, output):
             "draft": draft,
             "questions": QUESTIONS,
             "proofs": PROOFS,
+            "guidance": GUIDANCE,
             "sources": SOURCES,
             "unknown": policy.UNSPECIFIED,
         },

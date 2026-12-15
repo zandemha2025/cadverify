@@ -78,6 +78,8 @@ function evidencePanel() {
     if (/^S\d\d$/.test(key)) node(summary, "b", key + " / ");
     summary.append(document.createTextNode(label));
     const state = node(summary, "span");
+    const request = node(item, "p", data.guidance[key], "request");
+    request.id = "request-" + key;
     const row = node(item, "div", "", "grid");
     const claim = draft.evidence[key];
     const refs = {
@@ -91,6 +93,7 @@ function evidencePanel() {
       renew: edit(row, claim, "renew", "Renew by", { hint: sample }),
       limitations: edit(row, claim, "limitations", "What does this evidence leave out?", { long: true }),
     };
+    refs.kind.setAttribute("aria-describedby", request.id);
     facts.set(key, { item, state, refs });
   }
 }

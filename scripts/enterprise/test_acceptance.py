@@ -1,5 +1,6 @@
 """Drive the buyer handoff through a real file set and three temporary signers."""
 
+import html
 import json
 import os
 import subprocess
@@ -87,6 +88,22 @@ class IntakeTests(unittest.TestCase):
             self.assertNotIn("<strong>Review</strong>", output.read_text())
             self.assertEqual(os.stat(output).st_mode & 0o077, 0)
             self.run_cli(acceptance, "worksheet", output, expect=1)
+
+    def test_each_evidence_request_stays_separate_from_new_and_resumed_answers(self):
+        for name, draft in [("new", acceptance.blank()), ("resumed", self.draft)]:
+            with self.subTest(name=name):
+                output = self.base / f"{name}.html"
+                args = [] if name == "new" else ["--resume", self.save("draft", draft)]
+                self.assertEqual(self.run_cli(acceptance, "worksheet", output, *args)["decision"], "hold")
+                raw = output.read_text().split('<template id="form-data">')[1].split("</template>")[0]
+                data = json.loads(html.unescape(raw))
+                self.assertEqual(data["draft"], draft)
+                requests = data.get("guidance", {})
+                self.assertEqual(set(requests), set(policy.REQUIRED))
+                self.assertEqual(len(set(requests.values())), len(policy.REQUIRED))
+                for key, request in requests.items():
+                    self.assertRegex(request, r"^Ask .+ for .+\.$", key)
+                    self.assertNotIn(request, json.dumps(draft, ensure_ascii=False))
 
     def test_generate_sign_and_reassess_against_independent_request(self):
         self.assertEqual(self.prepare()["pending"], list(policy.ROLES))
@@ -195,7 +212,7 @@ class IntakeTests(unittest.TestCase):
             self.assertIn("scope:" + name, report["issues"])
 
     def test_only_declared_draft_data_is_accepted(self):
-        for key in ("trust", "signatures", "decisions"):
+        for key in ("trust", "signatures", "decisions", "guidance"):
             self.draft[key] = {"fake": True}
             self.assertEqual(self.prepare(1)["issues"], ["invalid_draft"])
             del self.draft[key]

@@ -88,6 +88,48 @@ try {
   await starts.fill("");
   await ends.fill("");
   await step("Evidence").click();
+  const requests = await page.locator("#register .request").allTextContents();
+  const checkGuidance = async (tab, mode, frame) => {
+    const rows = tab.locator("#register details");
+    const supplier = rows.filter({ hasText: "Named supplier access and revocation" });
+    const summary = supplier.locator("summary");
+    try {
+      rec(
+        mode + " allows missing sources and reserves synthetic data for practice",
+        await tab.getByText(/Leave a row open if you have no source\. Synthetic data is for practice only/).isVisible(),
+      );
+      const descriptions = await rows.evaluateAll((items) =>
+        items.map((item) => {
+          const hint = item.querySelector(".request");
+          return hint?.id && item.querySelector("select").getAttribute("aria-describedby") === hint.id && hint.textContent;
+        }),
+      );
+      rec(
+        mode + " links every source field to its original request",
+        descriptions.length === 19 &&
+          new Set(descriptions).size === 19 &&
+          descriptions.every((text, i) => text && text === requests[i]),
+      );
+      await summary.click();
+      await summary.evaluate(el => el.scrollIntoView({ block: "start" }));
+      const request = supplier.getByText(/Ask the buyer’s procurement lead .*before and after revocation/);
+      rec(
+        mode + " explains supplier access without filling in an answer",
+        (await request.isVisible()) &&
+          (await summary.getByText("Open", { exact: true }).isVisible()) &&
+          (await supplier.locator("select,input,textarea").evaluateAll((fields) =>
+            fields.length === 7 && fields.every((field) => !field.value),
+          )),
+      );
+      await fit(tab, mode + " guidance");
+      if (frame) await shot(tab, "guidance-" + frame);
+      await summary.click();
+    } catch (error) {
+      await shot(tab, "guidance-failure").catch(() => {});
+      throw error;
+    }
+  };
+  await checkGuidance(page, "New worksheet", "1280");
   const card = page.locator("details").first();
   await card.locator("summary").click();
   await card.getByLabel("Source").selectOption("simulation");
@@ -128,6 +170,8 @@ try {
     (await tenant.inputValue()) === prospect && (await status()).endsWith("1 open exception"),
   );
   await tenant.fill("Updated privately");
+  await step("Evidence").click();
+  await checkGuidance(page, "Editable copy");
   await step("Handoff").click();
   rec(
     "Reopened copy preserves markup as text",
@@ -136,6 +180,13 @@ try {
   const [download] = await Promise.all([page.waitForEvent("download"), button("Export draft JSON").click()]);
   await download.saveAs(file("draft.json"));
   const draft = JSON.parse(readFileSync(file("draft.json")));
+  const handoff = await page.locator("#open").textContent();
+  const exported = JSON.stringify(draft);
+  rec(
+    "Suggestions stay out of the draft and the list of open items",
+    requests.every((text) => !exported.includes(text) && !handoff.includes(text)) &&
+      Object.values(draft.evidence.S08).every((value) => value === ""),
+  );
   rec(
     "Private export has no signer or key fields",
     Object.keys(draft).sort().join(",") === "evidence,exceptions,format,scope",
@@ -156,6 +207,8 @@ try {
     "A fresh browser view restores all open items",
     (await tenant.inputValue()) === "Updated privately" && (await status()).endsWith("1 open exception"),
   );
+  await step("Evidence").click();
+  await checkGuidance(page, "Resumed draft");
   await step("Handoff").click();
   const list = page.locator("#open");
   rec("Every unresolved decision appears once", (await list.locator("li").count()) === 45);
@@ -183,7 +236,10 @@ try {
     await page.setViewportSize({ width, height: 740 });
     for (const name of ["Scope", "Evidence", "Exceptions", "Handoff"]) {
       await step(name).click();
-      if (name === "Evidence") await card.locator("summary").click();
+      if (name === "Evidence") {
+        await checkGuidance(page, width + "px", width);
+        if (!(await card.getByLabel("Source").isVisible())) await card.locator("summary").click();
+      }
       await fit(page, width + " " + name);
       await page.evaluate(() => scrollTo(0, 0));
       if (width === 320) await shot(page, name.toLowerCase() + "-320");
@@ -213,6 +269,8 @@ try {
     } finally {
       await session.detach();
     }
+    await tab.getByRole("navigation").getByRole("button", { name: /Evidence/ }).click();
+    await checkGuidance(tab, "200% zoom");
   } finally {
     await profile.close();
   }

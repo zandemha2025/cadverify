@@ -666,6 +666,7 @@ jobs:
             ${{ runner.temp }}/decision-trial/checks.json
             ${{ runner.temp }}/decision-trial/frames/*.png
             ${{ runner.temp }}/customer-review/results.json
+            ${{ runner.temp }}/customer-review/guidance-*.png
             ${{ runner.temp }}/decision-proof/status.json
             ${{ runner.temp }}/decision-proof/*/results.json
             ${{ runner.temp }}/decision-proof/homepage/*.png
