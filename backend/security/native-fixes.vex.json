@@ -2,8 +2,8 @@
   "@context": "https://openvex.dev/ns/v0.2.0",
   "@id": "https://github.com/zandemha2025/cadverify/blob/main/backend/security/native-fixes.vex.json",
   "author": "ScaleCad",
-  "timestamp": "2026-12-11T21:37:00Z",
-  "version": 7,
+  "timestamp": "2026-12-15T21:42:00Z",
+  "version": 8,
   "statements": [
     {
       "vulnerability": {
@@ -132,6 +132,19 @@
       ],
       "status": "fixed",
       "status_notes": "The native package build applies the upstream libexpat fix accaab524822d6191bc2ddbeeb7f01e0a56c37fc with a pinned SHA-256 digest and zero patch fuzz. Debian tracker: https://security-tracker.debian.org/tracker/CVE-2026-137992."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-91094"
+      },
+      "products": [
+        {
+          "@id": "pkg:deb/debian/dpkg@1.22.22"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "status_notes": "Debian ships dpkg-source in dpkg-dev and its quilt modules in libdpkg-perl. The runtime contains only the dpkg binary package. The final build step rejects either development package, dpkg-source or its source modules. The native build stage uses both development packages at 1.23.12 before unpacking Debian sources. https://security-tracker.debian.org/tracker/CVE-2026-91094"
     }
   ]
 }
