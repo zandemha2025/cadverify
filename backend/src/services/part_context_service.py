@@ -205,17 +205,17 @@ def annualized_cost(
 
 
 async def get_context(
-    session: AsyncSession, org_id: str, mesh_hash: str
+    session: AsyncSession, org_id: str, mesh_hash: str, *, for_edit: bool = False
 ) -> Optional[PartContext]:
-    """The single declared context for a part in an org, or ``None``."""
-    return (
-        await session.execute(
-            select(PartContext).where(
-                PartContext.org_id == org_id,
-                PartContext.mesh_hash == mesh_hash,
-            )
-        )
-    ).scalars().first()
+    """For a read followed by an edit, also protect a context that doesn't exist yet."""
+    query = select(PartContext).where(PartContext.org_id == org_id, PartContext.mesh_hash == mesh_hash)
+    if for_edit:
+        from src.services.usage_access import lock_key
+
+        await lock_key(session, "mesh", org_id, mesh_hash.lower())
+        # A long-running catalog worker can already hold the version from before the lock.
+        query = query.execution_options(populate_existing=True)
+    return (await session.execute(query)).scalars().first()
 
 
 async def buy_prices_for(session: AsyncSession, org_id: str, part_keys: Iterable[str]) -> dict[str, dict]:

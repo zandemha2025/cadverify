@@ -97,6 +97,67 @@ async def test_run_stays_bound_to_original_decision_and_outcome(records):
             assert [r["code"] for r in report["decisions"]] == ["inhouse"]
 
 
+@pytest.mark.parametrize("cached", [False, True])
+async def test_catalog_import_keeps_the_buyers_newer_price_and_yearly_quantity(records, monkeypatch, cached):
+    from src.jobs.batch_tasks import _declare_list_facts
+    from src.services import part_context_service as pcs, usage_access
+    from tests.test_rfq_supplier_copy_pg import PLATE
+
+    _, w = records
+    org, part = w["org"], w["mesh"]
+    lock = usage_access.lock_key
+    edited = False
+    async with get_session_factory()() as worker:
+        if cached:
+            # Retain an ORM reference from an earlier transaction in this batch.
+            old = await pcs.upsert_context(worker, org, part, {"buy_price": pcs.normalize_buy_price(
+                {"usd_each": 0.02}, source="parts_list")})
+            await worker.commit()
+            assert old.annual_volume is None
+
+        async def buyer_first(session, *key):
+            nonlocal edited
+            if session is worker and not edited:
+                async with get_session_factory()() as buyer, buyer.begin():
+                    await pcs.upsert_context(buyer, org, part, {"annual_volume": 25, "buy_price": {"usd_each": 0.004}})
+                edited = True
+            await lock(session, *key)
+
+        monkeypatch.setattr(usage_access, "lock_key", buyer_first)
+        await _declare_list_facts(worker, org, w["user"], w["run"], PLATE,
+                                  {"current_price_usd": 0.05, "quantity": 100})
+        assert edited
+        if cached:
+            assert old.annual_volume == 25
+
+    async with get_session_factory()() as db:
+        row = await pcs.get_context(db, org, part)
+        assert row.annual_volume == 25
+        assert row.buy_price["usd_each"] == 0.004 and row.buy_price["source"] == "you"
+
+
+async def test_catalog_spec_review_compares_the_last_committed_finish(records):
+    from src.jobs.batch_tasks import _declare_list_specs
+    from src.services import part_context_service as pcs
+    from tests.test_rfq_supplier_copy_pg import PLATE
+
+    _, w = records
+    org, part = w["org"], w["mesh"]
+    finish = {"finishes": ["anodize_ii"]}
+    async with get_session_factory()() as worker:
+        old = await pcs.upsert_context(worker, org, part, {"part_specs": finish})
+        await worker.commit()
+        async with get_session_factory()() as buyer, buyer.begin():
+            await pcs.upsert_context(buyer, org, part, {"part_specs": {"finishes": ["anodize_iii"]}})
+        assert old.part_specs == finish
+        await _declare_list_specs(worker, org, w["user"], PLATE, finish)
+
+    async with get_session_factory()() as db:
+        assert (await pcs.get_context(db, org, part)).part_specs == finish
+        decision = (await db.scalars(select(CostDecision).filter_by(ulid=w["rechecked"]))).one()
+        assert decision.stale_reason == "part_specs_changed"
+
+
 async def test_board_and_split_file_read_the_signed_supplier_price(records):
     from src.services import catalog_run_service as catalog
 

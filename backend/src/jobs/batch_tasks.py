@@ -1972,7 +1972,8 @@ async def _declare_list_specs(session, org_id: str, user_id: int, file_bytes: by
     mesh_hash = compute_mesh_hash(file_bytes)
     try:
         async with session.begin_nested():
-            before = copy.deepcopy(pcs.engine_inputs(await pcs.get_context(session, org_id, mesh_hash)))
+            current = await pcs.get_context(session, org_id, mesh_hash, for_edit=True)
+            before = copy.deepcopy(pcs.engine_inputs(current))
             row = await pcs.upsert_context(session, org_id, mesh_hash, {"part_specs": specs}, created_by=user_id)
             for reason in pcs.changed_input_reasons(before, pcs.engine_inputs(row))[:1]:
                 await cost_decision_service.mark_part_decisions_stale(session, org_id, mesh_hash, reason=reason)
@@ -2012,7 +2013,7 @@ async def _declare_list_facts(session, org_id: str, user_id: int, batch_ulid: st
     mesh_hash = compute_mesh_hash(file_bytes)
     try:
         async with session.begin_nested():
-            row = await pcs.get_context(session, org_id, mesh_hash)
+            row = await pcs.get_context(session, org_id, mesh_hash, for_edit=True)
             fields: dict = {}
             stored = getattr(row, "buy_price", None) if row is not None else None
             if price and not (isinstance(stored, dict) and stored.get("source") == "you"):
