@@ -97,3 +97,9 @@ test("a viewer's refused save reads as the viewer line, never a status code (it-
   assert.equal(viewerRefusal(403, { code: "plan_limit", message: "Upgrade" }, "x"), null);
   assert.equal(viewerRefusal(500, null, "x"), null);
 });
+
+test("a fractional-cent change is visible on a recheck of the same route", () => {
+  const report = (price: number) => cost({ "250": { process: "fdm", material: "PLA", unit_cost_usd: price } });
+  assert.ok(recheckSummary(report(0.004), report(0.0049), 250, null).includes("$0.004 → $0.0049 each"));
+  assert.ok(recheckSummary(report(0.004), report(0.004), 250, null).includes("unchanged at $0.004 each"));
+});

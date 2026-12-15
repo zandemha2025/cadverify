@@ -37,3 +37,13 @@ test("missing, negative, inverted and nonfinite bounds do not form a usable rang
   }
   assert(usableInterval({ low_usd: 0, high_usd: 1 }));
 });
+
+test("fractional ranges cannot hide a different centre or an asymmetric low", () => {
+  const band = { low_usd: 0.0024, point_usd: 0.004, high_usd: 0.0056, half_width_pct: 40 };
+  assert.equal(symmetricPercent(band, 0.004), 40);
+  assert.equal(symmetricPercent({ ...band, low_usd: 0.0023 }, 0.004), null);
+  assert.equal(symmetricPercent({ ...band, point_usd: 0.006 }, 0.004), null);
+  const tiny = { low_usd: 0.00006, point_usd: 0.0001, high_usd: 0.00014, half_width_pct: 40 };
+  assert.equal(symmetricPercent(tiny, 0.0001), 40);
+  assert.equal(symmetricPercent({ ...tiny, high_usd: 0.00013 }, 0.0001), null);
+});

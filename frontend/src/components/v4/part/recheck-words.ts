@@ -61,7 +61,7 @@ export function recheckSummary(before: CostReport | null, after: CostReport, q: 
     if (!was) line = `at ${qtyWord(at)}: ScaleCAD's pick ${name}, ${money(now.unit_cost_usd)} each`;
     else if (was.process === now.process && !!was.in_house === !!now.in_house) {
       line =
-        Math.abs(was.unit_cost_usd - now.unit_cost_usd) < 0.005
+        was.unit_cost_usd === now.unit_cost_usd
           ? `at ${qtyWord(at)}: ScaleCAD's pick ${name}, unchanged at ${money(now.unit_cost_usd)} each`
           : `at ${qtyWord(at)}: ScaleCAD's pick ${name}, ${money(was.unit_cost_usd)} → ${money(now.unit_cost_usd)} each`;
     } else {

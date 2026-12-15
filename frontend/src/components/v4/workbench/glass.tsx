@@ -308,8 +308,8 @@ export function GlassTab({ part, qty }: TabProps) {
                 {` · ${basis}`}
               </span>
             ) : null}
-            <span className={cx("src", delta != null && Math.abs(delta) >= 0.005 ? "s-yours" : "s-typ")}>
-              {delta == null ? (ovKeys.length ? "No matching baseline" : "ScaleCAD’s estimate") : Math.abs(delta) < 0.005 ? "Same as without overrides" : `${delta > 0 ? "+" : "−"}${money(Math.abs(delta))} vs without overrides`}
+            <span className={cx("src", delta != null && delta !== 0 ? "s-yours" : "s-typ")}>
+              {delta == null ? (ovKeys.length ? "No matching baseline" : "ScaleCAD’s estimate") : delta === 0 ? "Same as without overrides" : `${delta > 0 ? "+" : "−"}${money(Math.abs(delta))} vs without overrides`}
             </span>
           </div>
           <div className="gh">
@@ -371,7 +371,7 @@ export function GlassTab({ part, qty }: TabProps) {
             <section className="panel" aria-labelledby="gb-sum">
               <div className="ph">
                 <h2 id="gb-sum">Sum check</h2>
-                <span>Lines add up to the unit cost</span>
+                <span>{sum.coherent ? "Lines add up to the unit cost" : "Check the unit price"}</span>
               </div>
               <div className="sig">
                 {lines.map((l) => (
@@ -383,7 +383,7 @@ export function GlassTab({ part, qty }: TabProps) {
                 <span className="t">Sum of the lines</span>
                 <b className={cx("t num", sum.coherent ? "okt" : "bdt")}>
                   {money(sum.sum)}
-                  {sum.coherent ? " = unit cost ✓" : ` ≠ ${unit}`}
+                  {sum.coherent ? " = unit cost ✓" : sum.sum === exact.unit_cost_usd ? " · check the source amounts" : ` ≠ ${unit}`}
                 </b>
               </div>
               {sum.note ? <p style={{ margin: "0 16px 14px", color: "var(--ink3)", fontSize: 12.5 }}>{sum.note}</p> : null}
