@@ -15,6 +15,15 @@ For each worst-case width, the browser enters nonnumeric text, attempts to send 
 ## Signed-in browser
 Run `scripts/enterprise/progress-browser.mjs` with a disposable database. On the saved tube, Chromium denies clipboard access. The toolbar must offer a selectable link and explain how to copy it. Closing the dialog must leave no copy confirmation. Decision → Share a link must warn before replacing the active link. Cancel, switch it off and check the saved status.
 
+## Changing a shared decision
+
+Use a disposable hosted database. Keep link addresses out of screenshots. Compare the same record ID before and after each change.
+
+1. Run `backend/tests/test_supplier_links_pg.py`. In `test_review_replies_match_the_record_and_the_suppliers_access`, a rejected edit and an identical retry leave the original link open. A note edit, withdrawal, approval or reopening closes its stamped link. Require the page, CAD and quote submission to return the same end time. Signing again must leave that link closed and the second record available.
+2. In `scripts/enterprise/commercial-browser.mjs`, share the 50-part decision with CAD and prices off. Edit the note, reopen the decision and withdraw the outcome, each with a fresh link. Before reload, require the count to drop and the URL and copy controls to disappear. Compare the response with both the saved record and the list.
+3. In Workbench, save a scenario, find the same shared record through search and reopen approval. Go Back. Share must offer creation. History must show Private and Unreviewed while retaining the scenario in the original tab.
+4. In `scripts/e2e/p7-role-failure-journey-runner.mjs`, reopen the shared Classic record. Require the dialog, Shared marker and copy action to disappear. Compare the response and the saved record before refreshing.
+
 ## A saved check becomes a draft package
 In the hosted website journey, `frontend/scripts/first-worker.mjs` opens Decision on the worker's saved price. Build a draft at 320 pixels with the default choices. At 1440 pixels request CAD for that record and build another draft. Check the request and receipt against the package, including the record ID. The CAD box resets after creation. The estimate stays private. Neither action starts a download or contacts a supplier. A direct attempt to fetch the draft ZIP must return 409.
 

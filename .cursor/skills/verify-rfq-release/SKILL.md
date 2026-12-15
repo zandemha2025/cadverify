@@ -33,17 +33,17 @@ done
 
 ## Source map and limits
 
-Last reviewed source is `b3b6466c8abf0f67e94be62076943848da2cec99`. Use maintain-formal-verification-skill before advancing this revision. Review the callers, grants and projections as well as the final download checks.
+Last reviewed source is `0d98fa0fec533f0fbce61c154f7e1f5ccdf9bf31`. Use maintain-formal-verification-skill before advancing this revision. Review the callers, grants and projections as well as the final download checks.
 
 ```sh
-git diff b3b6466c8abf0f67e94be62076943848da2cec99 -- \
-  backend/src/api/{rfq_packages,supplier_evidence,tenant_controls,usages}.py \
+git diff 0d98fa0fec533f0fbce61c154f7e1f5ccdf9bf31 -- \
+  backend/src/api/{cost_decisions,rfq_packages,supplier_evidence,tenant_controls,usages}.py \
   backend/src/imports/{contracts,parse,practice,samples,service,quality,reconcile}.py backend/src/config/production.py \
   backend/src/costing/{price_scope,route_scope}.py \
   backend/src/services/{supplier_inbox,supplier_links,rfq_package_service,share_links,share_service,quote_back}.py \
   backend/src/services/{release_programs,tenant_controls,part_context_service,part_signature_service}.py \
   backend/src/services/{cost_decision_service,signoff_service}.py \
-  scripts/enterprise/{Release.tla,Release.cfg,release-view.mjs,prove.sh,chart-release.sh,verify.sh,check_release_guard.py} \
+  scripts/enterprise/{Release.tla,Release.cfg,release-view.mjs,NamedRelease.tla,NamedRelease.cfg,named-view.mjs,ReleaseAuthority.tla,ReleaseAuthority.cfg,authority-view.mjs,prove.sh,chart-release.sh,verify.sh,check_release_guard.py} \
   backend/src/services/{usage_access,usage_service,usage_reviews,quality}.py backend/src/jobs/release_tasks.py
 ```
 
@@ -58,6 +58,8 @@ git diff b3b6466c8abf0f67e94be62076943848da2cec99 -- \
 | Share, Revoke, ReadLink | `supplier_links.create_package_link`, `revoke_package_link` and `_public_package` gate detail, ZIP and CAD. |
 | Protect, RollBack | `tenant_controls.change` and `release_programs.retire_links` close affected IDs. Removing rules leaves those IDs closed. |
 | StartArchive, FinishArchive, WithholdArchive | `api.rfq_packages.download_rfq_package` repeats ownership and review checks after rendering. |
+
+Before a build, the review forms send the decision and approval timestamps through `api.cost_decisions`. After locking the inputs, `cost_decision_service._require_same_review` rejects a different pair with 409. Older callers can omit that pair. The model starts at the frozen build and makes no claim about concurrent edits in those forms.
 
 The terms check is one Boolean. Verify lot arithmetic separately in `test_supplier_decision_basis.py`. Equivalent units from the same source leave the original signed lot intact. Compare internal and supplier copies in `test_cost_pdf_unicode.py`. Exercise a price change during buyer and public archive generation in `test_rfq_release_pg.py`.
 
@@ -76,11 +78,11 @@ The terms check is one Boolean. Verify lot arithmetic separately in `test_suppli
 
 ### ReleaseAuthority
 
-`IndependentAndCurrent` covers a strict independent issuer, one previous editor, three candidate reviewers and three seats on one decision. A run starts with one eligible or excluded estimate. A complete chain can lose one condition. If the inspection reviewer loses access, the same person may receive a new assignment in a second step. A new chain starts another run.
+`IndependentAndCurrent` covers a strict independent issuer, one previous editor, three candidate reviewers and three seats on one decision. A run starts with one eligible or excluded route. Zero matches or multiple matches count as excluded. A complete chain can lose one condition. If the inspection reviewer loses access, the same person may receive a new assignment in a second step. A new chain starts another run.
 
 | Step | Implementation |
 | --- | --- |
-| Init | `costing.price_scope.scoped_estimates` carries exclusions across copies of one selection. `usage_reviews._route_hold` checks that exactly one eligible, priced estimate covers the process and quantity. Three recorded reviews do not clear an excluded route. |
+| Init | `costing.price_scope.scoped_estimates` carries exclusions across copies of one selection. `usage_reviews._route_hold` checks that exactly one eligible, priced estimate covers the process and quantity. Reviewers can still sign the current snapshot. Three reviews cannot clear the hold. |
 | Approve | `usage_reviews.review` excludes contributors and enforces distinct actors. `_live_reviewers` and `_evaluate` match the grant to the actor, seat and usage. |
 | Change | `ReviewForm` sends the displayed assignment and review ID. `usages.Review` validates the pair. `usage_reviews.review` compares both values with the current seat before recording a change. |
 | Lapse | `_evaluate` checks revision, expiry, authority and policy. `quality.release_assessments` and `_quality_hold` compare the live lot and signed evidence. |
@@ -88,6 +90,8 @@ The terms check is one Boolean. Verify lot arithmetic separately in `test_suppli
 | Lapse, Regrant | `services.quality._imports_held` compares the signed row, parent revision and grant IDs with current records. A new assignment for the same reviewer cannot revive the old review. |
 | LeaveSandbox | `imports.practice.is_example` identifies marked examples and the old `local-YYYY-MM-DD` cursor. `quality._evidence` reads both the active file and the original inspection event. `_inspection` and `_describe` hold the lot when local practice is disabled. The same three signatures then fail `usage_reviews.require_release`. |
 | Release, Held | `require_release` rechecks the chain and the issuer's independence. `jobs.release_tasks` alerts the owner separately. |
+
+A replacement decision or expired approval can leave a historical price on the screen. Only `usage_reviews.history` passes archived revisions to `_verified_requirements`. Neither a new review nor `require_release` can use the historical price. The model covers loss of authority through Lapse. Run [the price tests](../../../backend/tests/test_usage_price_scope.py) for revision lookup, historical display and recalculation.
 
 The Change step models the current browser form after three approvals. The service also accepts legacy requests without either ID for a first review, a first withdrawal by its original reviewer, or a new review after expiry or withdrawal under the same assignment. The model makes no claim about those requests. Exercise them in [the signed review test](../../../backend/tests/test_usages_pg.py).
 
@@ -124,6 +128,10 @@ In an isolated archive disable one guard at a time. Require the indicated test t
 | CheckBinding | Three approvals, revoke, reassign, release | Ignore grant equality in `_imports_held`. The same service test must detect the reissued assignment, and the regranted PostgreSQL case must refuse the old package. |
 
 As a separate HTTP control, omit the last `_public_package` call in `package_zip`. `test_expiry_during_public_file_preparation_never_returns_bytes[package]` must catch the 200 response.
+
+## Single records outside the model
+
+`supplier_links.review_matches` compares the saved link stamp with its decision. Older links can lack a stamp. `api.cost_decisions._review_patch` returns the saved link state after a change. Exercise the recipient, the buyer and a second unaffected record in [test_supplier_links_pg.py](../../../backend/tests/test_supplier_links_pg.py). Check the [signed browser journeys](../verify-scalecad/features/share.md#changing-a-shared-decision) separately from package links.
 
 ## File checks outside the model
 
