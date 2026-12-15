@@ -161,9 +161,8 @@ def machine_hours(rows: list[dict]) -> list[dict]:
 async def _rows_for_all_parts(session: AsyncSession, org_id: str) -> tuple[list[dict], dict[str, dict]]:
     """Every part's row from its newest record, at its yearly quantity when the record priced it (else
     the quantity its page opens at), with what you pay today and the outcome recorded on it."""
-    from src.db.models import CostDecision, PartContext
+    from src.db.models import PartContext
     from src.services.catalog_run_service import _org_machines, derive_part_row
-    from src.services.cost_decision_service import current_price_clause
     from src.services.machine_load_service import load_quantity
 
     records = await acc.latest_records(session, org_id)
@@ -171,12 +170,6 @@ async def _rows_for_all_parts(session: AsyncSession, org_id: str) -> tuple[list[
     facts = {k: (v, p) for k, v, p in (await session.execute(
         select(PartContext.mesh_hash, PartContext.annual_volume, PartContext.buy_price)
         .where(PartContext.org_id == org_id))).all()}
-    outcomes = {k: v for k, v in (await session.execute(
-        select(CostDecision.mesh_hash, CostDecision.user_disposition)
-        .where(CostDecision.org_id == org_id, CostDecision.user_disposition.isnot(None), current_price_clause())
-        .distinct(CostDecision.mesh_hash)
-        .order_by(CostDecision.mesh_hash, CostDecision.disposition_updated_at.desc().nulls_last(),
-                  CostDecision.created_at.desc()))).all()}
     rows = []
     for key, rec in records.items():
         yearly, price = facts.get(key, (None, None))
@@ -194,7 +187,7 @@ async def _rows_for_all_parts(session: AsyncSession, org_id: str) -> tuple[list[
             default_quantity=qty,
             buy_price=price if isinstance(price, dict) else None,
         )
-        row["outcome"] = outcomes.get(key)
+        row["outcome"] = rec.get("user_disposition")
         rows.append(row)
     rows.sort(key=lambda r: (r.get("filename") or "").lower())
     return rows, records

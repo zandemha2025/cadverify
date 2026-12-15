@@ -183,3 +183,30 @@ def test_pilot_totals_stay_on_hold_when_one_file_has_two_different_records(monke
     session = Mock(scalar=AsyncMock(return_value=object()), execute=AsyncMock(return_value=prices))
     _, _, scope, held = asyncio.run(pr.selected_run(session, "shop", "trial"))
     assert held and not scope.records
+
+
+def test_all_parts_never_inherits_an_outcome_from_an_earlier_check(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock, Mock
+
+    from src.services import catalog_run_service as catalog
+
+    from tests.test_catalog_run_service import MACHINES, _in_house_decision, _opt
+
+    result = _in_house_decision(_opt(0.0149, 0.012, 5.13), qty=100)["result_json"]
+    records = {
+        "plate": {"id": "new", "filename": "rechecked.step", "result_json": result, "user_disposition": None},
+        "housing": {"id": "saved", "filename": "housing.step", "result_json": result, "user_disposition": "supplier"},
+    }
+    monkeypatch.setattr(pr.acc, "latest_records", AsyncMock(return_value=records))
+    monkeypatch.setattr(catalog, "_org_machines", AsyncMock(return_value=MACHINES))
+    contexts = Mock()
+    contexts.all.return_value = [(key, 100, {"usd_each": 0.05, "source": "you"}) for key in records]
+    history = Mock()
+    history.all.return_value = [("plate", "supplier"), ("housing", "supplier")]
+    session = Mock(execute=AsyncMock(side_effect=[contexts, history]))
+
+    rows, _ = asyncio.run(pr._rows_for_all_parts(session, "shop"))
+    assert {r["cost_decision_id"]: r["outcome"] for r in rows} == {"new": None, "saved": "supplier"}
+    answer = catalog.make_or_buy_answer(rows)
+    assert (answer["make"], answer["decided_buy"], answer["saving_usd"]) == (1, 1, 3.51)
