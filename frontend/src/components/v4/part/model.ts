@@ -214,6 +214,8 @@ export interface Method {
   runsClass?: boolean;
   /** Cheapest non-excluded estimate per computed quantity. */
   prices: Map<number, CostEstimate>;
+  /** A saved outside choice can have a price and delivery, but no machine estimate. */
+  jobShop?: Pick<CostOptionSide, "process" | "material" | "unit_cost_usd" | "lead_low_days" | "lead_high_days"> & { quantity: number };
   /** The machine of yours that clears every gate for this route, if any. */
   inHouse: string | null;
   fit: PerRouteFit | null;
@@ -420,14 +422,22 @@ export function groupUnpriced(methods: Method[]): Method[] {
   return rest;
 }
 
-export function priceAt(m: Method, q: number): number | null {
+export function methodOffer(m: Method, q: number) {
+  if (m.jobShop?.quantity === q) return m.jobShop;
   const e = m.prices.get(q);
-  return e ? e.unit_cost_usd : null;
+  return e ? {
+    process: e.process, material: e.material, quantity: e.quantity, unit_cost_usd: e.unit_cost_usd,
+    lead_low_days: e.lead_time?.low_days, lead_high_days: e.lead_time?.high_days,
+  } : null;
+}
+
+export function priceAt(m: Method, q: number): number | null {
+  return methodOffer(m, q)?.unit_cost_usd ?? null;
 }
 
 /** A method can be ranked on price when it has a price and isn't ruled out. */
 export function isPriced(m: Method): boolean {
-  return m.prices.size > 0 && m.verdict !== "out" && m.verdict !== "material" && m.runsClass !== false;
+  return (!!m.jobShop || m.prices.size > 0) && m.verdict !== "out" && m.verdict !== "material" && m.runsClass !== false;
 }
 
 /** A method you could order today: priced, not ruled out, not blocked by DFM. */
@@ -539,8 +549,10 @@ export function dfmMeta(m: Method): string {
 
 /** "Could be $6.37–$8.27 · 5–9 days at 10", from the engine's own band and queue model. */
 export function priceMeta(m: Method, q: number): string | null {
+  if (m.verdict === "out") return null;
+  if (m.jobShop?.quantity === q) return `Job shop · ${days(m.jobShop.lead_low_days, m.jobShop.lead_high_days)} at ${qtyWord(q)}`;
   const e = m.prices.get(q);
-  if (!e || m.verdict === "out") return null;
+  if (!e) return null;
   const { lo, hi } = estimateInterval(e);
   const range = lo != null && hi != null ? `Could be ${money(lo)}–${money(hi)} · ` : "";
   return `${range}${days(e.lead_time?.low_days, e.lead_time?.high_days)} at ${qtyWord(q)}`;

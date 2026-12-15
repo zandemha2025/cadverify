@@ -11,9 +11,8 @@ import { R } from "../routes";
 import { usePart } from "./ctx";
 import { putDisposition } from "./api";
 import { chooseBody, enginePick, followed, pairAt, recordedChoice, type Choice } from "./choice";
-import { choiceMethod } from "./choice-method";
-import { readyToMake } from "./operation-coverage";
-import { isWorkable, methodName, shortId, type Method } from "./model";
+import { choiceMethod, choiceTarget } from "./choice-method";
+import { methodName, shortId, type Method } from "./model";
 import { useReadOnly } from "../read-only";
 
 export function useChoice() {
@@ -30,10 +29,10 @@ export function useChoice() {
   const readOnly = useReadOnly("choose how a part is made");
 
   /** Whether "Make it this way" can be offered for a process at the current quantity. */
-  const canChoose = (m: Method): boolean => !readOnly && !!id && !p.costOff && m.members.length === 1 && isWorkable(m) && readyToMake(m.prices.get(p.q));
+  const canChoose = (m: Method): boolean => !readOnly && !!id && !p.costOff && !!choiceTarget(m, p.q);
 
   const makeThisWay = async (m: Method) => {
-    const e = m.prices.get(p.q);
+    const e = choiceTarget(m, p.q);
     if (!id || !e || busy || !canChoose(m)) return;
     setBusy(m.code);
     setErr(null);

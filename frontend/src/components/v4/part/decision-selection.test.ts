@@ -1,9 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { CostEstimate, CostReport } from "@/lib/api";
+import { chooseBody } from "./choice.ts";
+import { choiceMethod, choiceTarget } from "./choice-method.ts";
 import { costSelection } from "./cost-selection.ts";
 import { decisionEstimate, matchDecision, pricedDecisions } from "./decision-selection.ts";
-import { buildMethods, type DecideOption } from "./model.ts";
+import { buildMethods, priceAt, priceMeta, type DecideOption } from "./model.ts";
 
 function row(process: string, material: string, quantity: number, unit_cost_usd: number) {
   return { process, material, quantity, unit_cost_usd, dfm_ready: true, dfm_verdict: "pass" } as CostEstimate;
@@ -164,5 +166,42 @@ test("The Cost sheet identifies the in-house price separately from a recommended
     assert.equal(selected.recorded, null);
     assert.equal(selected.reason, "in-house estimate");
     assert.equal(selected.jobShop?.unit_cost_usd, 19.73);
+  }
+});
+
+test("Make keeps the saved job shop price and lead apart from the owner's machine", () => {
+  for (const unit of [19.7301, 27.84, 0.004]) {
+    const { cost, methods, pick, mill } = buyOrMake(unit);
+    const choice = { ...pick.route, kind: pick.kind, quantity: 10000, at: null };
+    const shop = choiceMethod(methods[0], choice, cost, 10000);
+    assert.equal(priceAt(shop, 10000), unit);
+    assert.match(priceMeta(shop, 10000)!, /7–10 days/);
+    assert.doesNotMatch(priceMeta(shop, 10000)!, /25\.02|30\.11|2–3 days/);
+    assert.equal(shop.prices.has(10000), false);
+    assert.equal(shop.inHouse, null);
+    const target = choiceTarget(shop, 10000);
+    assert.ok(target);
+    assert.equal(target.unit_cost_usd, unit);
+    assert.deepEqual(chooseBody(target, !!shop.inHouse), { ...pick.route, quantity: 10000, disposition: "outside" });
+    assert.equal(choiceTarget(shop, 10), null);
+    assert.equal(priceAt(shop, 10), null);
+    const own = choiceMethod(methods[0], { ...choice, kind: "inhouse" }, cost, 10000);
+    assert.equal(own.prices.get(10000), mill);
+    assert.match(priceMeta(own, 10000)!, /2–3 days/);
+    assert.equal(methods[0].prices.get(10000), mill);
+  }
+});
+
+test("Make will not silently replace a disputed or missing shop quote with an owned price", () => {
+  const { cost, methods, pick } = buyOrMake();
+  const choice = { ...pick.route, kind: pick.kind, quantity: 10000, at: null };
+  const pair = cost.decision!.options!["10000"];
+  pair.outside!.unit_cost_usd = 12;
+  for (const offer of [pair.outside, null]) {
+    pair.outside = offer;
+    const shop = choiceMethod(methods[0], choice, cost, 10000);
+    assert.equal(priceAt(shop, 10000), null);
+    assert.equal(priceMeta(shop, 10000), null);
+    assert.equal(choiceTarget(shop, 10000), null);
   }
 });

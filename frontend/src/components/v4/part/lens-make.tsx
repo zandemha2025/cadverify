@@ -16,6 +16,7 @@ import {
   fixesOf,
   makeRows,
   methodName,
+  methodOffer,
   methodSub,
   methodWhy,
   money,
@@ -271,9 +272,9 @@ export function makeTop(p: ReturnType<typeof usePart>, problems: { severity: str
   const chosen = method ? choiceMethod(method, choice, p.data.cost, p.q) : null;
   const pair = pairAt(p.data.cost, p.q);
   const pick = enginePick(p.data.cost, p.q);
-  if (!p.costOff && chosen && chosen.prices.has(p.q)) {
-    const e = chosen.prices.get(p.q)!;
-    figs.push({ k: `Your choice at ${qtyWord(p.q)}`, v: money(e.unit_cost_usd), s: `${chosen.name} · ${e.material}${chosen.inHouse ? ` · your ${chosen.inHouse}` : " · outside"} · ${days(e.lead_time?.low_days, e.lead_time?.high_days)}` });
+  const offer = chosen && methodOffer(chosen, p.q);
+  if (!p.costOff && chosen && offer) {
+    figs.push({ k: `Your choice at ${qtyWord(p.q)}`, v: money(offer.unit_cost_usd), s: `${chosen.name} · ${offer.material}${chosen.inHouse ? ` · your ${chosen.inHouse}` : " · outside"} · ${days(offer.lead_low_days, offer.lead_high_days)}` });
     if (c && c.code !== chosen.code) figs.push({ k: `Cheapest at ${qtyWord(p.q)}`, v: money(priceAt(c, p.q)), s: `${c.name} · ${c.short}` });
     else figs.push(fixesFig);
     return { title: "Ways to make it", meta, figs };
@@ -564,7 +565,7 @@ function EarlierNote({ ch }: { ch: ReturnType<typeof useChoice> }) {
     ? "That process isn't in this check."
     : e.kind === "inhouse" && !m.inHouse
       ? "None of your machines clears it in this check."
-      : !m.prices.has(p.q)
+      : priceAt(m, p.q) == null
         ? `No eligible price for ${e.material} at ${qtyWord(p.q)} in this check.`
         : !ch.canKeep
           ? "It can't make the part as checked now."
