@@ -7,6 +7,7 @@ const rate = (unit, machine, owned) => ({
   drivers: [{ name: "machine_cost", value: machine }, { name: "labor_cost", value: 17.5 }],
 });
 const data = {
+  width: 1280, tickets: ["$21.64 each", "$20.97 each"],
   quantity: 100, before: [rate(21.64, 1.8142, false)], now: [rate(20.97, 1.1792, true)],
   rows: [
     ["Where it’s made", "Outside", "Haas VF-2"],
@@ -19,6 +20,7 @@ const data = {
 
 test("the comparison names the new machine and keeps the change in price separate from machine time", () => {
   assert.equal(checkComparison(data), 20.97);
+  assert.equal(checkComparison({ ...data, width: 320, tickets: [null, null] }), 20.97);
   for (const corrupt of [
     o => { o.rows[0][1] = "Haas VF-2"; },
     o => { o.rows[1][1] = "$20.97"; },
@@ -26,6 +28,10 @@ test("the comparison names the new machine and keeps the change in price separat
     o => { o.rows[3][2] = "$17"; },
     o => { o.rows.pop(); },
     o => { o.machine = "$21.64"; },
+    o => { o.tickets.reverse(); },
+    o => { o.tickets[1] = ""; },
+    o => { o.tickets[0] = "$21.60 each"; },
+    o => { o.tickets[1] = "$20.97"; },
     o => { o.note = "Each part costs $0.635 less."; },
     o => { o.now[0].quantity = 10; },
     o => { o.now[0].owned_in_house = false; },

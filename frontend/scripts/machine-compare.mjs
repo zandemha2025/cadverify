@@ -13,7 +13,7 @@ export function labelMachine(response, label) {
   return named;
 }
 
-export function checkComparison({ quantity, before, now, rows, machine, note }, expectedMachine = mill) {
+export function checkComparison({ quantity, before, now, rows, machine, note, width, tickets }, expectedMachine = mill) {
   function quote(list) {
     const matching = list.filter(e => e.quantity === quantity && e.process === "cnc_3axis");
     assert.equal(matching.length, 1);
@@ -35,6 +35,9 @@ export function checkComparison({ quantity, before, now, rows, machine, note }, 
     expect(label, driver(a), driver(b));
   }
   assert.equal(machine, expectedUnit(b.unit_cost_usd));
+  assert.deepEqual(tickets, width > 1180
+    ? [a, b].map(e => expectedUnit(e.unit_cost_usd) + " each")
+    : [null, null]);
   assert(note.startsWith("Each part costs " + expectedUnit(a.unit_cost_usd - b.unit_cost_usd) + " less."));
   return b.unit_cost_usd;
 }
@@ -60,7 +63,8 @@ async function checkPicker(sizes) {
     const panel = sheet.getBoundingClientRect();
     const { left, right } = group.parentElement.getBoundingClientRect();
     const nav = sheet.parentElement.querySelector("nav.dial").getBoundingClientRect();
-    const ticket = sheet.parentElement.querySelector(".nb-tk")?.getBoundingClientRect();
+    const card = sheet.parentElement.querySelector(".nb-tk");
+    const ticket = card?.getBoundingClientRect();
     const choices = [...group.querySelectorAll("button")].map(b => {
       const { left, right, top, bottom } = b.getBoundingClientRect();
       const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
@@ -72,6 +76,7 @@ async function checkPicker(sizes) {
       overflow: Math.max(...panes.map(el => el.scrollWidth - el.clientWidth)),
       navOverlap: innerWidth <= 900 ? nav.bottom - panel.top : 0,
       ticketWidth: ticket?.width ?? 0,
+      ticketPrice: ticket?.width ? card.querySelector(".big").innerText : null,
       ticketOverlap: ticket?.width ? ticket.right - panel.left : 0,
     };
   });
@@ -193,7 +198,8 @@ export async function checkMachineChange({ page, base, metal, proof, frame, fits
     await frame("machine-lines-" + width);
     const rows = await sheet.locator(".nb-cmp .cr:not(.hd)").evaluateAll(list =>
       list.map(row => [".k", ".b.num", ".a.num"].map(key => row.querySelector(key).firstChild.textContent.trim())));
-    const each = checkComparison({ quantity, rows, machine: await machine.locator(".c.num").innerText(),
+    const each = checkComparison({ width, quantity, rows, tickets: [before.ticketPrice, now.ticketPrice],
+      machine: await machine.locator(".c.num").innerText(),
       note: await sheet.locator(".nb-fine").innerText(), before: metal.estimates, now: record.result.estimates }, label);
     evidence.push({ width, quantity, each, controls: { opened, before, now } });
   }
