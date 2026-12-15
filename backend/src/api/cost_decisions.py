@@ -73,9 +73,10 @@ def _review_stamp(request: Request, user: AuthedUser, body: ReviewBody | None) -
     if body is not None and body.expected_review is not None:
         return body.expected_review.model_dump()
     if user.key_prefix == "session" and "x-scalecad-workspace-id" in request.headers:
+        # The previous Part screen reads only detail. Records and integrations also read message.
+        message = "Refresh this page and review the decision again. Nothing was saved."
         raise HTTPException(status_code=409, detail={
-            "code": "decision_review_required",
-            "message": "Refresh this page and review the decision again. Nothing was saved.",
+            "code": "decision_review_required", "message": message, "detail": message,
         })
     return None
 

@@ -173,10 +173,10 @@ export async function checkRecordedOrder({ page, base, metal, frame, fits, proof
       headers: { origin: base, "x-scalecad-account-id": account, "x-scalecad-workspace-id": workspace },
     });
     assert.equal(response.status(), 409);
-    const problem = await response.json();
-    const error = problem.detail ?? problem;
+    const error = await response.json();
     assert.equal(error.code, "decision_review_required");
     assert.match(error.message, /Refresh/);
+    assert.equal(error.detail, error.message, "The older Part screen reads only detail");
   };
   proof.current = "An older tab must reload before signing the current order";
   await oldTab("POST", "/approve", { note: "Approved" });
@@ -202,7 +202,7 @@ export async function checkRecordedOrder({ page, base, metal, frame, fits, proof
   assert(kept.approved_at && kept.approved_at === signed.approved_at);
   assert.equal(kept.disposition_updated_at, signed.disposition_updated_at);
   assert.deepEqual(kept.disposition_basis, terms);
-  proof.checks.push({ name: proof.current, oldTabRefusals: 3, signedOrderPreserved: true });
+  proof.checks.push({ name: proof.current, oldTabRefusals: 3, oldPartRefresh: true, signedOrderPreserved: true });
   await checkSupplierTerms(panel, true);
   const milling = signed.result.estimates.filter(e => e.quantity === 100 && e.process === "cnc_3axis" && e.owned_in_house);
   assert.equal(milling.length, 1);
