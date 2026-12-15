@@ -11,10 +11,10 @@ Use Java 11 or newer, curl and shasum. The proof script pins TLC 1.7.4 by SHA-25
 
 ## Scope and sync
 
-The source map below covers `d464fc80c2f188fb4817dfa008a6fb9a263ef00b`. Before marking the check complete, compare that revision to the checkout and run the model and the hosted HTTP checks. Review any change in these files, their callers and the public file handlers using /maintain-formal-verification-skill.
+The source map below covers `1ca3173dd90e8dfd8b4f179f971733fdfe8aa4e4`. Before marking the check complete, compare that revision to the checkout and run the model and the hosted HTTP checks. Review any change in these files, their callers and the public file handlers using /maintain-formal-verification-skill.
 
 ```sh
-git diff d464fc80c2f188fb4817dfa008a6fb9a263ef00b -- backend/src/api/{cost_decisions,rfq_packages}.py \
+git diff 1ca3173dd90e8dfd8b4f179f971733fdfe8aa4e4 -- backend/src/api/{cost_decisions,rfq_packages}.py \
   backend/src/services/{supplier_links,rfq_package_service,cost_decision_service,signoff_service,part_context_service}.py \
   backend/tests/test_supplier_decision_basis.py scripts/e2e/cost-governance-draft-validation.mjs \
   scripts/enterprise/{Release.tla,Release.cfg,release-view.mjs,prove.sh,check_release_guard.py,verify.sh}
