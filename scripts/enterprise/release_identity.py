@@ -11,7 +11,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-PRIOR = "a16c443e631d9d7f4dda6889eff3d31566549315"
+PRIOR = "13a391023ceb8167c520a9209e95f06ae0137698"
 PRIOR_WEB = PRIOR
 # Rehearsal only. Neither this pin nor a matching schema authorizes serving traffic.
 RECOVERY = "246fa7e72cabfefa3534383ad3217b473e884f9d"
