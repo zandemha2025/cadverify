@@ -701,6 +701,8 @@ jobs:
             ${{ runner.temp }}/decision-proof/footwear/*scoped-bid.png
             ${{ runner.temp }}/decision-proof/footwear/results.json
             ${{ runner.temp }}/decision-proof/progress/stored-*-result.png
+            ${{ runner.temp }}/decision-proof/progress/focus-320-Decision.png
+            ${{ runner.temp }}/decision-proof/progress/focus-390-Decision.png
             ${{ runner.temp }}/decision-proof/progress/progress.json
             ${{ runner.temp }}/decision-proof/coverage/material-*.png
             ${{ runner.temp }}/decision-proof/coverage/repriced*.png

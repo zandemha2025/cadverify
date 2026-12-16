@@ -45,7 +45,7 @@ const page = await browser.newPage({
 page.setDefaultTimeout(30_000);
 const checks = [];
 const errors = [];
-const screenshot = (name) => page.screenshot({ path: path.join(out, name + ".png") });
+const screenshot = (name, mask = []) => page.screenshot({ path: path.join(out, name + ".png"), mask });
 const check = (name, pass) => checks.push({ name, pass: Boolean(pass) });
 page.on("pageerror", (error) => errors.push(error.name));
 page.on("console", (message) => {
@@ -304,16 +304,20 @@ async function storedPanel(pickPlastic) {
   await screenshot(pickPlastic ? "stored-polymer-result" : "stored-automatic-result");
 }
 
-// The browser considers a field covered by the fixed view bar "in view".
-// Start with it there, then use the keyboard and hit-test the actual text area.
+// Where the view bar is fixed, start with the field behind it.
 async function keyboardReturn(width) {
   await page.setViewportSize({width, height: width === 320 ? 673 : 844});
   const views = page.getByRole("navigation", {name: "Questions about this part"});
+  const decision = /^Decision/;
   for (const [view, label, value] of [
     [/^Specs/, /^Medium$/, "候補 · عينة · Probe"],
-    [/^Decision/, /^Why, and what would change it/, "Check the site before accepting. ".repeat(4)],
+    [decision, /^Why, and what would change it/, "Check the site before accepting. ".repeat(4)],
   ]) {
     await views.getByRole("button", {name: view}).click();
+    // On narrow screens Decision moves focus to the answer on the next frame.
+    if (view === decision && width <= 900) {
+      await page.getByRole("complementary", { name: "The answer", exact: true }).and(page.locator(":focus")).waitFor();
+    }
     const field = page.getByLabel(label);
     await field.fill(value);
     await page.keyboard.press("Shift+Tab");
@@ -332,7 +336,11 @@ async function keyboardReturn(width) {
     });
     check(width + " " + view.source + " keyboard return keeps the full field readable", visible);
     check(width + " " + view.source + " retains draft", await field.inputValue() === value);
-    if (!visible || width === 320) await screenshot("focus-" + width + "-" + view.source.slice(1));
+    if (!visible || width === 320 || (width === 390 && view === decision)) {
+      await screenshot("focus-" + width + "-" + view.source.slice(1), [
+        page.getByText(fixture.user), page.getByRole("button", { name: /^Account:/ }),
+      ]);
+    }
   }
 }
 

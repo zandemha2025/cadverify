@@ -415,7 +415,9 @@
       "The workbench offers the existing link before reopening",
       "Reopening from search closes the link without replacing the tab",
       "After Back, Share offers creation and hides the retired link",
-      "The same tab keeps its scenario and shows the reopened record as private"
+      "The same tab keeps its scenario and shows the reopened record as private",
+      "The Fusion revision is approved for the return check",
+      "Undoing the shop adjustment blocks a new approval of the same Fusion revision"
     ],
     "artifact": "history-320.png"
   },
@@ -445,7 +447,9 @@
       "stored polymer persists USER pricing",
       "stored polymer excludes metal stock",
       "stored automatic persists DEFAULT pricing",
-      "stored automatic uses sheet inference"
+      "stored automatic uses sheet inference",
+      "390 ^Decision keyboard return keeps the full field readable",
+      "390 ^Decision retains draft"
     ],
     "artifact": "v4-held.png"
   },

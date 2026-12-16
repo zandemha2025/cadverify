@@ -133,15 +133,19 @@ await checkWorkspace(async (workspace) => {
   const savedDraft = await signed;
   rec(
     "Server kept the original revision bytes, label and quantities",
-    savedDraft.data?.mesh_hash === fx.cad &&
+    savedDraft.status === 200 && savedDraft.data?.id === fx.id && savedDraft.data.mesh_hash === fx.cad &&
       savedDraft.data.filename === fx.filename &&
-      JSON.stringify(savedDraft.data.quantities) === JSON.stringify(fx.quantities),
+      JSON.stringify(savedDraft.data.quantities) === JSON.stringify(fx.quantities) &&
+      savedDraft.data.result.estimates.some((row) => row.quantity === 50 && Number.isFinite(row.unit_cost_usd)),
   );
   await p.goto(fx.url);
   await p.getByRole("heading", { name: fx.filename, exact: true }).waitFor();
   await p.getByText("Record " + fx.id, { exact: false }).waitFor();
   await view(p, "reopened");
   await lookup("approved");
+  const { disposition_updated_at, approved_at } = savedDraft.data;
+  const fusionReview = { expected_review: { disposition_updated_at, approved_at } };
+  await workbenchReturn(workspace, fx, fusionReview);
   const target = "cost-decisions/" + fx.historical;
   rec("A historical CSV is available before quarantine", (await req(p, target + "/export.csv")).status === 200);
   await p.goto("/app/decisions/evidence?tab=impact");
@@ -193,6 +197,12 @@ await checkWorkspace(async (workspace) => {
   await p.getByRole("button", { name: "Undo held adjustment" }).click();
   const undone = await clickFor(p, "Undo it", "/actuals/calibration/undo");
   rec("Undo retires the held adjustment", undone.in_effect === null && undone.history[0].status === "undone");
+  const refused = await req(p, "cost-decisions/" + fx.id + "/approve", "POST", fusionReview);
+  const fusion = await req(p, "cost-decisions/" + fx.id);
+  rec("Undoing the shop adjustment blocks a new approval of the same Fusion revision",
+    refused.status === 409 && refused.data?.code === "decision_stale" && fusion.status === 200 &&
+      fusion.data.id === fx.id && fusion.data.is_stale === true && fusion.data.stale_reason === "calibration_changed" &&
+      fusion.data.approval_status === "unreviewed" && fusion.data.approved_at === null && fusion.data.is_public === false);
   const retired = p.locator(".val-hist li").filter({ hasText: "Undone" });
   await retired.getByText("Undone", { exact: true }).waitFor();
   await retired.scrollIntoViewIfNeeded();
@@ -648,7 +658,6 @@ await checkWorkspace(async (workspace) => {
   );
   await view(p, "report-exclusions-390");
   await supplierReview(workspace, fx);
-  await workbenchReturn(workspace, fx);
 });
 
 // Use the invoice's real saved record and signed-in owner. Only the failed read is injected.
@@ -952,12 +961,13 @@ async function checkRecordLinks(workspace, sheet, id, reason) {
 }
 
 // Use the packaged Fusion run for its actual line items. Saving a scenario stays in this tab.
-async function workbenchReturn(workspace, fx) {
+async function workbenchReturn(workspace, fx, review) {
   const { p, req, rec, view, button, link, noClip, clickFor } = workspace;
   const record = "cost-decisions/" + fx.id;
-  const signed = await req(p, record + "/approve", "POST", {});
+  const signed = await req(p, record + "/approve", "POST", review);
   rec("The Fusion revision is approved for the return check",
-    signed.status === 200 && signed.data?.approval_status === "approved" && signed.data.id === fx.id);
+    signed.status === 200 && signed.data?.approval_status === "approved" && signed.data.id === fx.id &&
+      signed.data.signoff?.stale === false && signed.data.signoff.by_user_id === workspace.acc.id);
   const issued = await req(p, record + "/share", "POST", { quantity: 50, include_cad: false, include_cost: false });
   rec("The signed Fusion revision has a disposable 50-part link",
     issued.status === 200 && issued.data?.share_shows?.quantity === 50);

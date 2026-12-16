@@ -14,6 +14,10 @@ Run `scripts/enterprise/progress-browser.mjs` as described in the skill. A touch
 
 For a single tube, omit grade, omit STL units and enter zero pressure in separate trials. Each must block submission. Run the screen at 300 bar with 316L and millimeters. The unreviewed result must be readable above the navigation at 320 and 390 pixels with shop setup available.
 
+### Return to a note by keyboard
+
+In the same hosted check, switch from Specs to Decision. On narrow screens let **The answer** receive focus before entering a draft. Press Shift+Tab, then Tab. Check that the same field has focus, its text is intact and its top, middle and bottom remain visible. Compare `focus-320-Decision.png` and `focus-390-Decision.png` under `decision-proof/progress/` with the checks in `progress.json`. Repeat the keyboard check at 768, 1280 and 1440 pixels.
+
 ## Gotchas
 The separate tests cannot establish that a production deployment loaded those screens. Keep unreviewed pressure assumptions and missing costs visible.
 

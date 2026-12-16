@@ -618,7 +618,7 @@
   "U09": {
     "title": "Accessibility, recovery and performance",
     "source": "docs/enterprise/product.md#L26",
-    "shows": "At 200% zoom, a keyboard change keeps the quantity and price in sync. The 1,000-record queue preserves the chosen draft through five warm trials and a reload at each width.",
+    "shows": "At 200% zoom, a keyboard change keeps the quantity and price in sync. On a phone, tabbing back reveals the decision note and retains its text. The 1,000-record queue preserves the chosen draft through five warm trials and a reload at each width.",
     "browser": [
       {
         "journey": "queue",
@@ -631,6 +631,14 @@
       {
         "journey": "access",
         "label": "cost-zoom-keyboard keyboard visits the content and exits with visible focus"
+      },
+      {
+        "journey": "progress",
+        "label": "390 ^Decision keyboard return keeps the full field readable"
+      },
+      {
+        "journey": "progress",
+        "label": "390 ^Decision retains draft"
       }
     ],
     "tests": [
@@ -948,11 +956,19 @@
   "E07": {
     "title": "Historical fit lineage and withdrawal",
     "source": "docs/enterprise/evidence.md#L42",
-    "shows": "Undoing a shop adjustment preserves the link to the affected decision and keeps unresolved effects visible.",
+    "shows": "Undoing a shop adjustment preserves the link to the affected decision and keeps unresolved effects visible. The earlier Fusion revision can no longer receive approval.",
     "browser": [
       {
         "journey": "commercial",
         "label": "Retired adjustment links survive undo without clearing unknown impact"
+      },
+      {
+        "journey": "commercial",
+        "label": "The Fusion revision is approved for the return check"
+      },
+      {
+        "journey": "commercial",
+        "label": "Undoing the shop adjustment blocks a new approval of the same Fusion revision"
       }
     ],
     "tests": [

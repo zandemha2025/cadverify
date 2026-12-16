@@ -21,7 +21,7 @@ Use a disposable hosted database. Keep link addresses out of screenshots. Compar
 
 1. Run `backend/tests/test_supplier_links_pg.py`. In `test_review_replies_match_the_record_and_the_suppliers_access`, a rejected edit and an identical retry leave the original link open. A note edit, withdrawal, approval or reopening closes its stamped link. Require the page, CAD and quote submission to return the same end time. Signing again must leave that link closed and the second record available.
 2. In `scripts/enterprise/commercial-browser.mjs`, share the 50-part decision with CAD and prices off. Edit the note, reopen the decision and withdraw the outcome, each with a fresh link. Before reload, require the count to drop and the URL and copy controls to disappear. Compare the response with both the saved record and the list.
-3. In Workbench, save a scenario, find the same shared record through search and reopen approval. Go Back. Share must offer creation. History must show Private and Unreviewed while retaining the scenario in the original tab.
+3. Before undoing the shop adjustment, approve the current Fusion revision and share it at 50 parts. In Workbench, save a scenario, find the same record through search and reopen approval. Go Back. Share must offer creation. History must show Private and Unreviewed alongside the saved scenario. Undo the adjustment. A new approval of that revision must return HTTP 409 with `decision_stale`. Check that the record stays private and unreviewed.
 4. In `scripts/e2e/p7-role-failure-journey-runner.mjs`, reopen the shared Classic record. Require the dialog, Shared marker and copy action to disappear. Compare the response and the saved record before refreshing.
 
 ## A saved check becomes a draft package
