@@ -56,7 +56,7 @@ function browser(t: TestContext) {
   return { open, entries, calls, serve: (fn: typeof respond) => { respond = fn; } };
 }
 
-const membership = (org = "A") => Response.json({ active_org_id: org, organizations: [{ org_id: org, is_active: true, org_role: "member" }] });
+const membership = (org = "A") => Response.json({ upload_mode: "standard", account_can_write: true, active_org_id: org, organizations: [{ org_id: org, is_active: true, org_role: "member" }] });
 function plan(id: string, text: string, status = "completed", transport = "relay") {
   const prefix = `/api/v1/uploads/${id}/parts/`;
   return {

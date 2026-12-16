@@ -16,11 +16,14 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import secrets
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
+
+from src.config.release import build_id as _build_id
 
 router = APIRouter()
 
@@ -43,16 +46,6 @@ def _release_label() -> str:
     if build_id != "unknown":
         return build_id
     return os.getenv("RELEASE", "dev")
-
-
-def _build_id() -> str:
-    return (
-        os.getenv("PROOFSHAPE_BUILD_ID")
-        or os.getenv("RENDER_GIT_COMMIT")
-        or os.getenv("GITHUB_SHA")
-        or os.getenv("CI_COMMIT_SHA")
-        or "unknown"
-    )
 
 
 @router.get("/health")
@@ -196,11 +189,11 @@ async def health_deep(request: Request):
           "status": "ok" | "degraded",
           "version": "...",
           "checks": {
-            "postgres": {"ok": bool, "error": str|None},
+            "postgres": {"ok": bool, "error": str|None, "schema_revision": str|None},
             "redis":    {"ok": bool, "expected": bool, "configured": bool,
                           "error": str|None},
             "worker":   {"state": "ok"|"stale"|"unknown"|"unavailable",
-                          "heartbeat_age_seconds": int|None,
+                          "heartbeat_age_seconds": int|None, "build_id": str|None,
                           "stale_threshold_seconds": int, "strict": bool},
             "queue":    {"depth": int|None, "name": str}
           }
@@ -223,7 +216,7 @@ async def health_deep(request: Request):
     from src.jobs.heartbeat import (
         HEARTBEAT_STALE_SECONDS,
         classify_worker,
-        read_heartbeat_age,
+        read_heartbeat,
     )
 
     version = _release_label()
@@ -233,12 +226,22 @@ async def health_deep(request: Request):
     # -- Postgres --
     pg_ok = False
     pg_err: str | None = None
+    schema_revision: str | None = None
     try:
         from src.db.engine import get_engine
 
         engine = get_engine()
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
+            # Report the connected database, never the head bundled with this
+            # process. Read-only roles and mixed heads may lack a single answer.
+            try:
+                rows = await conn.execute(text("SELECT version_num FROM alembic_version LIMIT 2"))
+                versions = rows.scalars().all()
+                if len(versions) == 1 and re.fullmatch(r"[a-zA-Z0-9_]{1,32}", versions[0]):
+                    schema_revision = versions[0]
+            except Exception:
+                schema_revision = None
         pg_ok = True
     except Exception as exc:  # noqa: BLE001
         pg_err = type(exc).__name__
@@ -253,6 +256,7 @@ async def health_deep(request: Request):
     redis_ok = False
     redis_err: str | None = None
     heartbeat_age: int | None = None
+    worker_build: str | None = None
     arq_key_present = False
     queue_depth: int | None = None
 
@@ -265,7 +269,7 @@ async def health_deep(request: Request):
                 await r.ping()
                 redis_ok = True
                 now = datetime.now(timezone.utc)
-                heartbeat_age = await read_heartbeat_age(r, now=now)
+                heartbeat_age, worker_build = await read_heartbeat(r, now=now)
                 try:
                     arq_key_present = bool(await r.exists(arq_health_key))
                 except Exception:  # noqa: BLE001
@@ -317,7 +321,7 @@ async def health_deep(request: Request):
         "status": "ok" if healthy else "degraded",
         "version": version,
         "checks": {
-            "postgres": {"ok": pg_ok, "error": pg_err},
+            "postgres": {"ok": pg_ok, "error": pg_err, "schema_revision": schema_revision},
             "redis": {
                 "ok": redis_ok,
                 "expected": async_expected,
@@ -326,6 +330,7 @@ async def health_deep(request: Request):
             },
             "worker": {
                 "state": worker_state,
+                "build_id": worker_build,
                 "heartbeat_age_seconds": heartbeat_age,
                 "stale_threshold_seconds": HEARTBEAT_STALE_SECONDS,
                 "strict": worker_strict,

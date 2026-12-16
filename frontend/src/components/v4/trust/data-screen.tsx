@@ -1,27 +1,23 @@
 "use client";
 
-/**
- * Your files and data: where uploaded CAD files are kept, who can see them,
- * what share links show, how files are used, connections, keeping and
- * deleting, and every outside service that receives data. Read-only facts from
- * ./facts (what the code does today); the Hosting section is filled from this
- * deployment's configuration (GET /api/v1/deployment), never guessed. The
- * public Security, Privacy and Data processing pages render the same facts.
- */
 import * as React from "react";
 import { Content, Panel, Sheet } from "../ui";
 import { AccountFrame, AccountHead } from "../account/frame";
-import { DATA_PAGE, SECTIONS, SERVICES, hostingSection, type DeploymentFacts, type FactSection } from "./facts";
+import { getOrgs } from "../account/api";
+import { R } from "../routes";
+import { DATA_PAGE, REVIEW, SECTIONS, SERVICES, SERVICES_NOTE, hostingSection, type DeploymentFacts, type FactSection } from "./facts";
 import "./trust.css";
 
-function Section({ s }: { s: FactSection }) {
+function Section({ s, children }: { s: FactSection; children?: React.ReactNode }) {
   return (
-    <Panel title={s.title} id={s.id} note={s.note} actions={s.link ? <a href={s.link.href}>{s.link.label}</a> : undefined}>
+    <Panel title={s.title} id={s.id} actions={s.link ? <a href={s.link.href}>{s.link.label}</a> : undefined}>
+      {s.note && <p className="t-foot" dir="auto">{s.note}</p>}
+      {children}
       <dl className="t-rows">
         {s.rows.map((r) => (
           <div key={r.k} style={{ display: "contents" }}>
             <dt>{r.k}</dt>
-            <dd>{r.v}</dd>
+            <dd dir="auto">{r.v}</dd>
           </div>
         ))}
       </dl>
@@ -29,19 +25,54 @@ function Section({ s }: { s: FactSection }) {
   );
 }
 
-export function DataScreen() {
-  const [deployment, setDeployment] = React.useState<DeploymentFacts | null>(null);
+function Hosting() {
+  const [deployment, setDeployment] = React.useState<DeploymentFacts | null>();
+  const [attempt, setAttempt] = React.useState(0);
   React.useEffect(() => {
-    let live = true;
-    fetch("/api/proxy/deployment", { cache: "no-store" })
+    const controller = new AbortController();
+    fetch("/api/proxy/deployment", {
+      cache: "no-store",
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
+    })
       .then((r) => (r.ok ? r.json() : null))
-      .then((d: DeploymentFacts | null) => live && d && d.file_storage && setDeployment(d))
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
+      .then((d) => {
+        if (!controller.signal.aborted) setDeployment(d?.file_storage && d.declared ? d : null);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setDeployment(null);
+      });
+    return () => controller.abort();
+  }, [attempt]);
+  return (
+    <Section s={hostingSection(deployment ?? null)}>
+      {deployment === undefined && <p className="t-foot" role="status">Checking deployment settings…</p>}
+      {deployment === null && (
+        <p className="t-foot" role="status">
+          Couldn’t load deployment settings.{" "}
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => {
+              setDeployment(undefined);
+              setAttempt((n) => n + 1);
+            }}
+          >
+            Try again
+          </button>
+        </p>
+      )}
+    </Section>
+  );
+}
+
+export function DataScreen() {
+  const [admin, setAdmin] = React.useState(false);
+  React.useEffect(() => {
+    getOrgs().then(
+      ({ organizations, active_org_id }) => setAdmin(organizations.some((x) => x.org_id === active_org_id && x.org_role === "admin")),
+      () => setAdmin(false),
+    );
   }, []);
-  const hosting = hostingSection(deployment);
   return (
     <AccountFrame label={DATA_PAGE.title}>
       <AccountHead title={DATA_PAGE.title} meta={DATA_PAGE.meta.map((m) => <span key={m}>{m}</span>)} />
@@ -49,11 +80,20 @@ export function DataScreen() {
         <div className="t-page">
           {SECTIONS.map((s) => (
             <React.Fragment key={s.id}>
-              <Section s={s} />
-              {s.id === "transit" ? <Section s={hosting} /> : null}
+              <Section s={s}>
+                {s.id === REVIEW.id && (
+                  <p className="t-foot">
+                    {admin
+                      ? <a href={R.controls}>Review organization controls</a>
+                      : "Ask an administrator to review organization controls."}
+                  </p>
+                )}
+              </Section>
+              {s.id === "transit" && <Hosting />}
             </React.Fragment>
           ))}
-          <Panel title="Services that receive data" id="services">
+          <Panel title="Services that can receive data" id="services">
+            <p className="t-foot" dir="auto">{SERVICES_NOTE}</p>
             <table className="t-svc">
               <thead>
                 <tr>
@@ -73,12 +113,12 @@ export function DataScreen() {
               </tbody>
             </table>
             <p className="t-foot">
-              This is what ScaleCAD’s software does today. A pilot or enterprise agreement can add terms. <a href="/privacy">Privacy</a> · <a href="/security">Security</a> · <a href="/dpa">Data processing</a>
+              <a href="/privacy">Privacy</a> · <a href="/security">Security</a> · <a href="/dpa">Data processing</a>
             </p>
           </Panel>
         </div>
       </Content>
-      <Sheet label="In short" style={{ bottom: "auto" }}>
+      <Sheet label="In short">
         <div className="top">
           <h2 className="stitle">In short</h2>
           <p className="smeta">A CAD file you check</p>

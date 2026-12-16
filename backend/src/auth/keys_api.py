@@ -3,7 +3,7 @@
 All routes require a dashboard session cookie (Depends(require_dashboard_session)).
 
 - Each key has a scope, ``read`` (GET, HEAD and OPTIONS only) or ``read_write``,
-  and an optional expiry (30, 90 or 365 days). New keys are read only unless
+  and an expiry the organization permits. New keys are read only unless
   the person asks for read and write; a viewer can only make read-only keys,
   and a viewer's key is read only whatever it says (``require_api_key``).
 - The person who made a key lists, renames, rotates and revokes it. An org
@@ -22,12 +22,13 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from src.auth.dashboard_session import require_dashboard_session
 from src.auth.hashing import hmac_index, mint_token
 from src.auth.models import _session
+from src.auth.org_binding import gate_org
 from src.auth.require_api_key import SCOPE_READ, SCOPE_READ_WRITE, effective_key_scope
 from src.auth.workspace_binding import changed
 from src.services.audit_service import append_audit_entry
@@ -94,10 +95,19 @@ class OrgKeysOut(BaseModel):
     keys: list[OrgKeyOut]
 
 
+class KeyPolicyOut(BaseModel):
+    org_id: str
+    org_name: str
+    org_role: str
+    max_key_days: int | None
+    expiry_days: list[int | None]
+
+
 class CreateIn(BaseModel):
     name: str = "Default"
     scope: Literal["read", "read_write"] = SCOPE_READ
-    expires_in_days: Optional[Literal[30, 90, 365]] = None
+    expires_in_days: int | None = Field(default=None, strict=True, ge=1, le=365)
+    expected_org_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class PatchIn(BaseModel):
@@ -163,24 +173,24 @@ ExpectedOrg = Annotated[str | None, Depends(_expected_org)]
 
 
 async def _active_membership(s, user_id: int, expected: str | None) -> tuple[str, str] | None:
-    """Pin the verified membership and role for this transaction.
-
-    The tab may veto a changed organization. Only the database selects
-    which organization each key operation can use.
-    """
+    """Keep the active membership and its role until this transaction finishes."""
     row = (
         await s.execute(
             text(
-                # nosec B608: static constant SQL + bound params (:u).
-                "SELECT org_id, org_role FROM memberships "  # nosec B608
-                f"WHERE user_id = :u AND org_id = {_ACTIVE_ORG_SQL} LIMIT 1 FOR SHARE"
+                "SELECT m.org_id, m.org_role FROM users u "  # nosec B608
+                "JOIN memberships m ON m.user_id = u.id "
+                f"WHERE u.id = :u AND u.is_active AND m.org_id = {_ACTIVE_ORG_SQL} LIMIT 1 "
+                "FOR KEY SHARE OF u FOR SHARE OF m"
             ),
             {"u": user_id},
         )
     ).first()
-    if expected is not None and (row is None or str(row[0]) != expected):
-        raise changed()
-    return (str(row[0]), str(row[1])) if row else None
+    membership = (str(row[0]), str(row[1])) if row else None
+    active = membership[0] if membership else None
+    for required in (gate_org(user_id), expected):
+        if required is not None and required != active:
+            raise changed()
+    return membership
 
 
 async def _insert_key(
@@ -193,6 +203,9 @@ async def _insert_key(
     expires_at: Optional[datetime],
 ) -> tuple[int, str, str]:
     """Insert a key and return ``(id, prefix, token)``; the caller commits."""
+    from src.services.tenant_controls import check_key_lifetime
+
+    await check_key_lifetime(s, org_id, expires_at)
     token, prefix, secret_hash = mint_token()
     row = (
         await s.execute(
@@ -267,6 +280,28 @@ async def list_keys(user_id: int = Depends(require_dashboard_session), expected:
     return [KeyOut(**_key_out(r)) for r in rows]
 
 
+async def _max_key_days(s, org_id: str) -> int | None:
+    from src.services.tenant_controls import policy_for
+
+    policy = await policy_for(s, org_id)
+    return policy.profile.get("max_key_days") if policy else None
+
+
+@router.get("/policy", response_model=KeyPolicyOut)
+async def key_policy(user_id: int = Depends(require_dashboard_session), expected: ExpectedOrg = None):
+    """Show the exact limit even when no standard duration fits."""
+    async with _session()() as s:
+        membership = await _active_membership(s, user_id, expected)
+        if membership is None:
+            raise _error(409, "org_required", "Select an organization before creating a key.")
+        org, role = membership
+        name = await s.scalar(text("SELECT name FROM organizations WHERE id = :org"), {"org": org})
+        maximum = await _max_key_days(s, org)
+        options: list[int | None] = [days for days in EXPIRY_DAYS if maximum is None or days < maximum]
+        options.append(maximum)
+        return KeyPolicyOut(org_id=org, org_name=name, org_role=role, max_key_days=maximum, expiry_days=options)
+
+
 @router.get("/org", response_model=OrgKeysOut)
 async def list_org_keys(user_id: int = Depends(require_dashboard_session), expected: ExpectedOrg = None):
     """Every key in the caller's active organization: org admins only."""
@@ -327,6 +362,14 @@ async def create_key(
                 "Your account isn't in an organization yet, so it can't hold a key.",
             )
         org_id, org_role = membership
+        if body.expected_org_id is not None and body.expected_org_id != org_id:
+            raise _error(409, "org_changed", "Your organization changed. Reload before creating a key.")
+        if (
+            body.expires_in_days is not None
+            and body.expires_in_days not in EXPIRY_DAYS
+            and body.expires_in_days != await _max_key_days(s, org_id)
+        ):
+            raise _error(422, "invalid_key_lifetime", "That lifetime is unavailable. Check the expiry and try again.")
         if body.scope == SCOPE_READ_WRITE and org_role == "viewer":
             raise _error(
                 403,
@@ -384,32 +427,36 @@ async def rotate_key(
     """Revoke the caller's key and make its replacement, in one transaction.
 
     The replacement keeps the name, the scope (read only if the owner is now a
-    viewer) and the same lifetime from now.
+    viewer) and the same lifetime, capped by the organization's current policy.
     """
     async with _session()() as s:
         membership = await _active_membership(s, user_id, expected)
         if membership is None:
             raise _key_not_found()
+        org_id, org_role = membership
         r = (
             await s.execute(
                 text(
                     "UPDATE api_keys SET revoked_at = now() "
                     "WHERE id = :i AND user_id = :u AND org_id = :o "
                     "AND revoked_at IS NULL "
-                    "RETURNING name, org_id, prefix, scope, expires_at - created_at"
+                    "RETURNING name, prefix, scope, expires_at - created_at"
                 ),
-                {"i": key_id, "u": user_id, "o": membership[0]},
+                {"i": key_id, "u": user_id, "o": org_id},
             )
         ).first()
         if r is None:
             raise _key_not_found()
-        name, org_id, old_prefix, old_scope, lifetime = r
-        org_role = membership[1]
+        name, old_prefix, old_scope, lifetime = r
         scope = (
             SCOPE_READ
             if org_role == "viewer"
             else (old_scope or SCOPE_READ_WRITE)
         )
+        max_days = await _max_key_days(s, org_id)
+        if max_days:
+            maximum = timedelta(days=max_days)
+            lifetime = maximum if lifetime is None else min(lifetime, maximum)
         expires_at = (
             datetime.now(timezone.utc) + lifetime
             if isinstance(lifetime, timedelta)

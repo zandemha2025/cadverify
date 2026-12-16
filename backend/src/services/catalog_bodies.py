@@ -49,6 +49,15 @@ def scaled_ladder(quantities: str, copies: int) -> str:
     return ",".join(out) or ",".join(str(q * max(1, int(copies))) for q in (1, 100, 1000, 2000, 5000, 10000))
 
 
+def weldment_stock(kind: Optional[str], material_class: Optional[str]) -> Optional[tuple[str, str]]:
+    """Stock class and basis for cut members only. Leave ordinary body pricing to the cost engine."""
+    if kind != "weldment":
+        return None
+    if material_class is None:
+        return "steel", "weldment_default"
+    return material_class, "file"
+
+
 async def check_file_bodies(
     session,
     *,
@@ -103,11 +112,8 @@ async def check_file_bodies(
     kind = pt.get("kind")
     if kind not in MULTI_KINDS:
         return None
-    weldment = kind == "weldment"
-    mclass, basis = material_class or "polymer", "file"
-    if weldment and mclass == "polymer":
-        mclass, basis = "steel", "weldment_default"
-    rates = build_rate_card() if weldment else None
+    stock = weldment_stock(kind, material_class)
+    rates = build_rate_card() if stock is not None else None
     records = {b["id"]: b for b in pt.get("bodies") or []}
     groups: dict[int, list] = {}
     for b in bodies:
@@ -163,8 +169,8 @@ async def check_file_bodies(
         except HTTPException as exc:
             entry.update(status="error", reason=str(exc.detail)[:300])
             continue
-        if weldment and rep.stock:
-            entry["stock_material"] = _stock_material(rep, mclass, rates)
+        if stock is not None and rep.stock:
+            entry["stock_material"] = _stock_material(rep, stock[0], rates)
             entry["status"] = "member"
             continue
         upload = UploadFile(file=io.BytesIO(data), filename=entry["filename"],
@@ -172,8 +178,8 @@ async def check_file_bodies(
         try:
             report = await _run_cost_decision(
                 file=upload, qty=scaled_ladder(quantities, len(members)), region=None, cavities=1,
-                complexity="moderate", material_class=mclass, owned_processes=owned or None,
-                user=user, session=session, material_name=material_name if mclass == material_class else None,
+                complexity="moderate", material_class=material_class, owned_processes=owned or None,
+                user=user, session=session, material_name=material_name,
                 org_id=org_id,
             )
             entry["decision_ulid"] = ((report or {}).get("saved") or {}).get("id")
@@ -184,6 +190,7 @@ async def check_file_bodies(
                 entry.update(status="geometry_invalid", reason=str(detail.get("message") or "the geometry needs repair"))
             else:
                 entry.update(status="error", reason=str(detail.get("message") if detail else exc.detail)[:300])
+    mclass, basis = stock or (material_class, "file" if material_class is not None else "default")
     return {
         "kind": kind,
         "summary": pt.get("summary"),

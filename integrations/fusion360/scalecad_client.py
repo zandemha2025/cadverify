@@ -1,30 +1,19 @@
-"""ScaleCAD API client for the Fusion 360 add-in — pure stdlib, no adsk.
-
-Fusion's bundled Python cannot pip install, so this module uses only the
-standard library and is import-safe outside Fusion (unit-tested in CI).
-
-Contract (backend /api/v1, API-key auth):
-  Authorization: Bearer cv_live_...           (read_write key, minted at
-                                              /settings/developer)
-  X-Part-Check-ID: <uuid4>                    (one per part: /validate and
-                                              /validate/cost share a check)
-  POST /api/v1/validate          multipart file field "file"
-  POST /api/v1/validate/cost     multipart file + FORM fields
-                                 (qty, region, material_class, ...)
-  Large files: POST /api/v1/uploads/multipart (JSON + Idempotency-Key) →
-               PUT parts → POST /api/v1/checks → poll GET /api/v1/checks/{id}
-               (progress ETA from GET /api/v1/checks/timing)
-
-Error mapping is to plain words an engineer can act on without knowing our
-status-code internals.
+"""Local Fusion API client. The add-in uses site_policy, send_export and confirm_link.
+The earlier direct and multipart transport tests still exercise check_part separately.
 """
 from __future__ import annotations
 
+import hashlib
+import http.client
 import json
+import math
+import re
 import time
 import urllib.error
 import urllib.request
 import uuid
+from datetime import datetime
+from urllib.parse import urlsplit
 
 # Above this size the direct web path is skipped for the resumable
 # uploads+checks flow: the server's web memory gate sits around ~9 MB STEP
@@ -32,18 +21,19 @@ import uuid
 # switchover with margin.
 DIRECT_STEP_LIMIT_BYTES = 5 * 1024 * 1024
 
-_USER_AGENT = "scalecad-fusion-addin/1.0"
+_USER_AGENT = "scalecad-fusion-local/0.2"
 
 
 class ScaleCadError(Exception):
     """An error with plain-words guidance attached (``advice``)."""
 
     def __init__(self, message: str, advice: str = "", status: int | None = None,
-                 retry_after_s: float | None = None):
+                 retry_after_s: float | None = None, *, retryable: bool = False):
         super().__init__(message)
         self.advice = advice
         self.status = status
-        self.retry_after_s = retry_after_s
+        self.retry_after_s = retry_after_s if retry_after_s and math.isfinite(retry_after_s) and retry_after_s > 0 else None
+        self.retryable = retryable or status in (408, 429, 500, 502, 503, 504)
 
 
 def _advice_for(status: int, code: str | None) -> str:
@@ -56,33 +46,51 @@ def _advice_for(status: int, code: str | None) -> str:
     if status == 403 and code == "api_key_org_mismatch":
         return "The key belongs to a different organization than your current one."
     if status == 429:
-        return "Rate limited — the add-in will wait and retry automatically."
+        return "Please wait and retry this export."
     if status == 504:
         return "The part was too heavy to analyze in one pass. Try again, or run it in the web app with a narrowed process set."
     if status == 413:
-        return "The file is above the direct-upload limit — the add-in will switch to the resumable path automatically."
+        return "Choose a smaller synthetic sample."
     return ""
+
+
+def local_origin(origin):
+    try:
+        port = urlsplit(origin).port
+        if port and origin == f"http://127.0.0.1:{port}":
+            return origin
+    except (ValueError, TypeError):
+        pass
+    raise ScaleCadError("Only a configured loopback origin is available in this experiment.")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        raise ScaleCadError("A redirect was refused. Confirm the local site configuration.")
 
 
 def _request(origin: str, method: str, path: str, api_key: str,
              body: bytes | None = None, headers: dict | None = None,
              timeout_s: float = 120.0) -> tuple[int, dict, bytes]:
-    url = origin.rstrip("/") + path
+    if not path.startswith("/api/v1/") or "\r" in api_key or "\n" in api_key:
+        raise ScaleCadError("Invalid local request.")
+    url = local_origin(origin) + path
     req = urllib.request.Request(url, data=body, method=method)
     req.add_header("Authorization", f"Bearer {api_key}")
     req.add_header("User-Agent", _USER_AGENT)
     for k, v in (headers or {}).items():
         req.add_header(k, v)
     try:
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+        with opener.open(req, timeout=timeout_s) as resp:
             return resp.status, dict(resp.headers), resp.read()
     except urllib.error.HTTPError as e:
-        payload = e.read()
         code = None
         try:
-            code = (json.loads(payload) or {}).get("code")
-        except Exception:
-            pass
+            doc = json.loads(e.read())
+            code = doc.get("code") or (doc.get("detail") or {}).get("code")
+        except (AttributeError, ValueError, OSError, http.client.HTTPException):
+            code = None
         retry_after = None
         ra = e.headers.get("Retry-After") if e.headers else None
         if ra:
@@ -90,21 +98,14 @@ def _request(origin: str, method: str, path: str, api_key: str,
                 retry_after = float(ra)
             except ValueError:
                 pass
-        try:
-            detail = (json.loads(payload) or {}).get("detail") or payload.decode("utf-8", "replace")[:200]
-        except Exception:
-            detail = payload.decode("utf-8", "replace")[:200]
-        raise ScaleCdErrorFromStatus(e.code, code, detail, retry_after)
-    except urllib.error.URLError as e:
-        raise ScaleCadError(
-            f"Could not reach ScaleCAD at {origin}: {e.reason}",
-            advice="Check the API origin in the add-in settings and your connection.",
-        ) from e
+        raise ScaleCdErrorFromStatus(e.code, code, "Local request refused", retry_after) from None
+    except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.IncompleteRead):
+        raise ScaleCadError("No complete reply from the local test site.", retryable=True) from None
 
 
 def ScaleCdErrorFromStatus(status: int, code, detail, retry_after_s):
     return ScaleCadError(
-        f"ScaleCAD answered {status}" + (f" ({code})" if code else "") + f": {detail}",
+        f"{detail} (HTTP {status}).",
         advice=_advice_for(status, code), status=status, retry_after_s=retry_after_s,
     )
 
@@ -163,7 +164,7 @@ def check_part(origin: str, api_key: str, step_bytes: bytes, filename: str,
 
 def _direct_validate(origin, api_key, step_bytes, filename, check_id) -> dict:
     body, ctype = multipart_body("file", filename, step_bytes, "application/step")
-    status, _hdrs, payload = _request(
+    _status, _hdrs, payload = _request(
         origin, "POST", "/api/v1/validate", api_key, body,
         headers={"Content-Type": ctype, "X-Part-Check-ID": check_id, "Accept": "application/json"})
     return json.loads(payload)
@@ -175,20 +176,18 @@ def _direct_cost(origin, api_key, step_bytes, filename, check_id,
     if material_class:
         form["material_class"] = material_class
     body, ctype = multipart_body("file", filename, step_bytes, "application/step", form)
-    status, _hdrs, payload = _request(
+    _status, _hdrs, payload = _request(
         origin, "POST", "/api/v1/validate/cost", api_key, body,
         headers={"Content-Type": ctype, "X-Part-Check-ID": check_id, "Accept": "application/json"})
     return json.loads(payload)
 
 
 def _sha256_hex(data: bytes) -> str:
-    import hashlib
     return hashlib.sha256(data).hexdigest()
 
 
 def _resumable_check(origin, api_key, step_bytes, filename, check_id,
                      quantities, region, material_class, friction_log) -> dict:
-    import hashlib
 
     # 1. open the upload
     meta = json.dumps({
@@ -210,7 +209,7 @@ def _resumable_check(origin, api_key, step_bytes, filename, check_id,
         chunk = step_bytes[offset:offset + part_size]
         path = upload.get("parts", {}).get(str(n)) if isinstance(upload.get("parts"), dict) else None
         if path:
-            _request_upload_part(path, api_key, chunk)
+            raise ScaleCadError("The experiment cannot send STEP bytes to an external upload host.")
         else:
             _request(origin, "PUT", f"/api/v1/uploads/{upload_id}/parts/{n}",
                      api_key, chunk, headers={"Content-Type": "application/octet-stream"})
@@ -232,7 +231,6 @@ def _resumable_check(origin, api_key, step_bytes, filename, check_id,
 
     # 4. poll, with the honest ETA endpoint alongside
     deadline = time.monotonic() + 900.0
-    last_eta = None
     while time.monotonic() < deadline:
         _status, _hdrs, payload = _request(origin, "GET", check_path, api_key,
                                            headers={"Accept": "application/json"})
@@ -256,18 +254,6 @@ def _unwrap(doc: dict) -> dict:
     return doc
 
 
-def _request_upload_part(url: str, api_key: str, chunk: bytes):
-    req = urllib.request.Request(url, data=chunk, method="PUT")
-    req.add_header("User-Agent", _USER_AGENT)
-    if "://" not in url:  # relative relay path
-        raise ScaleCadError("Relative presigned part URL; expected absolute")
-    try:
-        with urllib.request.urlopen(req, timeout=300) as resp:
-            resp.read()
-    except urllib.error.HTTPError as e:
-        raise ScaleCdErrorFromStatus(e.code, None, "part upload failed", None) from e
-
-
 def _friction(log, event: str, **fields):
     """Instrumentation for the activation gate: a local JSONL file the user
     can share; nothing leaves the machine automatically."""
@@ -281,5 +267,76 @@ def _friction(log, event: str, **fields):
         with open(log, "a", encoding="utf-8") as fh:
             fh.write(json.dumps({"t": datetime.datetime.now().isoformat(timespec="seconds"),
                                  "event": event, **fields}) + "\n")
-    except Exception:
-        pass
+    except (OSError, ValueError, TypeError):
+        return
+
+
+def _local_reply(data):
+    try:
+        result = json.loads(data)
+    except (UnicodeError, json.JSONDecodeError):
+        raise ScaleCadError("Incomplete reply from the local test site.", retryable=True) from None
+    if not isinstance(result, dict):
+        raise ScaleCadError("Invalid reply from the local test site.")
+    return result
+
+
+def site_policy(api, web, key, host):
+    _, _, raw = _request(api, "GET", "/api/v1/fusion/policy", key)
+    site = _local_reply(raw)
+    versions = site.get("host_versions")
+    try:
+        stamp = site["expires_at"]
+        if stamp.endswith("Z"):  # Fusion test hosts can embed Python 3.10.
+            stamp = stamp[:-1] + "+00:00"
+        expiry = datetime.fromisoformat(stamp)
+        active = expiry.tzinfo is not None and expiry > datetime.now(expiry.tzinfo)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        active = False
+    if (
+        site.get("api_origin") != local_origin(api)
+        or site.get("web_origin") != local_origin(web)
+        or site.get("mode") != "local_experiment"
+        or not active
+        or not isinstance(versions, list)
+        or host not in versions
+        or any(
+            not isinstance(item, str) or not re.fullmatch(r"[^\s\x00-\x1f]{1,384}", item)
+            for item in [site.get("site_id"), *versions]
+        )
+        or not isinstance(site.get("policy_sha256"), str)
+        or not re.fullmatch("[a-f0-9]{64}", site["policy_sha256"])
+    ):
+        raise ScaleCadError("Check the local site, browser, Fusion build and policy expiry.")
+    return site
+
+
+def send_export(site, key, manifest, raw):
+    api = site["api_origin"]
+    current = site_policy(api, site["web_origin"], key, manifest["host_version"])
+    if (current != site or manifest["policy_sha256"] != current["policy_sha256"]
+            or manifest["artifact_sha256"] != hashlib.sha256(raw).hexdigest()):
+        raise ScaleCadError("Source or policy changed. Preview again.")
+    body, mime = multipart_body("file", "export.step", raw, "application/step",
+                                {"manifest": json.dumps(manifest)})
+    _, _, payload = _request(api, "POST", "/api/v1/fusion/exports", key, body,
+                             headers={"Content-Type": mime, "X-Part-Check-ID": str(uuid.uuid4())})
+    result = _local_reply(payload)
+    receipt = result.get("receipt") or {}
+    saved = (result.get("cost", {}).get("saved") or {}).get("id")
+    if (any(receipt.get(k) != v for k, v in manifest.items()) or receipt.get("site_id") != site["site_id"]
+            or receipt.get("demand_created") is not False or not re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{26}", saved or "")
+            or receipt.get("browser_url") != site["web_origin"] + "/app/parts/records/" + saved):
+        raise ScaleCadError("The receipt does not match this export.")
+    return result
+
+
+def confirm_link(site, key, receipt):
+    if not re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{26}", receipt["id"]):
+        raise ScaleCadError("Check the local receipt.")
+    _, _, data = _request(site["api_origin"], "GET", "/api/v1/fusion/exports/" + receipt["id"], key)
+    if (_local_reply(data) != receipt or not re.fullmatch(
+            re.escape(local_origin(site["web_origin"])) + r"/app/parts/records/[0-9A-HJKMNP-TV-Z]{26}",
+            receipt["browser_url"])):
+        raise ScaleCadError("This export is no longer current.")
+    return receipt["browser_url"]

@@ -52,7 +52,7 @@ function input(over: Partial<SureInput> = {}, costExtra: Partial<CostEstimate> =
     estimates: [est("mjf", 10, 7.5, costExtra)],
     engine_feasibility: [],
     notes: [],
-    assumptions: [],
+    assumptions: [{ name: "material_class", value: 0, unit: "polymer", provenance: "DEFAULT", source: "fixture" }],
     decision: null,
   };
   return { validation, cost, machines: [], env: null, q: 10, estimate: cost.estimates[0], ...over };
@@ -106,6 +106,29 @@ test("Process: shape from the file, typical rules, default material, no conditio
   assert.equal(hot.next, null);
 });
 
+test("the Process and Specs explanations label the source, even for explicit plastic", () => {
+  const base = input();
+  for (const [material, provenance, kind, description] of [
+    ["polymer", "USER", "yours", "your material"],
+    ["polymer", "CAD", "file", "material from CAD"],
+    ["steel", "CAD", "file", "material from CAD"],
+    ["aluminum", "DEFAULT", "typ", "inferred material"],
+  ] as const) {
+    const cost = {
+      ...base.cost!, material_class: material,
+      assumptions: [{ name: "material_class", value: 0, unit: material, provenance, source: "fixture" }],
+      material_inference: provenance === "DEFAULT" ? { material_class: material, badge: "Inferred", reason: "sheet" } : undefined,
+    };
+    const process = sureOf("make", { ...base, cost })!;
+    assert.ok(process.line.endsWith(description), process.line);
+    assert.equal(sureOf("use", { ...base, cost })!.items.find((x) => x.k === "Material")!.kind, kind);
+  }
+  const failed = sureOf("make", { ...base, cost: null, materialClass: "polymer" })!;
+  assert.match(failed.line, /your material/);
+  const legacy = sureOf("make", { ...base, cost: { ...base.cost!, assumptions: [] } })!;
+  assert.match(legacy.line, /material source unknown/);
+});
+
 test("In-house with no machines says nothing is checked, and where to add one", () => {
   const s = sureOf("shop", input())!;
   assert.equal(s.line, "No machines yet · nothing checked in-house");
@@ -148,4 +171,21 @@ test("Cost and Decision never borrow another row's confidence for a supplier, mi
     assert.equal(sureOf(lens, { ...i, costError: "Prices failed" }), null);
   }
   assert.ok(sureOf("make", { ...i, costError: "Prices failed" }));
+});
+
+test("A saved price without dimensions still opens without claiming a measured shape", () => {
+  const saved = input({ validation: null });
+  const machine = { name: "Mill" } as SureInput["machines"][number];
+  for (const geometry of [undefined, null, {}]) {
+    const cost = { ...saved.cost!, geometry } as CostReport;
+    const partial = { ...saved, cost, machines: [machine] };
+    for (const lens of ["make", "cost", "decide", "shop", "use"] as const) {
+      const evidence = sureOf(lens, partial)!;
+      assert.doesNotMatch(evidence.line, /shape from your file|part size from your file/i);
+      assert.equal(evidence.items.some((item) => item.k === "Shape"), false);
+    }
+    const restored = sureOf("make", { ...partial, validation: input().validation })!;
+    assert.match(restored.line, /Shape from your file/);
+    assert.match(restored.items.find((item) => item.k === "Shape")!.v, /20 × 15 × 10/);
+  }
 });

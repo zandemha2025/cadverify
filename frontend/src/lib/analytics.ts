@@ -1,15 +1,20 @@
 import posthog from "posthog-js";
+import { CHOICES_EVENT, CHOICES_KEY, LEGACY_KEY, effectiveChoices, trackingFreePath } from "./privacy-choices.ts";
+import { inEnabledDocument } from "./processors.ts";
 import { firstCampaign } from "./campaign-attribution.ts";
-import { CHOICES_EVENT, CHOICES_KEY, LEGACY_KEY, effectiveChoices } from "./privacy-choices.ts";
 import { accountHeaders } from "./workspace-binding.ts";
 
 /** The bundled v2 key; the three separate choices live in ./privacy-choices. */
 export const ANALYTICS_CONSENT = LEGACY_KEY;
 /** Dispatch on window to open the privacy choices (the footer's "Privacy choices", the account menu). */
 export const ANALYTICS_PREFERENCES_EVENT = "scalecad:analytics-preferences";
+function pageAllowsAnalytics(): boolean {
+  return inEnabledDocument() && !trackingFreePath(location.pathname);
+}
+
 /** Product analytics (PostHog) is allowed: chosen, and no Do Not Track. */
 export function analyticsAllowed(): boolean {
-  return effectiveChoices().analytics;
+  return pageAllowsAnalytics() && effectiveChoices().analytics;
 }
 
 export function optionalAnalytics<T>(action: () => T): T | undefined {
@@ -42,7 +47,13 @@ function prepareIdentity() {
 
 export function track(event: string, properties: Record<string, string | number | boolean> = {}) {
   optionalAnalytics(() => {
-    if (analyticsAllowed() && posthog.__loaded && matchesAnalyticsAccount(posthog.get_distinct_id())) posthog.capture(event, properties);
+    if (!analyticsAllowed() || !posthog.__loaded || !matchesAnalyticsAccount(posthog.get_distinct_id())) return;
+    // A fast signup can replace this document before the next batch goes out.
+    if (event === "site_create_account_clicked" || event === "signup_completed") {
+      posthog.capture(event, properties, { send_instantly: true });
+    } else {
+      posthog.capture(event, properties);
+    }
   });
 }
 
@@ -148,7 +159,8 @@ export function bindAccountAnalytics(id: number | undefined, surface: "app" | "s
   }
   const current = { id, surface };
   binding = current;
-  let allowed = analyticsAllowed();
+  // A page can prohibit measurement without a change to the person's preference.
+  let optedIn = effectiveChoices().analytics;
   let verified = false;
   let pending: Promise<void> | undefined;
   const ready = () => {
@@ -179,7 +191,7 @@ export function bindAccountAnalytics(id: number | undefined, surface: "app" | "s
       if (response.status === 409 || response.status === 401) {
         release();
         resetAccountAnalytics();
-      } else if (response.ok && body.analytics_consent === allowed) {
+      } else if (response.ok && body.analytics_consent === optedIn) {
         verified = true;
         ready();
         if (surface === "app") track("account_context_synced");
@@ -193,17 +205,17 @@ export function bindAccountAnalytics(id: number | undefined, surface: "app" | "s
     void next.then(() => { if (pending === next) pending = undefined; });
   }
   const changed = () => {
-    const next = analyticsAllowed();
-    if (binding !== current || next === allowed) return;
-    allowed = next;
+    const next = effectiveChoices().analytics;
+    if (binding !== current || next === optedIn) return;
+    optedIn = next;
     verified = false;
     scopeCampaign(userId);
-    sync({ analytics_consent: allowed });
+    if (!optedIn || pageAllowsAnalytics()) sync({ analytics_consent: optedIn });
   };
   const storage = (e: StorageEvent) => {
     if (e.key === null || e.key === CHOICES_KEY || e.key === LEGACY_KEY) changed();
   };
-  if (surface === "app") sync(signupMetadata(userId));
+  if (surface === "app" && pageAllowsAnalytics()) sync(signupMetadata(userId));
   else scopeCampaign(userId);
   window.addEventListener(CHOICES_EVENT, changed);
   window.addEventListener("storage", storage);

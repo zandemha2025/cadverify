@@ -37,11 +37,11 @@ from ulid import ULID
 
 from src.auth.org_context import caller_org_subquery
 from src.db.models import DirectUpload, Job
+from src.services.material_choice import MATERIAL_CLASSES
 
 logger = logging.getLogger("cadverify.stored_check")
 
 JOB_TYPE = "stored_check"
-MATERIAL_CLASSES = ("polymer", "aluminum", "steel", "stainless", "titanium")
 # "repairing": a big kept part's mesh repair (src.services.kept_part_jobs);
 # "fetching": a part imported from a share link (src.services.link_import).
 STAGES = ("queued", "fetching", "verifying", "unpacking", "sizing", "measuring", "pricing", "repairing", "done", "failed")
@@ -285,8 +285,8 @@ def time_budget_sec(part_bytes: int, filename: str = "") -> float:
 # ---------------------------------------------------------------------------
 
 def _validated_options(options: dict[str, Any]) -> dict[str, Any]:
-    material = options.get("material_class") or "polymer"
-    if material not in MATERIAL_CLASSES:
+    material = options.get("material_class")
+    if material is not None and material not in MATERIAL_CLASSES:
         raise StoredCheckError(422, "INVALID_MATERIAL_CLASS", f"material_class must be one of {', '.join(MATERIAL_CLASSES)}.")
     qty = options.get("qty")
     if qty is not None and (not isinstance(qty, str) or not _QTY.fullmatch(qty.replace(" ", ""))):
@@ -304,10 +304,21 @@ def _validated_options(options: dict[str, Any]) -> dict[str, Any]:
             raise StoredCheckError(422, "INVALID_ORIENTATION", str(exc)) from exc
     return {
         "material_class": material,
+        # Older jobs wrote "polymer" even when no material was selected.
+        # Only that value needs a discriminator to survive a rolling upgrade.
+        **({"material_class_is_user": True} if material == "polymer" else {}),
         "qty": qty.replace(" ", "") if isinstance(qty, str) else None,
         "units": units,
         "orientation": orientation,
     }
+
+
+def submitted_material(params: dict[str, Any]) -> str | None:
+    """Return the submission's choice. Kept-part jobs have always stored the raw option."""
+    material = params.get("material_class")
+    if material == "polymer" and params.get("source") != "kept" and not params.get("material_class_is_user"):
+        return None
+    return material
 
 
 # A running check writes a heartbeat every 30 s (stored_check_tasks). One that
@@ -317,6 +328,21 @@ STALLED_MESSAGE = (
     "The check stopped before it finished: its worker restarted or ran out of memory. "
     "Nothing was charged; check the file again."
 )
+
+
+def failure_detail(result: dict, code: str, message: str) -> dict:
+    charged = bool(result.get("check_charged"))
+    if charged:
+        if code == "ACCESS_WITHDRAWN":
+            message += " The saved analysis used one check."
+        else:
+            reason = {
+                "CHECK_INTERRUPTED": "The worker stopped",
+                "CHECK_TIMEOUT": "The check timed out",
+            }.get(code, "The check failed")
+            message = (f"{reason} after saving the analysis. This file used one check. "
+                       "Retry the same file with the same name at no extra charge.")
+    return {"code": code, "message": message, "charged": charged}
 
 
 def is_stalled(job: Job, now: Optional[datetime] = None) -> bool:
@@ -343,8 +369,9 @@ def public_status(job: Job, upload: Optional[DirectUpload] = None, *, with_resul
     key = result.get("mesh_hash") or params.get("mesh_hash")
     if is_stalled(job):
         # Said as it is the moment it's known; the sweep makes it durable.
-        result = {**result, "stage": "failed", "error": {"code": "CHECK_INTERRUPTED", "message": STALLED_MESSAGE, "charged": False}}
-        return {**_status_fields(job, params, result, key), "status": "failed", "stage": "failed", "error": result["error"]}
+        error = failure_detail(result, "CHECK_INTERRUPTED", STALLED_MESSAGE)
+        return {**_status_fields(job, params, result, key), "status": "failed", "stage": "failed",
+                "waiting_for_room": False, "error": error}
     fields = _status_fields(job, params, result, key)
     if with_result and params.get("source") == "kept" and job.status == "done":
         fields["result"] = result.get("result")
@@ -355,18 +382,26 @@ async def fail_stalled_checks(session: AsyncSession, *, limit: int = 50) -> int:
     """Durably end checks whose worker died, and end their uploads (the cron runs this)."""
     from src.services import direct_upload_service as uploads
 
-    rows = list((await session.execute(
+    # Workers write UTC heartbeats. A long-running healthy job should not keep
+    # a later stalled job outside this sweep's window.
+    rows = (await session.execute(
         select(Job).where(Job.job_type == JOB_TYPE, Job.status == "running")
-        .order_by(Job.started_at).limit(limit).with_for_update(skip_locked=True)
-    )).scalars().all())
+        .order_by(Job.result_json["heartbeat_at"].as_string().nulls_first(), Job.started_at).limit(limit)
+    )).scalars()
+    candidates = [job.id for job in rows if is_stalled(job)]
     ended = 0
-    for job in rows:
-        if not is_stalled(job):
+    for job_id in candidates:
+        # Each upload cleanup commits. Lock and refresh the next job afterwards.
+        job = await session.scalar(
+            select(Job).where(Job.id == job_id, Job.status == "running")
+            .with_for_update(skip_locked=True).execution_options(populate_existing=True)
+        )
+        if job is None or not is_stalled(job):
             continue
         job.status = "failed"
         job.completed_at = datetime.now(timezone.utc)
-        job.result_json = {**(job.result_json or {}), "stage": "failed",
-                           "error": {"code": "CHECK_INTERRUPTED", "message": STALLED_MESSAGE, "charged": False}}
+        error = failure_detail(job.result_json or {}, "CHECK_INTERRUPTED", STALLED_MESSAGE)
+        job.result_json = {**(job.result_json or {}), "stage": "failed", "error": error}
         job.params_json = without_sealed_link(job.params_json)
         ended += 1
         upload = (await session.execute(select(DirectUpload).where(
@@ -374,7 +409,7 @@ async def fail_stalled_checks(session: AsyncSession, *, limit: int = 50) -> int:
         ).with_for_update())).scalars().first()
         await session.commit()
         if upload is not None and upload.status in ("attached", "preparing"):
-            await uploads.finish_part_upload(session, upload, ok=False, error_code="CHECK_INTERRUPTED", error_message=STALLED_MESSAGE)
+            await uploads.finish_part_upload(session, upload, ok=False, error_code=error["code"], error_message=error["message"])
     await session.commit()
     return ended
 
@@ -417,7 +452,7 @@ def _status_fields(job: Job, params: dict, result: dict, key: Optional[str]) -> 
         "part_filename": result.get("part_filename"),
         "size_bytes": params.get("size_bytes"),
         "part_bytes": result.get("part_bytes"),
-        "material_class": params.get("material_class"),
+        "material_class": submitted_material(params),
         "mesh_hash": key,
         # What it is: a big file's check ("check", from an upload, or from a
         # share link: "link"), or a kept part's re-price or repair ("recheck" /
@@ -559,8 +594,11 @@ async def start_link_check(
     from src.services import direct_upload_service as uploads
 
     opts = _validated_options(options)
+    # Preserve old retry keys for omitted material. Explicit polymer now has
+    # its own fingerprint thanks to the declaration marker in opts.
     fingerprint = hashlib.sha256(json.dumps(
-        {"purpose": uploads.PURPOSE_LINK, "host": link.host, "path": link.path, "filename": filename or "", **opts},
+        {"purpose": uploads.PURPOSE_LINK, "host": link.host, "path": link.path, "filename": filename or "",
+         **opts, "material_class": opts["material_class"] or "polymer"},
         sort_keys=True, separators=(",", ":"),
     ).encode("utf-8")).hexdigest()
     shown = filename or link.filename_hint

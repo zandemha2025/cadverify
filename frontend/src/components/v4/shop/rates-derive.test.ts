@@ -100,6 +100,10 @@ test("headline estimate is the decision's pick at 10, else the first quantity", 
   const legacy = { ...d, result: { decision: { make_now_process: "cnc_3axis" }, estimates: [est()] } };
   assert.equal(headlineEstimate(legacy)?.material, "PEEK");
   assert.equal(headlineEstimate({ ...legacy, result: { ...legacy.result, estimates: [est(), est({ material: "ABS" })] } }), null);
+  Object.assign(h!, { route_complete: false });
+  d.result!.estimates!.push(est({ material: "Delrin" }));
+  assert.equal(headlineEstimate(d), null, "an unfinished route cannot borrow another material's price");
+  assert.equal(previewAt(h!, 35, 45).total, null);
 });
 
 test("shop details never borrow owned cost lines when the selected price is outside or withheld", () => {

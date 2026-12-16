@@ -14,10 +14,11 @@
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { R } from "../routes";
+import { partViewHref } from "../part/url-state";
 import { usePalette, useRegisterPaletteItems } from "../palette";
 import { Empty, Failed, Loading } from "../ui";
 import { breakdownQuantity, costedQtys, displayQty } from "./derive";
-import { problemHref, repricedHref, wbRecord, wbTabHref } from "./cost-url";
+import { problemHref, repricedHref, selectedGrade, wbRecord, wbTabHref } from "./cost-url";
 import { loadSaved, matchesLocal, onRepriced, useWb } from "./session";
 import { WbHead, WbProviders, WbQtyCtx, lastTab, rememberTab, tabOf, useWbNav, wbHref, WB_TABS, type WbTab } from "./chrome";
 import { familyOf } from "../fix/problems";
@@ -50,7 +51,7 @@ function Inner({ part }: { part: string }) {
   const s = useWb();
   const nav = useWbNav();
   const router = useRouter();
-  const palette = usePalette();
+  const { setCurrentPart } = usePalette();
   const asked = tabOf(tabParam);
 
   // The old DFM tab: the part's problems and processes are on its part page.
@@ -95,10 +96,10 @@ function Inner({ part }: { part: string }) {
 
   const filename = current ? s.filename : null;
   const record = current ? wbRecord(s) : { decision: decisionId ?? undefined, local: local ?? undefined };
+  const specsHref = partViewHref(part, record.decision ?? null, "use", q, selectedGrade(sp));
   React.useEffect(() => {
-    if (filename) palette.setCurrentPart({ label: filename, href: R.part(part, record.decision) });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [part, filename, record.decision]);
+    if (filename) setCurrentPart({ label: filename, href: R.part(part, record.decision), specsHref });
+  }, [part, filename, record.decision, specsHref, setCurrentPart]);
 
   useRegisterPaletteItems(
     "workbench",

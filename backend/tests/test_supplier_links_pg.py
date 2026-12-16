@@ -271,3 +271,106 @@ async def test_a_links_downloads_end_with_it_and_hand_out_only_what_the_buyer_in
                 assert SINGLE not in r.content and PLATE not in r.content and b"RFQ-CAD" not in r.content
     finally:
         await _cleanup(w)
+
+
+async def test_reopening_approval_retires_previously_issued_record_links(kept):
+    from sqlalchemy import text
+
+    import src.db.engine as db
+
+    w = await _seed()
+    try:
+        async with await _client(w) as client:
+            decision = f"/api/v1/cost-decisions/{w['single']}"
+            active = await client.post(decision + "/share", json={"include_cad": True, "quantity": 250})
+            link = active.json()["share_url"]
+            async with db.get_session_factory()() as session:
+                await session.execute(text(
+                    "UPDATE cost_decisions SET share_options = share_options - 'review_v1' WHERE ulid=:ulid"
+                ), {"ulid": w["single"]})
+                await session.commit()
+            assert (await client.get(link + "/cad")).status_code == 200
+            assert (await client.delete(decision + "/approve")).status_code == 200
+            assert (await client.get(link)).status_code in (404, 410)
+            assert (await client.get(link + "/cad")).status_code in (404, 410)
+            assert (await client.post(link + "/quote", json={
+                "unit_cost_usd": 12.34, "process": "cnc_3axis"})).status_code in (404, 410)
+    finally:
+        await _cleanup(w)
+
+
+def _review(row):
+    return {key: row[key] for key in ("disposition_updated_at", "approved_at")}
+
+
+async def _check_review_reply(client, response):
+    assert response.status_code == 200
+    reply = response.json()
+    keys = {"is_public", "share_url", "share_status", "share_created_at", "share_expires_at",
+            "share_ended_at", "share_end_date_added"}
+    assert {k for k in reply if k == "is_public" or k.startswith("share_")} == keys
+    assert not {"request_v1", "review_v1", "note"} & reply.keys()
+    base = "/api/v1/cost-decisions"
+    detail = (await client.get(f"{base}/{reply['id']}")).json()
+    listing = (await client.get(base)).json()["cost_decisions"]
+    summary, = [row for row in listing if row["id"] == reply["id"]]
+    for row in (detail, summary):
+        assert _review(row) == _review(reply)
+        assert all(reply[k] == row[k] for k in keys)
+    return reply
+
+
+@pytest.mark.parametrize("action", ["withdraw", "edit_note", "reopen", "approve"])
+async def test_review_replies_match_the_record_and_the_suppliers_access(kept, action):
+    w = await _seed()
+    try:
+        async with await _client(w) as client:
+            path = f"/api/v1/cost-decisions/{w['single']}"
+            sibling = f"/api/v1/cost-decisions/{w['rechecked']}"
+            other = (await client.post(sibling + "/share", json={})).json()
+            initial = (await client.get(path)).json()
+            choice = {"disposition": "outside", "quantity": 250, "note": "Check the first lot"}
+            record = await _check_review_reply(client, await client.put(path + "/disposition", json={
+                **choice, "expected_review": _review(initial)}))
+            assert record["approval_status"] == "unreviewed" and record["share_status"] is None
+            if action != "approve":
+                record = await _check_review_reply(client, await client.post(path + "/approve", json={
+                    "expected_review": _review(record)}))
+                assert record["approval_status"] == "approved" and record["share_status"] is None
+
+            shared = (await client.post(path + "/share", json={"include_cad": True, "quantity": 250})).json()
+            url = shared["share_url"]
+            # A rejected edit and an identical retry both leave the issued link working.
+            rejected = await client.put(path + "/disposition", json={
+                **choice, "note": "Stale edit", "expected_review": _review(initial)})
+            assert rejected.status_code == 409
+            expected = {"expected_review": _review(record)}
+            retry = await _check_review_reply(client, await client.put(path + "/disposition", json={
+                **choice, **expected}))
+            assert retry["is_public"] and retry["share_url"] == url and _review(retry) == _review(record)
+            assert (await client.get(url)).status_code == 200
+            assert (await client.get(url + "/cad")).status_code == 200
+
+            if action == "approve":
+                changed = await client.post(path + "/approve", json=expected)
+            elif action == "reopen":
+                changed = await client.request("DELETE", path + "/approve", json=expected)
+            else:
+                outcome = ({"disposition": None} if action == "withdraw" else
+                           {"disposition": "outside", "note": "Updated internal review"})
+                changed = await client.put(path + "/disposition", json={**outcome, **expected})
+            retired = await _check_review_reply(client, changed)
+            assert retired["approval_status"] == ("approved" if action == "approve" else "unreviewed")
+            assert retired["share_status"] == "off" and not retired["is_public"] and retired["share_url"] is None
+            assert retired["share_ended_at"] and retired["share_created_at"] == shared["share_created_at"]
+            for result in (await client.get(url), await client.get(url + "/cad"),
+                           await client.post(url + "/quote", json={"unit_cost_usd": 12.34, "process": "cnc_3axis"})):
+                _ended(result, "share_switched_off")
+                assert result.json()["detail"]["ended_at"] == retired["share_ended_at"]
+            signed = await _check_review_reply(client, await client.post(path + "/approve", json={
+                "expected_review": _review(retired)}))
+            assert signed["share_ended_at"] == retired["share_ended_at"] and not signed["is_public"]
+            _ended(await client.get(url), "share_switched_off")
+            assert (await client.get(other["share_url"])).status_code == 200
+    finally:
+        await _cleanup(w)

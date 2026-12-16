@@ -97,43 +97,25 @@ class TestClauseArithmetic:
 class TestScreenOnTubes:
     OD, ID = 100.0, 80.0          # wall 10mm, R (bore radius) 40mm
 
-    def test_100_bar_passes_with_the_computed_margin(self):
-        # P=10 MPa, R=40: t_req = 400/(102.67−6) = 4.14mm << 10mm wall.
+    @pytest.mark.parametrize("rating, archived", [(100, 4.14), (300, 14.17)])
+    def test_known_tube_retains_measurements_while_archived_thresholds_stay_offline(self, rating, archived):
         ctx = _ctx_for(_tube_mesh(self.OD, self.ID, 40.0))
-        issues = run_pressure_screen(ctx, _screen_input(100.0))
-        assert len(issues) == 1
-        issue = issues[0]
-        assert issue.code == "PRESSURE_SCREEN_PASS"
-        assert issue.severity.value == "info"
-        assert issue.required_value == pytest.approx(4.14, rel=5e-3)
+        issue, = run_pressure_screen(ctx, _screen_input(rating))
+        assert issue.code == "PRESSURE_SCREEN_UNAVAILABLE" and issue.severity.value == "warning"
         assert issue.measured_value == pytest.approx(10.0, rel=0.05)
-        assert issue.citation is not None
-        assert issue.citation.clause == "UG-27(c)(1)"
-        assert issue.citation.standard == "ASME BPVC Section VIII Division 1"
-        labels = {b["label"] for b in issue.breakdown}
-        assert {"bore_radius_R_mm", "required_t_circumferential_mm",
-                "required_t_longitudinal_mm", "allowable_S_mpa",
-                "joint_efficiency_E", "measured_min_wall_mm"} <= labels
-        # The boundary copy rides in the message, always.
-        assert "not a certification" in issue.message
-        assert "UW-12" in issue.message
+        assert issue.required_value is None and issue.fix_suggestion is None and issue.citation is None
+        values = {row["label"]: row["value"] for row in issue.breakdown}
+        assert values["bore_radius_mm"] == pytest.approx(40, rel=0.01)
+        assert values["outer_diameter_mm"] == pytest.approx(100, rel=0.01)
+        assert values["measured_min_wall_mm"] == issue.measured_value
+        assert not any(key.startswith("required") for key in values)
+        assert max(ug27_required_thickness_mm(rating / 10, 40, SS316L_S, 0.70)) == pytest.approx(archived, abs=0.01)
 
-    def test_300_bar_fails_against_the_same_wall(self):
-        # P=30 MPa, R=40: t_req = 1200/(102.67−18) = 14.17mm > 10mm wall.
-        ctx = _ctx_for(_tube_mesh(self.OD, self.ID, 40.0))
-        issues = run_pressure_screen(ctx, _screen_input(300.0))
-        assert issues[0].code == "PRESSURE_SCREEN_FAIL"
-        assert issues[0].severity.value == "error"
-        assert issues[0].required_value == pytest.approx(14.17, rel=5e-3)
-        assert "certified vessel calculation" in (issues[0].fix_suggestion or "")
-
-    def test_thick_wall_outside_ug27_domain_declines_instead_of_extrapolating(self):
-        # OD 100 / ID 20: nominal wall 40mm > 0.5R = 10mm, and 500 bar
-        # (50 MPa) > 0.385·S·E = 39.5 MPa — outside UG-27(c) validity.
+    def test_thick_wall_still_declines_without_extrapolation(self):
         ctx = _ctx_for(_tube_mesh(100.0, 20.0, 40.0))
-        issues = run_pressure_screen(ctx, _screen_input(500.0))
-        assert issues[0].code == "PRESSURE_SCREEN_UNAVAILABLE"
-        assert "Appendix 1-1" in issues[0].message
+        issue, = run_pressure_screen(ctx, _screen_input(500.0))
+        assert issue.code == "PRESSURE_SCREEN_UNAVAILABLE" and issue.required_value is None
+        assert "specialist" in issue.message
 
     def test_non_cylinder_declines_no_verified_axis(self):
         ctx = _ctx_for(trimesh.creation.box(extents=(60, 60, 30)))
@@ -147,14 +129,14 @@ class TestScreenOnTubes:
         assert issues[0].code == "PRESSURE_SCREEN_UNAVAILABLE"
         assert "bore" in issues[0].message
 
-    def test_grade_without_strength_declines_naming_the_grade(self):
-        ctx = _ctxFor = _ctx_for(_tube_mesh(self.OD, self.ID, 40.0))
+    def test_grade_without_strength_declines_without_echoing_free_text(self):
+        ctx = _ctx_for(_tube_mesh(self.OD, self.ID, 40.0))
         issues = run_pressure_screen(
             ctx, _screen_input(100.0, grade="unobtainium",
                                yield_mpa=None, tensile_mpa=None))
         assert issues[0].code == "PRESSURE_SCREEN_UNAVAILABLE"
-        assert "unobtainium" in issues[0].message
-        assert "no declared yield or tensile" in issues[0].message
+        assert "unobtainium" not in issues[0].message
+        assert "no unambiguous material profile" in issues[0].message
 
 
 # ---------------------------------------------------------------------------

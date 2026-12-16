@@ -16,12 +16,17 @@ import json
 import math
 import os
 import re
+import subprocess
+import tempfile
+from pathlib import Path
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping, NoReturn
 
 
-SCHEMA = "cadverify-supplier-holdout-v1"
+SCHEMA = "cadverify-supplier-holdout-v2"
+PUBLIC_KEY_ENV = "CADVERIFY_HOLDOUT_REVIEWER_PUBLIC_KEY_B64"
+SIGNATURE_ENV = "CADVERIFY_HOLDOUT_SIGNATURE_B64"
 EVIDENCE_ENV = "CADVERIFY_SUPPLIER_HOLDOUT_EVIDENCE_B64"
 RELEASE_ENV = "CADVERIFY_RELEASE_SHA"
 REQUIRED_PROCESS_FAMILIES = frozenset(
@@ -139,11 +144,15 @@ def _positive_int(value: Any, field: str) -> int:
     return value
 
 
+def require_specific(value: str, field: str) -> None:
+    if value.casefold() in _PLACEHOLDER_IDENTIFIERS:
+        _fail(f"{field} must not be a placeholder")
+
+
 def _identifier(value: Any, field: str) -> str:
     if type(value) is not str or not _IDENTIFIER.fullmatch(value):
         _fail(f"{field} must be a non-placeholder retained-evidence identifier")
-    if value.casefold() in _PLACEHOLDER_IDENTIFIERS:
-        _fail(f"{field} must not be a placeholder")
+    require_specific(value, field)
     return value
 
 
@@ -177,13 +186,42 @@ def parse_evidence_json(raw: bytes) -> Mapping[str, Any]:
     return payload
 
 
+def canonical(value: Any) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def approval_digest(payload: Mapping[str, Any]) -> str:
+    return hashlib.sha256(canonical({k: v for k, v in payload.items() if k != "approval_sha256"})).hexdigest()
+
+
+def verify_signature(message: bytes, public_key: bytes, signature: bytes) -> None:
+    """Verify exact private-review output with OpenSSL, without installing the app on CI."""
+    if len(public_key) != 32 or len(signature) != 64:
+        _fail("The pinned Ed25519 reviewer key and approval signature are required")
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        der = bytes.fromhex("302a300506032b6570032100") + public_key
+        (directory / "reviewer.der").write_bytes(der)
+        (directory / "approval.json").write_bytes(message)
+        (directory / "approval.sig").write_bytes(signature)
+        try:
+            check = subprocess.run([
+                "openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-keyform", "DER",
+                "-inkey", "reviewer.der", "-in", "approval.json", "-sigfile", "approval.sig",
+            ], cwd=directory, timeout=10, check=False, capture_output=True)
+        except (OSError, subprocess.TimeoutExpired):
+            _fail("Ed25519 verification is unavailable")
+        if check.returncode:
+            _fail("The reviewer signature does not match the approved evidence")
+
+
 def validate_evidence(
     payload: Mapping[str, Any],
     *,
     expected_release_sha: str,
     now: datetime | None = None,
 ) -> SupplierQuoteEvidence:
-    """Validate the exact v1 contract and all commercial accuracy thresholds."""
+    """Validate the exact v2 contract and all commercial accuracy thresholds."""
     if type(payload) is not dict:
         _fail("supplier holdout evidence must be a JSON object")
     fields = frozenset(payload)
@@ -281,8 +319,10 @@ def validate_evidence(
         minimum=MIN_SUPPLIERS_PER_PROCESS,
         ceiling=n_suppliers,
     )
-    if sum(process_part_counts.values()) < n_parts:
+    if sum(process_part_counts.values()) != n_parts:
         _fail("process_part_counts do not account for the full quoted holdout")
+    if sum(process_supplier_counts.values()) < n_suppliers:
+        _fail("process_supplier_counts cannot account for all reported suppliers")
 
     for field in (
         "provenance_locked",
@@ -292,7 +332,7 @@ def validate_evidence(
         if payload[field] is not True:
             _fail(f"{field} must be true")
 
-    return SupplierQuoteEvidence(
+    result = SupplierQuoteEvidence(
         release_sha=expected_release_sha,
         generated_at=generated_at,
         expires_at=expires_at,
@@ -313,6 +353,12 @@ def validate_evidence(
         reviewer_id=_identifier(payload["reviewer_id"], "reviewer_id"),
         approval_id=_identifier(payload["approval_id"], "approval_id"),
     )
+
+    if process_part_counts["cnc"] < 10:
+        _fail("At least 10 independent CNC parts are required")
+    if result.approval_sha256 != approval_digest(payload):
+        _fail("Evidence differs from the reviewed result. Renew approval before release.")
+    return result
 
 
 def decode_and_validate_evidence(
@@ -342,8 +388,16 @@ def load_protected_evidence(
     *, now: datetime | None = None
 ) -> tuple[SupplierQuoteEvidence, str]:
     """Load the release SHA and protected evidence from the process environment."""
-    return decode_and_validate_evidence(
-        os.getenv(EVIDENCE_ENV, ""),
+    encoded = os.getenv(EVIDENCE_ENV, "")
+    validated = decode_and_validate_evidence(
+        encoded,
         expected_release_sha=os.getenv(RELEASE_ENV, ""),
         now=now,
     )
+    try:
+        public_key = base64.b64decode(os.getenv(PUBLIC_KEY_ENV, ""), validate=True)
+        signature = base64.b64decode(os.getenv(SIGNATURE_ENV, ""), validate=True)
+    except (ValueError, binascii.Error):
+        _fail("Invalid base64 reviewer key or approval signature")
+    verify_signature(base64.b64decode(encoded, validate=True), public_key, signature)
+    return validated

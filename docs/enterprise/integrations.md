@@ -27,9 +27,11 @@ A file hash identifies the bytes. A part revision identifies a controlled design
 4. Carry that identity through recheck, batch, part specs, buy prices, RFQ, supplier reply, actuals, audit, exports and portfolio. Deduplicate geometry work by hash, financial demand by occurrence and period. Never add BOM rollup and flat demand for the same usage. Split repair or replacement history from original build demand.
 5. Shadow-read old and new results on a copy. Reconcile hashes, counts, volumes and dollar totals per org. Resolve every unexpected difference before switching one tenant. Freeze writes if switching back might erase a new usage. Keep new records intact and replay the journal before re-enabling old readers. Remove the old write path after all readers migrate.
 
-**Proof** same bytes in two sites with different specs, dates and costs. Change one. Only that usage and descendants become stale. Verify different terms on the two supplier packets, no cross-tenant read, no duplicate dollars, stale-editor conflict, safe rollback and no historical change to the first decision. Present branch only rejects unsupported selectors and warns about moves. The scenario script separates usage keys. Neither supplies this migration.
+**Proof** same bytes in two sites with different specs, dates and costs. Change one. Only that usage and descendants become stale. Verify different terms on the two supplier packets, no cross-tenant read, no duplicate dollars, stale-editor conflict, safe rollback and no historical change to the first decision. Follow the [migration exercise](usage-transition.md) to reproduce these cases with disposable data.
 
 ## Build one adapter shell
+
+See the [file exchange verification record](import-verification.md) for covered cases and external limits on I02 through I08 and I10.
 
 ### I02. Replay, reconcile and quarantine
 
@@ -56,6 +58,8 @@ For each row below the first deliverable is a read-only fixture importer plus a 
 | I09 · CAD administrator | Test [Fusion integration](../../integrations/fusion360) with a local sample, stable document ID, exported units, revision, display label and artifact checksum. Show the controlled source before upload. | Two exports of the same revision must not multiply demand. Reject mismatched units or stale export. Require signed distribution, site policy and actual host-version testing before claiming add-in support. |
 
 ### I10. Controlled write-back
+
+Review the [file exchange results](import-verification.md) before considering any change to an external system.
 
 **Owner** integration lead and application owner. **Dependencies** successful read-only reconciliation for that object, S08, S10, owner approval. Default off. First produce a signed proposal with old and new values, unit, source version, change ticket, actor, independent reviewer and idempotency key. Let the owner preview it. Execute only in their sandbox after explicit authorization. Read back the authoritative value, retain an audit event, and reconcile an uncertain timeout before retrying. For an incompatible change issue a fresh proposal. Stop on any permission mismatch or unintended side effect. No automatic order, stock movement, drawing release or supplier invitation belongs in the initial pilot.
 

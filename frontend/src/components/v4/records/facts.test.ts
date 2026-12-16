@@ -6,6 +6,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { staleText } from "./words.ts";
 import type { CostEstimate, CostReport, CostDecisionSummary } from "@/lib/api";
 import {
   answerLine,
@@ -141,6 +142,32 @@ test("a job shop win carries its price and lead, even at the same unit price as 
   }
 });
 
+test("a cheaper job shop stays in the comparison when the recorded pick was the mill", () => {
+  const r = report();
+  const mill = r.estimates.find((e) => e.process === "cnc_3axis" && e.quantity === 10)!;
+  r.estimates = [mill];
+  const route = { process: mill.process, material: mill.material };
+  const inside = { ...route, unit_cost_usd: mill.unit_cost_usd, low_usd: 15.77, high_usd: 47.31, lead_low_days: 2, lead_high_days: 3 };
+  const outside = { ...route, same_process: true, unit_cost_usd: 19.7301, low_usd: 15, high_usd: 25, lead_low_days: 6, lead_high_days: 12, dfm_verdict: "pass" };
+  r.decision!.recommendation["10"] = { ...inside, in_house: true, dfm_ready: true, dfm_verdict: "pass" };
+  r.decision!.options = { "10": { pick: "in_house", basis: "in_house_cheapest", in_house: inside, outside } };
+
+  assert.equal(cheapestAt(r, 10)?.est, mill);
+  assert.deepEqual(cheapestWorkableAt(r, 10), { ...route, usd: 19.7301, leadLo: 6, leadHi: 12, jobShop: true, est: null });
+  assert.deepEqual(wayCell(r, mill.process, 10), { usd: 19.7301, band: null, state: "ok", material: mill.material, jobShop: true });
+  assert.equal(cheapestWorkableAt(r, 1), null);
+
+  for (const change of [{ unit_cost_usd: 31.54 }, { unit_cost_usd: 42 }, { material: "other" }, { dfm_verdict: "fail" }, { same_process: false }]) {
+    r.decision!.options["10"].outside = { ...outside, ...change };
+    assert.equal(cheapestWorkableAt(r, 10)?.est, mill);
+    assert.equal(wayCell(r, mill.process, 10)?.usd, 31.54);
+  }
+  r.decision!.options["10"].outside = outside;
+  mill.dfm_blockers = ["fixture clearance"];
+  assert.equal(cheapestWorkableAt(r, 10), null);
+  assert.equal(wayCell(r, mill.process, 10)?.state, "redesign");
+});
+
 test("a recorded job shop choice keeps its own figures when the recommendation is in-house", () => {
   const r = report();
   const mill = r.estimates.find((e) => e.process === "cnc_3axis" && e.quantity === 10)!;
@@ -151,10 +178,23 @@ test("a recorded job shop choice keeps its own figures when the recommendation i
   r.decision!.recommendation["10"] = { ...inside, in_house: true, dfm_ready: true, dfm_verdict: "pass" };
   r.decision!.options = { "10": { pick: "in_house", basis: "in_house_cheapest", in_house: inside, outside } };
   assert.equal(routeOptions(r, 10)[0].est, mill);
-  const [shop] = routeOptions(r, 10, route);
+  const [shop] = routeOptions(r, 10, route, "outside");
   assert.equal(shop.est, null);
   assert.match(shop.label, /job shop.*\$41\.00/i);
-  assert.equal(routeOptions(r, 10, { ...route, material: "another grade" })[0].est, mill);
+  assert.equal(routeOptions(r, 10, { ...route, material: "another grade" }, "outside")[0].est, mill);
+  r.decision!.options["10"].outside = null;
+  const [unavailable] = routeOptions(r, 10, route, "outside");
+  assert.equal(unavailable.est, null);
+  assert.equal(unavailable.jobShop?.price, null);
+  assert.match(unavailable.label, /No finished price/);
+
+  // A historic recommendation may outlive its machine-fit evidence.
+  const partial = { ...r, verification: undefined };
+  const choices = routeOptions(partial, 10, route, "outside");
+  assert.equal(choices.length, 1);
+  assert.equal(choices[0].jobShop?.price, null);
+  assert.ok(outcomeLocks(partial, choices[0], 10, false).outside);
+  assert.deepEqual(routeOptions(partial, 10), []);
 });
 
 test("cheapest is the engine's recommendation; your way is your machine's cheapest surviving material", () => {
@@ -167,6 +207,39 @@ test("cheapest is the engine's recommendation; your way is your machine's cheape
   assert.equal(mine[0].material, "API 13Cr");
   assert.equal(mine[0].machine, "Haas VF-2");
   assert.equal(inHouseAt(report({ verification: null }), 10).length, 0);
+});
+
+test("Compare never ranks a cheaper blank or uses it in a price change", () => {
+  const mill = est({ process: "cnc_3axis", material: "6061", quantity: 10000, unit_cost_usd: 37.43 });
+  const casting = est({ process: "investment_casting", material: "A356", quantity: 10000, unit_cost_usd: 15.86 });
+  const before = report({ estimates: [casting, mill] });
+  const after = report({ estimates: [{ ...casting, missing_operations: ["finish_machining"] }, mill] });
+  assert.equal(cheapestWorkableAt(after, 10000)?.usd, 37.43);
+  const row = wayTable(before, after, 10000).find((r) => r.process === casting.process)!;
+  assert.equal(row.a?.usd, 15.86);
+  assert.equal(row.b?.usd, null);
+  assert.equal(row.pct, null);
+  assert.deepEqual(waysCount(after, 10000), { ok: 1, redesign: 0 });
+});
+
+test("a stale recommendation or machine fit cannot restore an excluded price", () => {
+  for (const exclusion of [
+    { route_complete: false },
+    { spec_excluded: true },
+    { environment_excluded: true },
+    { route_complete: true, operation_scope: { required: ["inspection"] } },
+  ]) {
+    const r = report();
+    Object.assign(r.estimates[0], exclusion);
+    Object.assign(r.estimates[2], exclusion);
+    assert.equal(cheapestAt(r, 10), null);
+    assert.equal(inHouseAt(r, 10)[0].usd, 33);
+    assert.deepEqual(routeOptions(r, 10).map((o) => o.material), ["17-4PH"]);
+    assert.equal(cheapestAt(r, 1)?.usd, 150);
+    r.estimates = [r.estimates[0], r.estimates[2]];
+    assert.equal(cheapestWorkableAt(r, 10), null);
+    assert.equal(routeOptions(r, 10).length, 0);
+  }
 });
 
 test("facts and the answer line read the verification block, never invent a verdict", () => {
@@ -188,21 +261,27 @@ test("default quantity: recorded outcome, else 10, else the first", () => {
   assert.equal(defaultQty({ result: report({ quantities: [50, 5000] }), disposition_basis: null }), 50);
 });
 
-test("a recorded grade survives a cheaper alternative for the same process", () => {
+test("a saved grade keeps its exact finished price even when another grade wins", () => {
   const r = report();
-  const saved = { process: "cnc_3axis", material: "17-4PH" };
-  const options = routeOptions(r, 10, saved, "inhouse");
-  assert.equal(options.find(o => o.material === saved.material)?.est?.unit_cost_usd, 33);
-  assert.equal(options.find(o => o.material === saved.material)?.mine, true);
-  assert.equal(routeOptions(r, 1, saved, "inhouse").some(o => o.material === saved.material), false);
-});
-
-test("a previous supplier approval appears in both review filters when its price changed", () => {
-  const r = { user_disposition: "supplier" as const, approval_status: "approved", supplier_basis_changed: true };
-  assert.deepEqual(statusOf(r), { label: "Out of date", tone: "warn" });
-  assert(keepRecord(r, "review"));
-  assert(keepRecord(r, "stale"));
-  assert(!keepRecord({ ...r, supplier_basis_changed: false }, "review"));
+  const older = r.estimates.find(e => e.material === "17-4PH")!;
+  const saved = { process: older.process, material: older.material };
+  const option = () => routeOptions(r, 10, saved, "inhouse").find(o => o.material === older.material);
+  assert.equal(option()?.est, older);
+  assert.equal(option()?.mine, true);
+  assert.match(option()!.label, /17-4PH.*\$33\.00/);
+  assert.equal(routeOptions(r, 1, saved, "inhouse").some(o => o.material === older.material), false);
+  assert.equal(routeOptions(r, 10, { process: "binder_jetting", material: "SS316L" }, "outside")
+    .filter(o => o.material === "SS316L").length, 1);
+  const another = { ...older, unit_cost_usd: 48 };
+  r.estimates.push(another);
+  assert.equal(option(), undefined);
+  r.estimates.pop();
+  older.route_complete = false;
+  assert.equal(option(), undefined);
+  older.route_complete = true;
+  r.verification = undefined;
+  assert.equal(option()?.mine, false);
+  assert.equal(option()?.est, older);
 });
 
 test("route options put your machine first and add the cheapest when it differs", () => {
@@ -343,6 +422,14 @@ test("list rows: summary lines, status, filters and grouping by part", () => {
   assert.deepEqual(statusOf(decided), { label: "Decided", tone: "ok" });
   assert.deepEqual(statusOf({ ...decided, approval_status: "approved" }), { label: "Approved", tone: "ok" });
   assert.deepEqual(statusOf({ ...decided, is_stale: true }), { label: "Out of date", tone: "warn" });
+  const held = { ...decided, approval_status: "approved" as const, is_stale: true, stale_reason: "unverified_calibration" };
+  const changed = { ...decided, approval_status: "approved" as const, supplier_basis_changed: true };
+  assert.deepEqual(statusOf(changed), { label: "Out of date", tone: "warn" });
+  assert.equal(keepRecord(changed, "review"), true);
+  assert.equal(keepRecord(changed, "stale"), true);
+  assert.deepEqual(statusOf(held), { label: "Quarantined", tone: "warn" });
+  assert.equal(keepRecord(held, "review"), true);
+  assert.equal(summaryLines(held).what, "Historical result only");
   assert.equal(keepRecord(s, "decided"), false);
   assert.equal(keepRecord(decided, "decided"), true);
   assert.equal(keepRecord({ ...s, approval_status: "approved" }, "review"), false);
@@ -401,4 +488,20 @@ test("ce-20: compare keeps a decimal at the edge of 100%", async () => {
   assert.equal(changePct(100, 105), 5);
   assert.equal(changePct(100, 0), -100);
   assert.equal(changePct(15002.03, 3.53), -99.98);
+});
+
+test("a supplier record names its saved price and source instead of a process", () => {
+  const r = {
+    id: "DECIDE123", quantities: [50], user_disposition: "supplier",
+    user_disposition_label: "Keep buying from our supplier", approval_status: "approved",
+    disposition_basis: { supplier: true, quantity: 50, usd_each: 0.004, price_source: "you" },
+  } as CostDecisionSummary;
+  const what = "Keep buying from our supplier · 50 parts · $0.004 each · entered manually";
+  assert.equal(summaryLines(r).what, what);
+  const prior = { ...r, supplier_basis_changed: true };
+  assert.equal(summaryLines(prior).what, "Out of date · " + what);
+  assert.equal(staleText("supplier_basis_changed"), "The supplier price, source or quantity changed");
+  const single = { ...r, disposition_basis: { ...r.disposition_basis!, quantity: 1, price_source: "parts_list" as const } };
+  assert.equal(summaryLines(single).what, "Keep buying from our supplier · 1 part · $0.004 each · parts list");
+  assert.equal(summaryLines({ ...r, disposition_basis: null }).what, "Keep buying from our supplier · terms not recorded");
 });

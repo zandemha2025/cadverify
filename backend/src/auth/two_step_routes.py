@@ -36,7 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth import two_step as ts
 from src.auth.client_ip import client_ip, client_user_agent, require_auth_proxy_if_enabled
-from src.auth.dashboard_session import require_dashboard_session, sign
+from src.auth.dashboard_session import COOKIE_NAME, require_dashboard_session, sign, unsign_payload
 from src.auth.rate_limit import limiter
 from src.auth.rbac import OrgAuthContext, OrgRole, require_org_role
 from src.config.public_urls import error_doc_url
@@ -166,7 +166,7 @@ async def challenge_verify(body: ChallengeProveIn, request: Request, response: R
     await session.commit()
     return {
         "user": {"id": ch.user_id, "email": email, "role": role},
-        "session": sign(ch.user_id, session_version=ch.session_version),
+        "session": sign(ch.user_id, session_version=ch.session_version, proof="local_mfa" if used != "recovery" else "local"),
         "used": used,
         "recovery_codes_left": left,
     }
@@ -297,11 +297,23 @@ async def sign_out_others(request: Request, response: Response, user_id: int = D
     raising the version ends them all at once, and this browser is re-issued.
     """
     _no_store(response)
-    email, _role, _active, _version = await _user(session, user_id)
-    version = await _bump_version(session, user_id)
+    current = unsign_payload(request.cookies.get(COOKIE_NAME, ""))
+    if current is None or current.user_id != user_id:
+        raise _err(401, "dashboard_auth_required", "Sign in again.")
+    row = (await session.execute(
+        text("UPDATE users SET session_version = session_version + 1 "
+             "WHERE id = :u AND is_active AND session_version = :v RETURNING email, session_version"),
+        {"u": user_id, "v": current.session_version},
+    )).first()
+    if row is None:
+        raise _err(401, "session_revoked", "This session has ended. Sign in again.")
+    email, version = row
+    # Rotating a session does not prove a new sign-in or a local recovery code.
+    proof = "oidc_mfa" if current.proof == "oidc_mfa" else "local"
+    replacement = sign(user_id, issued_at=current.issued_at, session_version=version, proof=proof)
     await _audit(session, request, user_id, "user.sessions_revoked", {"revoked_by": user_id, "scope": "others"}, email=email)
     await session.commit()
-    return {"ok": True, "session": sign(user_id, session_version=version)}
+    return {"ok": True, "session": replacement}
 
 
 # ── organization rule ─────────────────────────────────────────────────────────

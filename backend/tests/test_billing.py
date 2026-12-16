@@ -299,6 +299,28 @@ def test_mock_api_base_is_refused_in_released_builds(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("required,available", [(True, False), (True, True), (False, False)])
+async def test_pro_usage_preserves_the_batch_phone_rule(monkeypatch, required, available):
+    from unittest.mock import AsyncMock
+    from src.auth import catalog_allowance as catalog, validation_caps as checks
+
+    single = checks.Allowance("pro", "pro", cap=50)
+    batch = catalog.CatalogAccess("pro", "work", cap=7, phone_required=required)
+    monkeypatch.setattr(checks, "get_session_factory", lambda: AsyncMock)
+    monkeypatch.setattr(checks, "_allowance", AsyncMock(return_value=single))
+    monkeypatch.setattr(checks, "_counts", AsyncMock(return_value=(2, 0)))
+    monkeypatch.setattr(checks, "sms_available", AsyncMock(return_value=available))
+    monkeypatch.setattr(catalog, "_access", AsyncMock(return_value=batch))
+    monkeypatch.setattr(catalog, "_used", AsyncMock(return_value=(0, 0)))
+
+    usage = await checks.user_trial_usage(7)
+    assert usage["phone_verification_required"] is False
+    assert usage["phone_verification_available"] is available
+    assert usage["catalog"]["remaining"] == 7
+    assert usage["catalog"]["phone_verification_required"] is required
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("setting,required", [("on", True), ("0", False)])
 async def test_signup_discloses_the_same_phone_rule_as_free_validation(monkeypatch, setting, required):
     monkeypatch.setenv("SMS_VERIFICATION_REQUIRED", setting)
@@ -317,13 +339,14 @@ async def test_public_plans_report_the_stripe_price_and_tier_sizes(db, monkeypat
     monkeypatch.setenv("FREE_CHECKS_WORK", "15")
     monkeypatch.setenv("FREE_CHECKS_PERSONAL", "3")
     monkeypatch.setenv("SMS_VERIFICATION_REQUIRED", "1")
+    monkeypatch.delenv("TWILIO_VERIFY_SERVICE_SID", raising=False)
     async with _client(_session_user()) as client:
         first = (await client.get("/billing/plans")).json()
         await client.get("/billing/plans")
         monkeypatch.delenv("STRIPE_SECRET_KEY")
         off = (await client.get("/billing/plans")).json()
     assert first == {"free": {"work_checks": 15, "personal_checks": 3, "catalog_parts": 50,
-                              "phone_verification_required": True}, "pro": {
+                              "phone_verification_required": True, "phone_verification_available": False}, "pro": {
         "checkout_available": True, "monthly_checks": 50,
         "price": {"unit_amount": 14900, "currency": "usd", "interval": "month"}}}
     assert price.call_count == 1  # cached

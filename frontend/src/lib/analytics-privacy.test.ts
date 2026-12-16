@@ -100,3 +100,13 @@ test("SDK campaign and profile defaults cannot override this tab's filtered attr
   assert.deepEqual(replay?.properties, { distinct_id: "scalecad-user-22" });
   assert.equal(event.properties.utm_source, "previous");
 });
+
+test("the isolated browser proof cannot enable test events for a live project or a live host", async () => {
+  const { isolatedMeasurement } = await import("./analytics-privacy.ts");
+  const key = "phc_CIOnly" + "a".repeat(36);
+  assert.equal(isolatedMeasurement("127.0.0.1", key), true);
+  for (const host of ["scalecad.ai", "localhost", "127.0.0.1.example", "", "www.scalecad.ai"])
+    assert.equal(isolatedMeasurement(host, key), false);
+  for (const invalid of ["", "phc_CIOnly", "phc_" + "a".repeat(36), key + "x"])
+    assert.equal(isolatedMeasurement("127.0.0.1", invalid), false);
+});

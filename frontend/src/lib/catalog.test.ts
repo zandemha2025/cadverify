@@ -203,6 +203,16 @@ test("deriveCatalogMetrics: all-DEFAULT rates → assumption (DEFAULT-heavy)", (
   assert.equal(deriveCatalogMetrics(r).lifecycle, "assumption");
 });
 
+test("a blank is withheld even when its geometry passes", () => {
+  const held = estimate({ finish_machining_excluded: { per_part_usd: 7, once_usd: 60, source: "finishing" } });
+  const m = deriveCatalogMetrics(report({ estimates: [held], decision: decision() }));
+  assert.equal(m.unitUsd, null);
+  assert.equal(m.blocked, true);
+  assert.match(m.withheldReason ?? "", /finished price/);
+  const finished = estimate({ unit_cost_usd: 50 });
+  assert.equal(deriveCatalogMetrics(report({ estimates: [held, finished], decision: decision() })).unitUsd, 50);
+});
+
 test("deriveCatalogMetrics: DFM-blocked route → blocked, price WITHHELD, reason surfaced", () => {
   const r = report({
     estimates: [

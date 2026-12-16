@@ -1,20 +1,7 @@
 """Price projections for saved reports. The archived engine result stays intact."""
 from __future__ import annotations
 
-
-def omissions(row: dict) -> list[str]:
-    """Older engine records mark blanks directly, before an operation register."""
-    declared = row.get("missing_operations") or []
-    if not isinstance(declared, list) or not all(isinstance(key, str) for key in declared):
-        return ["operation_scope"]
-    missing = list(declared)
-    scope = row.get("operation_scope")
-    blank = isinstance(scope, dict) and scope.get("output") == "near_net_blank"
-    if (blank or row.get("finish_machining_excluded")) and "finish_machining" not in missing:
-        missing.append("finish_machining")
-    if not missing and row.get("route_complete", True) is not True:
-        missing.append("unspecified")
-    return missing
+from src.costing.route_scope import omissions
 
 
 def excluded_from_price(row: dict) -> list[str]:

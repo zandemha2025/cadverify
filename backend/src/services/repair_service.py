@@ -759,15 +759,10 @@ async def repair_stored(
         logger.warning("audit event for stored repair failed", exc_info=True)
 
     if with_cost:
-        basis = "request"
-        if quantities is None or material_class is None:
-            saved_q, saved_m, saved_basis = await fx._saved_cost_inputs(session, org_id, mesh_hash)
-            if quantities is None:
-                quantities, basis = saved_q, saved_basis
-            material_class = material_class or saved_m
-        report = await fx._price(repaired, fixed_name, quantities, material_class)
+        inputs = await fx._price_inputs(session, org_id, mesh_hash, quantities, material_class, data, suffix)
+        report = await fx._price(repaired, fixed_name, inputs)
         result["prices"] = {
-            "quantities": quantities, "material_class": material_class, "basis": basis,
+            **inputs.summary(report),
             # The open original isn't priced: nothing is priced from a shape that isn't closed.
             "before": None, "after": fx._cheapest(report),
             "note": "Model prices for the repaired copy, not quotes. Cheapest method the check doesn't block, per quantity.",

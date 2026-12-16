@@ -9,7 +9,6 @@ export const revalidate = 300;
 
 export default async function Page() {
   const hosting = hostingSection(await getDeploymentFacts());
-  const retention = factSection(DELETING, { id: "retention", href: "#contact", link: "Privacy requests" });
   return <DocumentPage label="Privacy" title="What we collect, where it goes, and what you choose." intro={`You can sign in without uploading a file. ${WORK_EMAIL_ACCESS} ${WORKSPACE_ACCESS}`} sections={[
     factSection(ACCOUNT, { id: "collect" }),
     factSection(CHOICES, { id: "analytics" }),
@@ -23,7 +22,8 @@ export default async function Page() {
     servicesSection(),
     factSection(USE),
     { id: "files", title: "Files and sharing", body: "Checks can save original files, results and 3D previews. People with a share link can open it without signing in.", href: "/security#where", link: "Review file storage, access and sharing" },
-    { ...retention, bullets: [...(retention.bullets ?? []), `Backup settings · ${hosting.rows.find((r) => r.k === "Backups")!.v}`] },
+    factSection(hosting, { href: "/security#review", link: "Review restricted files before upload" }),
+    factSection(DELETING, { id: "retention", href: "#contact", link: "Privacy requests" }),
     { id: "contact", title: "Privacy requests", body: "For a copy of your data, a correction, or deletion you can’t do in the app, email nazeem@scalecad.ai from your account’s address.", href: "mailto:nazeem@scalecad.ai", link: "Contact the privacy team" },
   ]} cta={false} />;
 }

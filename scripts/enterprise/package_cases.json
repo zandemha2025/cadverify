@@ -1,0 +1,1642 @@
+{
+  "I01": {
+    "title": "Design revisions and independent usages",
+    "source": "docs/enterprise/integrations.md#L20",
+    "shows": "Two uses of one CAD file keep their own quantities and plant prices.",
+    "browser": [
+      {
+        "journey": "scoped",
+        "label": "A second use references the same file, part and revision"
+      },
+      {
+        "journey": "scoped",
+        "label": "A transposed response cannot swap plant prices"
+      },
+      {
+        "journey": "transition",
+        "label": "Two annual lots show the price behind each rounded site amount"
+      },
+      {
+        "journey": "transition",
+        "label": "The demand download adds the same two site amounts as the screen"
+      },
+      {
+        "journey": "transition",
+        "label": "An unpriced unit has no dollar total on screen or in the annual row"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_usage_transition_pg.py::test_batch_atomic_scoped_prices_replay_and_stale_history",
+      "backend/tests/test_usage_transition_pg.py::test_source_review_acknowledges_a_cent_difference_at_equal_volume",
+      "backend/tests/test_usage_transition_pg.py::test_two_independent_lots_survive_the_portfolio_download",
+      "frontend/src/components/v4/decisions/annual-spend.test.ts::an unpriced order is not free and partial totals name their coverage"
+    ],
+    "gap": "Match real plant and project assignments to the customer's revision and access rules."
+  },
+  "I02": {
+    "title": "Reconcile and replay source snapshots",
+    "source": "docs/enterprise/integrations.md#L36",
+    "shows": "Rolling back an imported snapshot restores the earlier hash and keeps the newer version in history.",
+    "browser": [
+      {
+        "journey": "imports",
+        "label": "Rollback restores the original exact hash and preserves the newer history"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_import_staging_pg.py::test_retry_race_missing_rows_and_rollback_preserve_old_cursors"
+    ],
+    "gap": "Rehearse retries and rollback against an approved source export with independently checked totals."
+  },
+  "I03": {
+    "title": "SAP material and stock",
+    "source": "docs/enterprise/integrations.md#L52",
+    "shows": "A ten-unit purchase order with six received and two reversed leaves six outstanding.",
+    "browser": [
+      {
+        "journey": "imports",
+        "label": "SAP partial receipt and reversal leave six outstanding"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_import_assurance.py::test_received_invoice_and_open_units_remain_distinct",
+      "backend/tests/test_import_reconciliation.py::test_sap_requires_identifiable_lines_and_base_stock_status"
+    ],
+    "gap": "Reconcile an SAP test export against actual plant stock codes, receipts and reversals."
+  },
+  "I04": {
+    "title": "Windchill part history",
+    "source": "docs/enterprise/integrations.md#L53",
+    "shows": "A missing child blocks a Windchill assembly even when the row count matches.",
+    "browser": [
+      {
+        "journey": "imports",
+        "label": "Missing child holds the entire assembly even when row count agrees"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_import_staging.py::test_plm_child_and_configuration_checks",
+      "backend/tests/test_import_assurance_pg.py::test_plm_child_change_invalidates_parent_but_unrelated_part_does_not"
+    ],
+    "gap": "Confirm the customer's revision and effectivity rules against a controlled Windchill export."
+  },
+  "I05": {
+    "title": "Teamcenter structure and datasets",
+    "source": "docs/enterprise/integrations.md#L54",
+    "shows": "The Teamcenter import checks the dataset digest and rejects a mismatched iteration.",
+    "browser": [
+      {
+        "journey": "imports",
+        "label": "teamcenter reconciliation matches known source facts"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_import_assurance.py::test_dataset_and_document_cannot_extend_a_different_iteration"
+    ],
+    "gap": "Verify dataset and revision links against a tenant's exported product structure."
+  },
+  "I06": {
+    "title": "MES operation and resource calendar",
+    "source": "docs/enterprise/integrations.md#L55",
+    "shows": "Overlapping outages and a reservation leave 330 free minutes in a simulated eight-hour shift.",
+    "browser": [
+      {
+        "journey": "imports",
+        "label": "mes reconciliation matches known source facts"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_import_reconciliation.py::test_operation_minutes_exclude_overlapping_maintenance_and_downtime_once"
+    ],
+    "gap": "Compare a factory shift with its actual downtime, reservations and resource calendar."
+  },
+  "I07": {
+    "title": "RFQ lines and purchase events",
+    "source": "docs/enterprise/integrations.md#L56",
+    "shows": "Only active offers with matching requirements can be compared. An imported award must match its quote and cannot place an order.",
+    "browser": [
+      {
+        "journey": "imports",
+        "label": "sourcing reconciliation matches known source facts"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_import_assurance.py::test_award_amount_must_match_the_recipient_and_quantity_break",
+      "backend/tests/test_import_reconciliation.py::test_sourcing_requires_matching_declared_scope_for_comparison_and_award",
+      "backend/tests/test_import_reconciliation.py::test_matching_numeric_breaks_and_sparse_withdrawals_preserve_offer_identity",
+      "backend/tests/test_import_reconciliation.py::test_sourcing_pack_and_numeric_terms_must_match_the_parent"
+    ],
+    "gap": "Reconcile supplier terms, line charges and award authority with purchasing records."
+  },
+  "I08": {
+    "title": "QMS measurements and disposition",
+    "source": "docs/enterprise/integrations.md#L57",
+    "shows": "Each corrected inspection retains its own review. Losing one reviewer’s authority reopens only the affected lot or characteristic.",
+    "browser": [
+      {
+        "journey": "imports",
+        "label": "The failed inspection identifies its drawing, lot and plant"
+      },
+      {
+        "journey": "imports-linked",
+        "label": "Fresh quality review lifts the import hold only"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_import_assurance_pg.py::test_independent_quality_authority_clears_only_the_exact_failed_inspection",
+      "backend/tests/test_import_assurance_pg.py::test_quality_reviewer_loss_follows_only_its_corrected_lot",
+      "backend/tests/test_import_assurance_pg.py::test_legacy_usage_review_is_historical_until_independently_rechecked",
+      "backend/tests/test_import_quality_reviews.py::test_only_the_same_inspection_and_current_grant_ids_supply_a_review",
+      "backend/tests/test_release_quality_pg.py::test_imported_deviation_lapse_closes_signed_supplier_package_for_its_lot"
+    ],
+    "gap": "Verify real lot identities and reviewer authority against the customer's quality system."
+  },
+  "I09": {
+    "title": "Fusion 360 install and deep links",
+    "source": "docs/enterprise/integrations.md#L58",
+    "shows": "Exporting the same synthetic Fusion revision twice returns one receipt and one saved result without creating demand.",
+    "browser": [
+      {
+        "journey": "fusion-retry",
+        "label": "320px · Retry and reopen pass no replacement data or destination"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_fusion_exports_pg.py::test_two_exports_keep_one_receipt_and_an_exact_browser_record"
+    ],
+    "gap": "Install a signed add-in in supported Fusion versions and test native export and reopening."
+  },
+  "I10": {
+    "title": "Controlled write-back and reversal",
+    "source": "docs/enterprise/integrations.md#L60",
+    "shows": "After a simulated timeout, a read-back confirms the change once and a separately reviewed reversal restores the original value.",
+    "browser": [
+      {
+        "journey": "imports",
+        "label": "Read-back resolves the same operation once"
+      },
+      {
+        "journey": "imports",
+        "label": "Second reviewed operation restores original value"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_import_staging_pg.py::test_signed_proposal_timeout_reconciliation_and_permission_loss"
+    ],
+    "gap": "External writes remain disabled. Validate permissions, retry safety and reversal in a vendor sandbox."
+  },
+  "S01": {
+    "title": "Data copies and deployment facts",
+    "source": "docs/enterprise/trust.md#L26",
+    "shows": "The test blocks uploads before reading file bytes when the backup retention period is missing.",
+    "browser": [
+      {
+        "journey": "location",
+        "label": "Missing backup retention blocks intake"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_tenant_controls_pg.py::test_inventory_drift_ingress_stops_before_receiving_a_body"
+    ],
+    "gap": "Confirm every data copy and backup retention period with the production operators."
+  },
+  "S02": {
+    "title": "Program, facility and use permissions",
+    "source": "docs/enterprise/trust.md#L33",
+    "shows": "A viewer can open only the site use they were granted, even when two sites share a file.",
+    "browser": [
+      {
+        "journey": "scoped",
+        "label": "Viewer sees only the explicitly granted use"
+      },
+      {
+        "journey": "scoped",
+        "label": "Viewer opens the right scoped record and has no editing controls"
+      },
+      {
+        "journey": "session",
+        "label": "Controlled access keeps the decision history but removes geometry and original CAD"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_queue_pg.py::test_receipt_reads_exact_uses_across_filters_and_applies_current_grants",
+      "backend/tests/test_own_plans_pg.py::test_linked_quantity_rechecks_live_grants_without_loading_prices",
+      "backend/tests/test_planning_revocation_pg.py::test_revoke_read_only_on_the_authors_linked_spare_plan"
+    ],
+    "gap": "Validate the buyer's program and site permissions against its actual user roster."
+  },
+  "S03": {
+    "title": "Propagate identity changes",
+    "source": "docs/enterprise/trust.md#L40",
+    "shows": "The test applies a shorter limit when a directory key rotates. Changing the platform role ends prior dashboard sessions. A simulated read-only response closes open administration.",
+    "browser": [
+      {
+        "journey": "key",
+        "label": "Replacement respects the shorter limit"
+      },
+      {
+        "journey": "session",
+        "label": "A simulated read-only refresh closes open administrator controls"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_identity_lifecycle_pg.py::test_directory_key_rotation_respects_tightened_policy",
+      "backend/tests/test_identity_lifecycle_pg.py::test_delayed_role_sync_cannot_restore_a_suspended_member",
+      "backend/tests/test_audit.py::test_platform_role_change_retires_old_dashboard_sessions_once",
+      "backend/tests/test_admin_org_rbac.py::test_admin_org_rbac_matrix",
+      "frontend/src/components/v4/account/derive.test.ts::a global role change warns about all organizations and the next sign-in",
+      "frontend/src/components/v4/decisions/decision-access.test.ts::losing account permission closes administration even with a previous organization role"
+    ],
+    "gap": "Exercise key rotation and delayed membership updates with the customer's identity provider."
+  },
+  "S04": {
+    "title": "Location and key restrictions",
+    "source": "docs/enterprise/trust.md#L47",
+    "shows": "After key rotation, the owner can read the original file even after the test removes the old key.",
+    "browser": [
+      {
+        "journey": "location",
+        "label": "Renewed download matches the original bytes"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_tenant_location_pg.py::test_owner_renews_one_file_then_reads_without_the_old_key",
+      "frontend/src/components/v4/upload-access.test.ts::workspace restrictions take precedence over available checks and phone prompts",
+      "backend/tests/test_workspace_entry.py::test_memberships_report_only_the_authenticated_workspace_policy",
+      "frontend/src/components/v4/upload-access.test.ts::an organization admin cannot start a check on a read-only account"
+    ],
+    "gap": "Verify key custody, regional storage and rotation with the production key service."
+  },
+  "S05": {
+    "title": "Holds, expiry and tenant exit",
+    "source": "docs/enterprise/trust.md#L54",
+    "shows": "A legal hold added after a deletion request preserves the stored file and its original receipt.",
+    "browser": [
+      {
+        "journey": "retention",
+        "label": "A late hold preserves the same receipt and stored bytes"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_tenant_controls_pg.py::test_late_hold_blocks_queued_file_deletion_then_releases_it"
+    ],
+    "gap": "Agree on retention rules and obtain disposal evidence for provider copies and backups."
+  },
+  "S06": {
+    "title": "Audit integrity and privacy",
+    "source": "docs/enterprise/trust.md#L61",
+    "shows": "A second administrator can recover the same audit export bytes after a lost response.",
+    "browser": [
+      {
+        "journey": "audit",
+        "label": "Losing the response preserves the committed delivery"
+      },
+      {
+        "journey": "audit",
+        "label": "Retry two by a different administrator returns identical bytes"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_tenant_audit_pg.py::test_lost_receipt_preserves_batch"
+    ],
+    "gap": "Reconcile deliveries with the customer's audit system and agree on retention and access."
+  },
+  "S07": {
+    "title": "CAD isolation and external processing",
+    "source": "docs/enterprise/trust.md#L67",
+    "shows": "The test blocks tracing, SMS and customer record sync in restricted mode. An open tab turns off optional tools when its membership refresh confirms a restriction.",
+    "browser": [
+      {
+        "journey": "session",
+        "label": "An open viewer tab stops optional tools on a restricted membership refresh"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_tenant_processors.py::test_restricted_processor_block_and_allowed_capture",
+      "backend/tests/test_processor_policy_pg.py::test_browser_assignment_follows_most_restrictive_membership",
+      "frontend/src/components/v4/upload-access.test.ts::a new membership limit stops optional tools in the open tab while usage is still loading",
+      "backend/tests/test_workspace_entry.py::test_sms_availability_does_not_waive_verification",
+      "frontend/src/components/v4/upload-access.test.ts::a required phone check cannot be waived or started when messages are unavailable",
+      "frontend/src/components/v4/moments/phone-page-access.test.ts::the phone page checks current SMS availability even if Home offered verification",
+      "backend/tests/test_catalog_allowance.py::test_active_pro_keeps_single_checks_when_the_free_catalog_requires_a_phone",
+      "frontend/src/components/v4/many/catalog-model.test.ts::a Pro single check can start while its free batch still needs a phone"
+    ],
+    "gap": "Verify network isolation, processor permissions and CAD resource limits on the production hosts."
+  },
+  "S08": {
+    "title": "Named recipients and revocation",
+    "source": "docs/enterprise/trust.md#L74",
+    "shows": "Revoking one request blocks both file downloads and leaves the other facility’s invitation and approval intact.",
+    "browser": [
+      {
+        "journey": "supplier",
+        "label": "Contact removed without affecting other facility"
+      },
+      {
+        "journey": "supplier",
+        "label": "Denied CAD download clears the request and draft without a file"
+      },
+      {
+        "journey": "supplier",
+        "label": "Denied ZIP download clears the request and draft without a file"
+      },
+      {
+        "journey": "supplier",
+        "label": "Revoking one request leaves the other facility's manifest unchanged"
+      },
+      {
+        "journey": "session",
+        "label": "A paused buyer can check sent requests without opening an inbox or a new release"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_supplier_evidence_pg.py::test_approval_withdrawal_and_explicit_renewal",
+      "backend/tests/test_supplier_access_lifecycle_pg.py::test_inflight_export_finishes_before_revocation_and_no_new_release_follows",
+      "frontend/src/components/v4/decisions/sourcing.test.ts::a read-only account loses open buyer actions even if the organization role has not changed"
+    ],
+    "gap": "Verify recipient identity and the revocation process with an approved supplier."
+  },
+  "S09": {
+    "title": "Restore a complete tenant",
+    "source": "docs/enterprise/trust.md#L81",
+    "shows": "The drill reconciles the restored tables and refuses altered copies. The rehearsal needs both database and service recovery receipts. Each follow-up needs an owner and an action.",
+    "browser": [],
+    "tests": [
+      "scripts/enterprise/test_operations_drill.py::ReviewTests.test_side_database_success_without_service_receipt_stays_incomplete",
+      "scripts/enterprise/test_recovery_receipt.py::CaptureTests.test_restored_data_needs_a_named_follow_up_with_an_action"
+    ],
+    "gap": "Restore production-sized files, keys and records in approved staging and measure recovery time and data loss."
+  },
+  "S10": {
+    "title": "Incident response drill",
+    "source": "docs/enterprise/trust.md#L88",
+    "shows": "The drill checks that a pause closes an open drawing and a failed membership refresh keeps it closed. It also traces recipients, checks replacement transfers and rejects altered incident records.",
+    "browser": [
+      {
+        "journey": "retention",
+        "label": "The incident policy keeps its own pause"
+      },
+      {
+        "journey": "session",
+        "label": "Owner can reach controls without a file picker"
+      },
+      {
+        "journey": "session",
+        "label": "Paused viewer has neither a picker nor admin controls"
+      },
+      {
+        "journey": "session",
+        "label": "Ending the pause restores the normal picker"
+      },
+      {
+        "journey": "session",
+        "label": "The paused owner opens organization controls at 320 pixels"
+      },
+      {
+        "journey": "controls",
+        "label": "A saved pause removes the picker without a reload"
+      },
+      {
+        "journey": "controls",
+        "label": "Resuming restores the picker in the same tab"
+      },
+      {
+        "journey": "session",
+        "label": "A pause closes the open decision on return to the tab"
+      },
+      {
+        "journey": "session",
+        "label": "A simulated membership outage cannot reopen a paused decision"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_retention_deletion_pg.py::test_policy_change_stops_queued_file_work",
+      "backend/tests/test_tenant_controls_pg.py::test_entry_separates_workspace_uploads_from_account_phone_policy",
+      "frontend/src/lib/workspace-binding.test.ts::a file waiting in this tab stays local if normal uploads close after the picker opens",
+      "frontend/src/lib/workspace-binding.test.ts::a platform demotion blocks the selected file even when the organization still lists an admin"
+    ],
+    "gap": "Rehearse containment, recipient tracing and notice deadlines with the buyer's incident team."
+  },
+  "S11": {
+    "title": "Service levels and release recovery",
+    "source": "docs/enterprise/trust.md#L94",
+    "shows": "A stale worker blocks admission. Only the isolated legacy service reads the held link. A separate compatible build preserves later writes on the primary. Both services reopen the four saved parts in 3D. The restored service keeps the hold and stores a new upload only on its own cluster.",
+    "browser": [],
+    "tests": [
+      "scripts/enterprise/test_rollout_sequence.py::SequenceTests.test_partial_resume_requires_independent_migration_and_worker_evidence",
+      "scripts/enterprise/test_release_drill.py::ReleaseReviewTests.test_legacy_hold_survives_restart_but_old_api_is_diagnostic_only",
+      "scripts/enterprise/test_release_checkpoint.py::DrainTests.test_each_busy_source_and_queue_change_stops_checkpoint",
+      "scripts/enterprise/test_release_checkpoint.py::CheckpointTests.test_restore_rejects_changed_marker_and_schema",
+      "scripts/enterprise/test_release_checkpoint.py::CheckpointTests.test_missing_source_for_one_of_two_records_stops_the_drill",
+      "scripts/enterprise/test_release_checkpoint.py::CheckpointTests.test_default_path_cannot_replace_the_configured_store",
+      "scripts/enterprise/test_release_checkpoint.py::CheckpointTests.test_unused_copy_is_restored_but_cannot_supply_a_second_record",
+      "scripts/enterprise/test_release_drill.py::ReleaseReviewTests.test_distinguish_in_place_fallback_and_fresh_restore",
+      "scripts/enterprise/test_release_checkpoint.py::CheckpointTests.test_late_files_are_bound_to_one_store_and_their_actual_bytes",
+      "scripts/enterprise/test_release_drill.py::ObservationsTests.test_reopening_requires_the_original_and_its_3d_view",
+      "scripts/enterprise/test_release_drill.py::ObservationsTests.test_preview_honors_one_capacity_wait_and_still_checks_the_same_file",
+      "scripts/enterprise/test_release_drill.py::ObservationsTests.test_reopened_files_and_previews_must_match_the_two_histories",
+      "scripts/enterprise/test_release_drill.py::ResultTests.test_one_completed_export_matches_the_item_and_original_file",
+      "scripts/enterprise/test_release_drill.py::ResultTests.test_a_filename_alone_does_not_identify_the_result",
+      "scripts/enterprise/test_release_drill.py::ResultTests.test_a_consistent_row_and_item_cannot_substitute_for_the_original_analysis",
+      "scripts/enterprise/test_release_drill.py::ReleaseReviewTests.test_reusing_one_csv_for_different_uploads_fails_even_if_the_proxies_agree",
+      "scripts/enterprise/test_release_drill.py::ReleaseReviewTests.test_distinct_executable_sources_same_dependencies_and_migrations",
+      "scripts/enterprise/test_recovery_receipt.py::CaptureTests.test_rehashed_release_needs_a_complete_and_independent_restore",
+      "scripts/enterprise/test_release_migrations.py::Guards.test_assert_empty_under_exclusive_lock_before_first_drop"
+    ],
+    "gap": "Rehearse provider rollback under load and collect 30 days of service measurements."
+  },
+  "S12": {
+    "title": "Customer data acceptance",
+    "source": "docs/enterprise/trust.md#L101",
+    "shows": "The intake check catches missing and expired files. Neither a local rehearsal nor a CI report can establish provider approval.",
+    "browser": [],
+    "tests": [
+      "backend/tests/test_enterprise_ops_proof.py::test_ci_image_manifest_reports_a_build_without_deployment_authority",
+      "scripts/enterprise/test_acceptance.py::IntakeTests.test_local_images_and_uploads_cannot_enter_a_frozen_review",
+      "scripts/enterprise/test_release_policy.py::AcceptanceTests.test_local_build_and_upload_outputs_cannot_be_relabelled",
+      "scripts/enterprise/test_acceptance.py::IntakeTests.test_detect_missing_files_rehearsals_and_expiry_together",
+      "scripts/enterprise/test_release_policy.py::AcceptanceTests.test_ci_stage_and_combined_receipts_are_not_acceptance_evidence"
+    ],
+    "gap": "Obtain current evidence and independent signatures for the buyer's actual data and environment."
+  },
+  "U01": {
+    "title": "Decision queue and workbench",
+    "source": "docs/enterprise/product.md#L7",
+    "shows": "The decision queue restores selection and filters after a reload at 320 pixels wide.",
+    "browser": [
+      {
+        "journey": "queue",
+        "label": "320px retains the exact selection and filters after history and reload"
+      },
+      {
+        "journey": "queue",
+        "label": "Keyboard recovery finds the revised draft under the same filters"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_queue_pg.py::test_filter_drafts_before_materializing_the_page"
+    ],
+    "gap": "Test queue recovery with representative work volumes and the customer's project roles."
+  },
+  "U02": {
+    "title": "Independent seats and review history",
+    "source": "docs/enterprise/product.md#L9",
+    "shows": "Withdrawing approval blocks the saved decision and a new run requires independent review again.",
+    "browser": [
+      {
+        "journey": "decision",
+        "label": "Approved snapshot blocked immediately after withdrawal"
+      },
+      {
+        "journey": "decision",
+        "label": "Re-run is distinct, independent review required"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_release_watch_pg.py::test_overlapping_seat_assignments_do_not_allow_two_signatures_by_one_reviewer"
+    ],
+    "gap": "Verify the customer's separation of duties, delegations and reviewer roster."
+  },
+  "U03": {
+    "title": "Engineering exceptions",
+    "source": "docs/enterprise/product.md#L19",
+    "shows": "Assigning an engineering reviewer prompts a recheck that retains the measured body ID.",
+    "browser": [
+      {
+        "journey": "engineering",
+        "label": "Queue assignee changed"
+      },
+      {
+        "journey": "engineering",
+        "label": "Recheck preserves measured body and rule"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_engineering_checks_pg.py::test_two_revisions_and_real_isolation_replay_and_invalidation"
+    ],
+    "gap": "Have responsible engineers validate the exception limits and revision history on representative parts."
+  },
+  "U04": {
+    "title": "Buyer comparison and preview",
+    "source": "docs/enterprise/product.md#L20",
+    "shows": "Two offers at the same price remain distinct in the buyer's comparison.",
+    "browser": [
+      {
+        "journey": "supplier",
+        "label": "Two equally priced bids remain distinct"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_buyer_comparison_pg.py::test_matching_bids_keep_line_charges_distinct_and_separate_currencies"
+    ],
+    "gap": "Check line charges and recipient visibility with authorized buyer and supplier accounts."
+  },
+  "U05": {
+    "title": "Resource scheduling and alternatives",
+    "source": "docs/enterprise/product.md#L21",
+    "shows": "A stale reservation cannot overwrite the saved crew calendar.",
+    "browser": [
+      {
+        "journey": "plant",
+        "label": "Stale reservation cannot overwrite the saved crew calendar"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_api_pg.py::test_changed_reservation_invalidates_preview_and_stale_save"
+    ],
+    "gap": "Compare the schedule with staffed shifts and competing reservations at a real facility."
+  },
+  "U06": {
+    "title": "Quality evidence and exceptions",
+    "source": "docs/enterprise/product.md#L22",
+    "shows": "An exception never counts as a qualified certificate, and replacing it retires the earlier exception.",
+    "browser": [
+      {
+        "journey": "quality",
+        "label": "exception never becomes a qualified certificate"
+      },
+      {
+        "journey": "quality",
+        "label": "replacement retires prior exception"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_quality_cases_pg.py::test_bounded_exception_replacement_and_spec_change"
+    ],
+    "gap": "Check real certificate validity, exception limits and signature authority under site policy."
+  },
+  "U07": {
+    "title": "Finance trace and concentration",
+    "source": "docs/enterprise/product.md#L23",
+    "shows": "Spend without a known parent stays in the denominator and prevents a concentration score.",
+    "browser": [
+      {
+        "journey": "disruption",
+        "label": "Unattributed parent spend stays in the denominator and withholds concentration"
+      },
+      {
+        "journey": "planning",
+        "label": "One repeated spend line holds money and shares while capacity remains visible"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_finance_basis.py::test_unknown_spend_currency_withholds_shares_not_demand_or_capacity",
+      "frontend/src/components/v4/decisions/plan-finance.test.ts::a historical unsupported figure is hidden from comparisons, measurements and sources",
+      "backend/tests/test_planning_portfolio.py::test_missing_ownership_does_not_turn_sixty_percent_into_a_monopoly",
+      "backend/tests/test_planning_decisions.py::test_reused_spend_reference_withholds_money_without_losing_demand_or_capacity",
+      "frontend/src/components/v4/decisions/plan-finance.test.ts::a repeated spend line hides the old total and its shares while keeping the distinct rows"
+    ],
+    "gap": "Reconcile supplier ownership and unattributed amounts with the finance ledger."
+  },
+  "U08": {
+    "title": "Supplier and access administration",
+    "source": "docs/enterprise/product.md#L24",
+    "shows": "Access denial clears an open supplier request and bid draft. A temporary download failure preserves the draft for retry.",
+    "browser": [
+      {
+        "journey": "supplier",
+        "label": "Open form cannot bypass revocation"
+      },
+      {
+        "journey": "supplier",
+        "label": "Denied bid clears the form and request content immediately"
+      },
+      {
+        "journey": "supplier",
+        "label": "CAD retry returns the approved file with the draft intact"
+      },
+      {
+        "journey": "supplier",
+        "label": "ZIP retry returns the approved file with the draft intact"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_supplier_access_lifecycle_pg.py::test_expired_facility_or_reassigned_authority_closes_every_recipient_action"
+    ],
+    "gap": "Verify recipient identity and revocation with the customer's supplier directory."
+  },
+  "U09": {
+    "title": "Accessibility, recovery and performance",
+    "source": "docs/enterprise/product.md#L26",
+    "shows": "At 200% zoom, a keyboard change keeps the quantity and price in sync. On a phone, tabbing back reveals the decision note and retains its text. The 1,000-record queue preserves the chosen draft through five warm trials and a reload at each width.",
+    "browser": [
+      {
+        "journey": "queue",
+        "label": "Each width retains one draft through five warm trials and a separate reload"
+      },
+      {
+        "journey": "access",
+        "label": "200% keyboard selection syncs the slider, quantity and ranked estimate"
+      },
+      {
+        "journey": "access",
+        "label": "cost-zoom-keyboard keyboard visits the content and exits with visible focus"
+      },
+      {
+        "journey": "progress",
+        "label": "390 ^Decision keyboard return keeps the full field readable"
+      },
+      {
+        "journey": "progress",
+        "label": "390 ^Decision retains draft"
+      }
+    ],
+    "tests": [
+      "scripts/enterprise/test_queue_receipt.py::QueueTimingTests.test_missing_duplicate_or_lost_selections_are_not_fast_successes"
+    ],
+    "gap": "Check screen readers and other browsers with users, then measure performance on representative workloads."
+  },
+  "Q01": {
+    "title": "Named supplier inbox",
+    "source": "docs/enterprise/quotes.md#L95",
+    "shows": "Two invited suppliers submit equal prices and keep distinct bid records.",
+    "browser": [
+      {
+        "journey": "supplier",
+        "label": "Two equally priced bids remain distinct"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_supplier_evidence_pg.py::test_named_access_and_independent_revisions"
+    ],
+    "gap": "Confirm the named recipients and test invitation delivery with approved supplier accounts."
+  },
+  "Q02": {
+    "title": "Evidence register and permitted uses",
+    "source": "docs/enterprise/quotes.md#L96",
+    "shows": "The uploader cannot approve their own price record, but a separate reviewer can accept it.",
+    "browser": [
+      {
+        "journey": "evidence",
+        "label": "Uploader cannot self-approve"
+      },
+      {
+        "journey": "evidence",
+        "label": "Independent receipt event accepted"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_supplier_evidence_pg.py::test_staging_permission_replay_and_withdrawal"
+    ],
+    "gap": "Secure permission for each use of supplier records and assign independent reviewers."
+  },
+  "Q03": {
+    "title": "Assembly-specific fabrication quotes",
+    "source": "docs/enterprise/quotes.md#L97",
+    "shows": "A corrected fabrication bid retires the reviewed price when the operation charges change, even if the total stays the same.",
+    "browser": [
+      {
+        "journey": "weldment",
+        "label": "A same-total correction retires the reviewed source"
+      },
+      {
+        "journey": "weldment",
+        "label": "Only the corrected operation split remains in the ranking"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_weldment_bids_pg.py::test_receipt_requires_exact_operations_even_when_two_prices_have_the_same_total"
+    ],
+    "gap": "Obtain an approved shop quote for the exact assembly revision, lot and inspection plan."
+  },
+  "Q04": {
+    "title": "Private receipt staging and replay",
+    "source": "docs/enterprise/quotes.md#L98",
+    "shows": "Replaying a staged import returns the existing source line and leaves only one valid test row.",
+    "browser": [
+      {
+        "journey": "evidence",
+        "label": "Only the valid test row stored"
+      },
+      {
+        "journey": "evidence",
+        "label": "Replay returns the same source line"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_supplier_evidence_pg.py::test_staging_permission_replay_and_withdrawal"
+    ],
+    "gap": "Reconcile a permitted supplier file against the buyer's original records and import rules."
+  },
+  "Q05": {
+    "title": "Frozen holdout evaluation",
+    "source": "docs/enterprise/quotes.md#L99",
+    "shows": "In the synthetic study, coverage falls to 18 of 21 planned parts when one supplier is omitted.",
+    "browser": [],
+    "tests": [
+      "backend/tests/test_supplier_study.py::test_coverage_keeps_the_planned_denominator_when_a_supplier_is_omitted"
+    ],
+    "gap": "Obtain independent, licensed offers for the frozen holdout and have a second reviewer reproduce the scores."
+  },
+  "E01": {
+    "title": "Reference corpus and independent splits",
+    "source": "docs/enterprise/evidence.md#L36",
+    "shows": "The reference manifest rejects a file digest or design family shared between the control and holdout sets.",
+    "browser": [],
+    "tests": [
+      "scripts/enterprise/test_reference_corpus.py::ReferenceTests.test_disjoint_splits_are_enforced_before_parsing"
+    ],
+    "gap": "Establish independent drawing families, permissions and reference measurements for the customer's parts."
+  },
+  "E02": {
+    "title": "Native import and failure recovery",
+    "source": "docs/enterprise/evidence.md#L37",
+    "shows": "The candidate Linux worker runs the 12 pinned reference cases. The evidence checks recovered volumes, direct annotation links and child process exits.",
+    "browser": [],
+    "tests": [
+      "scripts/enterprise/test_reference_corpus.py::ReferenceTests.test_native_and_recovery_failures_do_not_hide_behind_extents",
+      "scripts/enterprise/test_reference_receipt.py::NativeReceiptTests.test_full_corpus_and_identity"
+    ],
+    "gap": "Qualify native formats, recovery and annotation handling on representative customer files."
+  },
+  "E03": {
+    "title": "Operation coverage and cost exclusions",
+    "source": "docs/enterprise/evidence.md#L38",
+    "shows": "A missing inspection cost blocks the finished price. Compare and the cost breakdown exclude an unfinished casting.",
+    "browser": [
+      {
+        "journey": "coverage",
+        "label": "A stale flag cannot price missing inspection"
+      },
+      {
+        "journey": "coverage",
+        "label": "Compare ranks the finished mill route at 10,000"
+      },
+      {
+        "journey": "coverage",
+        "label": "Compare withholds the blank and its percentage change"
+      },
+      {
+        "journey": "coverage",
+        "label": "Compare keeps the missing price readable at 320"
+      },
+      {
+        "journey": "coverage",
+        "label": "Cost breakdown opens the mill and omits the unfinished casting"
+      },
+      {
+        "journey": "coverage",
+        "label": "Programs uses the same saved mill price at 25"
+      },
+      {
+        "journey": "coverage",
+        "label": "Programs keeps the price and yearly total at 320 and 1440"
+      }
+    ],
+    "tests": [
+      "frontend/src/components/v4/part/operation-coverage.test.ts::a stale flag cannot price a missing operation or erase the valid lot",
+      "backend/tests/test_usage_price_scope.py::test_three_approvals_cannot_override_a_declared_environment_exclusion",
+      "frontend/src/lib/verify/program-rollup.test.ts::annual cost and the program total retain cents"
+    ],
+    "gap": "Have a manufacturing specialist confirm the required operations and rates for each supported route."
+  },
+  "E04": {
+    "title": "Blind review and adjudication",
+    "source": "docs/enterprise/evidence.md#L39",
+    "shows": "The exercise rejects a third reviewer's decision when it refers to a different pair of conflicting reviews.",
+    "browser": [],
+    "tests": [
+      "scripts/enterprise/test_blind_review.py::BlindReviewTests.test_disagreement_requires_bound_third_signature"
+    ],
+    "gap": "Recruit independent engineers and an adjudicator to review approved drawings without seeing the predictions."
+  },
+  "E05": {
+    "title": "Frozen prediction and actuals",
+    "source": "docs/enterprise/evidence.md#L40",
+    "shows": "A saved run compares actual costs with the original estimate. If supplier terms change, the pilot opens the original record for review and the new terms need their own sign-off.",
+    "browser": [
+      {
+        "journey": "commercial",
+        "label": "An eligible run shows the saved estimate basis and offers the scoped PDF"
+      },
+      {
+        "journey": "commercial",
+        "label": "Preview holds unknown origins and foreign currency"
+      },
+      {
+        "journey": "commercial",
+        "label": "A conflicting price selection cannot inflate an invoice"
+      },
+      {
+        "journey": "commercial",
+        "label": "The buyer sees 50 parts at five dollars each before import"
+      },
+      {
+        "journey": "commercial",
+        "label": "Choosing hours blocks seconds without dropping an unrelated invoice"
+      },
+      {
+        "journey": "commercial",
+        "label": "The reviewed practice job shows fifteen minutes per part"
+      },
+      {
+        "journey": "commercial",
+        "label": "The practice price stays below one cent in the preview"
+      },
+      {
+        "journey": "commercial",
+        "label": "Invoice counts read in order beside a right-to-left filename"
+      },
+      {
+        "journey": "commercial",
+        "label": "The buyer reviews the full practice rate before import"
+      },
+      {
+        "journey": "commercial",
+        "label": "Replay preserves a single excluded comparison below a cent"
+      },
+      {
+        "journey": "commercial",
+        "label": "The comparison shows the original amounts and the matching percentage"
+      },
+      {
+        "journey": "commercial",
+        "label": "The matched count stays before its label in a right-to-left layout"
+      },
+      {
+        "journey": "commercial",
+        "label": "The three in three-axis milling stays before the process name"
+      },
+      {
+        "journey": "commercial",
+        "label": "The supplier signature remains on the original $0.004 per part"
+      },
+      {
+        "journey": "commercial",
+        "label": "A changed supplier price requires review in history and private exports"
+      },
+      {
+        "journey": "commercial",
+        "label": "The pilot flags the old approval and opens its recorded quantity"
+      },
+      {
+        "journey": "commercial",
+        "label": "A missing supplier read disables buying until a successful retry"
+      },
+      {
+        "journey": "commercial",
+        "label": "The new supplier price needs its own decision and signature"
+      },
+      {
+        "journey": "commercial",
+        "label": "The refreshed report retains the newly signed supplier decision"
+      },
+      {
+        "journey": "commercial",
+        "label": "A different price between review and save leaves the old decision intact"
+      },
+      {
+        "journey": "commercial",
+        "label": "A change to the rationale blocks approval until the buyer reads it again"
+      },
+      {
+        "journey": "commercial",
+        "label": "A failed review in Records cannot record an empty supplier price"
+      },
+      {
+        "journey": "commercial",
+        "label": "Canceling a supplier review leaves the draft and the signed record intact"
+      },
+      {
+        "journey": "commercial",
+        "label": "The retry shows the recorded 50 parts and separates the prior signer from the next action"
+      },
+      {
+        "journey": "commercial",
+        "label": "Viewing 100 parts blocks approval until the buyer restores the 50-part supplier order"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_actuals_history_pg.py::test_run_stays_bound_to_original_decision_and_outcome",
+      "backend/tests/test_actuals_legacy_import.py::test_qualified_invoice_currency_survives_preview_and_import",
+      "backend/tests/test_actuals_legacy_import.py::test_per_hundred_invoice_keeps_the_price_and_order_size",
+      "backend/tests/test_actuals_legacy_import.py::test_seconds_are_normalized_once_before_saving_and_replaying",
+      "backend/tests/test_part_specs_api.py::test_supplier_review_follows_the_recorded_price_and_source",
+      "backend/tests/test_supplier_decision_basis.py::test_private_pdf_cache_follows_supplier_review_and_recovers_the_original_after_restore",
+      "backend/tests/test_supplier_decision_basis.py::test_supplier_history_checks_each_price_on_a_page_with_one_context_read",
+      "backend/tests/test_actuals_history_pg.py::test_all_parts_excludes_an_older_signature_but_the_selected_run_retains_it",
+      "backend/tests/test_actuals_history_pg.py::test_an_older_supplier_signature_survives_the_fifty_row_report_limit",
+      "frontend/src/lib/api-retry.test.ts::classic decision actions use the reviewed versions and never retry stale terms",
+      "frontend/src/lib/decision-review.test.ts::approval and disposition timestamps survive a round trip to the microsecond",
+      "frontend/src/lib/decision-review.test.ts::every explicit supplier decision echoes the amount and source shown, including a known empty price",
+      "backend/tests/test_supplier_decision_basis.py::test_a_signer_must_review_a_replacement_decision_even_at_the_same_price",
+      "backend/tests/test_supplier_decision_basis.py::test_recording_requires_the_supplier_terms_the_buyer_reviewed",
+      "backend/tests/test_supplier_decision_basis.py::test_an_unpriced_choice_does_not_pick_up_a_price_entered_in_another_tab",
+      "backend/tests/test_part_specs_api.py::test_an_edit_and_approval_cannot_both_win_on_the_same_review",
+      "backend/tests/test_actuals_history_pg.py::test_catalog_import_keeps_the_buyers_newer_price_and_yearly_quantity",
+      "backend/tests/test_actuals_history_pg.py::test_catalog_spec_review_compares_the_last_committed_finish",
+      "backend/tests/test_pilot_report.py::test_all_parts_requires_priced_annual_quantities_before_reporting_yearly_savings",
+      "backend/tests/test_catalog_bodies.py::test_unknown_and_parent_prices_stay_off_the_current_orders",
+      "backend/tests/test_catalog_run_service.py::test_list_without_a_price_never_borrows_a_price_from_a_different_list",
+      "backend/tests/test_catalog_run_service.py::test_a_parent_lot_is_never_a_unit_price_for_each_body",
+      "backend/tests/test_cost_pdf_unicode.py::test_low_cost_pdf_keeps_its_prices_in_print",
+      "backend/tests/test_cost_pdf_unicode.py::test_print_keeps_the_price_with_its_unit_next_to_a_long_redesign_note"
+    ],
+    "gap": "Compare frozen predictions with independent job records that include timing, yield and delivered cost."
+  },
+  "E06": {
+    "title": "Engineering screening boundaries",
+    "source": "docs/enterprise/evidence.md#L41",
+    "shows": "The tube fixture returns a wall measurement and a specialist referral without an allowable pressure or approval.",
+    "browser": [
+      {
+        "journey": "progress",
+        "label": "320 referral cannot approve"
+      },
+      {
+        "journey": "progress",
+        "label": "390 geometry survived referral"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_pressure_referral.py::test_stored_trial_refers_complete_geometry_even_when_a_caller_asserts_review"
+    ],
+    "gap": "A qualified engineer must verify the material, service conditions and applicable code before any design decision."
+  },
+  "E07": {
+    "title": "Historical fit lineage and withdrawal",
+    "source": "docs/enterprise/evidence.md#L42",
+    "shows": "Undoing a shop adjustment preserves the link to the affected decision and keeps unresolved effects visible. The earlier Fusion revision can no longer receive approval.",
+    "browser": [
+      {
+        "journey": "commercial",
+        "label": "Retired adjustment links survive undo without clearing unknown impact"
+      },
+      {
+        "journey": "commercial",
+        "label": "The Fusion revision is approved for the return check"
+      },
+      {
+        "journey": "commercial",
+        "label": "Undoing the shop adjustment blocks a new approval of the same Fusion revision"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_actuals_history_pg.py::test_impact_tracks_a_saved_adjustment_past_undo_and_loss_of_sources"
+    ],
+    "gap": "Reconcile historical adjustments, exports and downstream decisions against the buyer's records."
+  },
+  "P01": {
+    "title": "Constrained resource scheduling",
+    "source": "docs/enterprise/product.md#L32",
+    "shows": "The simulation schedules only one of two 180-minute jobs in a 240-minute workstation window.",
+    "browser": [
+      {
+        "journey": "planning",
+        "label": "180 + 180 cannot fit a single 240-minute window"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_decisions.py::test_shared_window_cannot_take_both_jobs_and_alternate_does_not_consume_original_slot",
+      "backend/tests/test_planning_entered_pg.py::test_incomplete_confirmations_and_private_validation_errors_never_write"
+    ],
+    "gap": "Check the schedule against actual shifts, tooling, staffing and existing bookings at each plant."
+  },
+  "P02": {
+    "title": "Capacity investment and alternatives",
+    "source": "docs/enterprise/product.md#L34",
+    "shows": "The simulation preserves known annual cash and withholds a dated forecast if the route or booked orders differ.",
+    "browser": [
+      {
+        "journey": "planning-portfolio",
+        "label": "Losing order-2 keeps one dollar annual net and withholds the three dollar dated estimate"
+      },
+      {
+        "journey": "planning-portfolio",
+        "label": "An estimate for an extra shift cannot price a contract for the same orders"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_finance_basis.py::test_untyped_route_cannot_discard_expenses_and_turn_a_loss_into_a_payback",
+      "backend/tests/test_planning_finance_basis.py::test_missing_cash_currency_withholds_only_investments_and_marks_old_results",
+      "backend/tests/test_planning_integrity_pg.py::test_legacy_payback_without_cash_currency_must_be_rechecked_before_export",
+      "frontend/src/components/v4/decisions/plan-finance.test.ts::missing currency and route corrections are available without rewriting stored inputs",
+      "backend/tests/test_planning_dated_cash.py::test_dated_estimate_stays_with_its_route_when_the_same_orders_change_hands",
+      "backend/tests/test_planning_dated_cash.py::test_unscoped_dated_estimate_cannot_price_any_option_even_with_identical_orders",
+      "backend/tests/test_planning_integrity_pg.py::test_legacy_forecast_reused_across_options_cannot_enter_a_packet",
+      "frontend/src/components/v4/decisions/plan-finance.test.ts::an earlier comparison cannot display a dated value copied across alternatives",
+      "backend/tests/test_planning_dated_cash.py::test_partial_booking_withholds_the_full_dated_estimate_but_keeps_known_annual_net"
+    ],
+    "gap": "Obtain verified demand, equipment costs and dated cash flows before making an investment decision."
+  },
+  "P03": {
+    "title": "Concentration and disruption",
+    "source": "docs/enterprise/product.md#L36",
+    "shows": "A simulated outage removes both suppliers that depend on the same production resource.",
+    "browser": [
+      {
+        "journey": "disruption",
+        "label": "An outage removes both vendors with one underlying capacity"
+      },
+      {
+        "journey": "planning",
+        "label": "One repeated spend line holds money and shares while capacity remains visible"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_finance_basis.py::test_unknown_spend_currency_withholds_shares_not_demand_or_capacity",
+      "backend/tests/test_planning_portfolio.py::test_shared_resource_and_shared_subcontractor_cannot_be_counted_twice",
+      "backend/tests/test_planning_decisions.py::test_reused_spend_reference_withholds_money_without_losing_demand_or_capacity",
+      "frontend/src/components/v4/decisions/plan-finance.test.ts::a repeated spend line hides the old total and its shares while keeping the distinct rows"
+    ],
+    "gap": "Verify supplier ownership, shared subcontractors and recovery capacity with each facility."
+  },
+  "P04": {
+    "title": "Substitution and change impact",
+    "source": "docs/enterprise/product.md#L38",
+    "shows": "Missing certification prevents the simulation from treating two parts as substitutes or calculating a saving.",
+    "browser": [
+      {
+        "journey": "disruption",
+        "label": "Missing certification blocks the whole comparison"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_portfolio.py::test_missing_requirements_are_never_a_positive_family_match"
+    ],
+    "gap": "Have the design authority verify drawings, interfaces and certification before approving any substitution."
+  },
+  "P05": {
+    "title": "Stock movement and service exposure",
+    "source": "docs/enterprise/product.md#L40",
+    "shows": "Reserved pieces still incur carrying cost. Reversing an issue restores the reservation without increasing free stock.",
+    "browser": [
+      {
+        "journey": "disruption",
+        "label": "Reversing the issue restores the hold without increasing free stock"
+      },
+      {
+        "journey": "disruption",
+        "label": "A reservation preserves 98 owned piece-days and a 32 cent carrying cost"
+      },
+      {
+        "journey": "disruption",
+        "label": "A temporary physical deficit keeps carrying cost on hold after a reversal"
+      }
+    ],
+    "tests": [
+      "frontend/src/components/v4/decisions/plan-finance.test.ts::older carrying estimates need an owned-stock basis, including a zero estimate",
+      "backend/tests/test_planning_carrying.py::test_owned_pieces_still_cost_money_when_none_are_available",
+      "backend/tests/test_planning_carrying.py::test_a_reserved_issue_and_reversal_change_only_the_value_balance",
+      "backend/tests/test_planning_carrying.py::test_unreconciled_and_older_reports_never_offer_an_unverified_carrying_cost",
+      "backend/tests/test_planning_portfolio.py::test_reserved_units_are_consumed_once_with_partial_reversal",
+      "backend/tests/test_planning_entered.py::test_new_worksheet_cannot_turn_a_blank_confirmation_into_stock"
+    ],
+    "gap": "Reconcile stock movements, reservations and quarantines with the buyer's warehouse records."
+  },
+  "P06": {
+    "title": "Benefits ledger and reversals",
+    "source": "docs/enterprise/product.md#L42",
+    "shows": "Opposite two-cent posting errors on separate orders block the simulated benefit even when the total balances.",
+    "browser": [
+      {
+        "journey": "planning-portfolio",
+        "label": "Equal and opposite mispostings do not cancel"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_portfolio.py::test_control_by_order_catches_equal_and_opposite_mispostings"
+    ],
+    "gap": "Have finance reconcile actual orders and reversals against an approved baseline before recognizing savings."
+  },
+  "P07": {
+    "title": "Exception ownership and escalation",
+    "source": "docs/enterprise/product.md#L44",
+    "shows": "A reopened exception cannot close with the same resolution reference a second time.",
+    "browser": [
+      {
+        "journey": "disruption",
+        "label": "A previously used resolution cannot close a reopened exception"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_api_pg.py::test_reopened_exception_needs_a_fresh_resolution_reference"
+    ],
+    "gap": "Name owners and deputies, then rehearse escalation against the customer's deadlines."
+  },
+  "N01": {
+    "title": "Footwear size, side and revision",
+    "source": "docs/enterprise/nike.md#L72",
+    "shows": "Each ordered pair needs the selected fixture. Reassigning both sides restores arrival. An insert change reopens 52 of 100 uses.",
+    "browser": [
+      {
+        "journey": "footwear",
+        "label": "A revised insert reopens 52 of 100 uses and leaves the other 48 alone"
+      },
+      {
+        "journey": "footwear",
+        "label": "A medium pair in another market cannot replace the ordered fixture use"
+      },
+      {
+        "journey": "footwear",
+        "label": "Review opens the exact fixture ID for the ordered use"
+      },
+      {
+        "journey": "footwear",
+        "label": "Correcting both sides restores arrival without moving another market"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_industry.py::test_fixture_change_affects_only_linked_uses_and_transfer_scope",
+      "backend/tests/test_planning_footwear.py::test_a_different_market_cannot_cover_the_ordered_use_on_another_fixture",
+      "backend/tests/test_planning_footwear.py::test_the_demanded_left_use_cannot_borrow_a_right_side_from_another_fixture",
+      "backend/tests/test_planning_footwear.py::test_an_order_without_demand_lines_still_needs_every_size_on_the_selected_tool",
+      "backend/tests/test_planning_footwear.py::test_another_fixture_uses_its_own_revision_approval",
+      "frontend/src/components/v4/decisions/simulation.test.ts::a planner can reach and correct the fixture for one pair without moving the family"
+    ],
+    "gap": "Validate size, side and insert revision mappings against a real tooling family."
+  },
+  "N02": {
+    "title": "Factory eligibility",
+    "source": "docs/enterprise/nike.md#L79",
+    "shows": "A suspended transfer site cannot borrow an active sister site's eligibility.",
+    "browser": [
+      {
+        "journey": "footwear",
+        "label": "Suspension at transfer blocks site Y even with an active sister site"
+      },
+      {
+        "journey": "footwear",
+        "label": "A receiving suspension after the planned transfer blocks every arrival"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_footwear_pg.py::test_site_directory_cannot_move_job_or_lend_sister_approval",
+      "backend/tests/test_planning_transfer_record.py::test_recorded_transfer_during_site_suspension_withholds_all_arrivals",
+      "backend/tests/test_planning_transfer_record.py::test_old_review_must_recheck_an_unavailable_destination"
+    ],
+    "gap": "Confirm each factory's approved scope and effective suspension dates."
+  },
+  "N03": {
+    "title": "Tool lifetime and allocation",
+    "source": "docs/enterprise/nike.md#L85",
+    "shows": "One more reserved cycle turns an exact fit into a one-cycle shortage.",
+    "browser": [
+      {
+        "journey": "planning-transfer",
+        "label": "Exhausted remaining physical life"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_tool_life.py::test_a_single_new_reservation_breaks_an_exact_fit_without_counting_life_twice"
+    ],
+    "gap": "Reconcile remaining life with tool counters and service records."
+  },
+  "N04": {
+    "title": "Shift schedule",
+    "source": "docs/enterprise/nike.md#L92",
+    "shows": "A minute short holds arrival. Adding 582 minutes to an overbooked shift restores five batches with two setups. Later pairs cannot erase the first missed week.",
+    "browser": [
+      {
+        "journey": "footwear",
+        "label": "Week one stays 120 pairs short even though the final total is 180"
+      },
+      {
+        "journey": "planning-guide",
+        "label": "Two sizes need 201 starts and both unpriced options stay on hold"
+      },
+      {
+        "journey": "planning-guide",
+        "label": "Reopening preserves the quantities and unknown costs without adding any part matches"
+      },
+      {
+        "journey": "footwear",
+        "label": "A shift one minute short removes only the affected arrival"
+      },
+      {
+        "journey": "footwear",
+        "label": "Restoring the last free shift minute restores refurbishment"
+      },
+      {
+        "journey": "footwear",
+        "label": "Shift extension includes commitments even when no time remains"
+      },
+      {
+        "journey": "footwear",
+        "label": "The first batch of each size includes its setup once and the order recovers"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_weekly_demand.py::test_later_production_cannot_erase_the_first_missed_week",
+      "backend/tests/test_own_plans_pg.py::test_private_quantity_history_without_examples",
+      "scripts/enterprise/test_lab.py::ScenarioTests.test_timing_without_prices_or_budget",
+      "backend/tests/test_planning_tool_calendar.py::test_one_missing_shift_minute_withholds_only_the_affected_arrival",
+      "backend/tests/test_planning_tool_calendar.py::test_shift_deficit_includes_commitments_that_already_exceed_the_shift",
+      "backend/tests/test_planning_tool_calendar.py::test_an_unavailable_option_does_not_create_a_tool_conflict_outside_staffed_hours",
+      "frontend/src/components/v4/decisions/simulation.test.ts::each scheduled size carries setup once even when transferred in several batches",
+      "frontend/src/components/v4/decisions/plan-report.test.ts::the shift card accounts for earlier work and shows setup only on the first transfer batch"
+    ],
+    "gap": "Compare the weekly plan with staffed shifts, observed yields and actual delivery dates."
+  },
+  "N05": {
+    "title": "Material and process evidence",
+    "source": "docs/enterprise/nike.md#L99",
+    "shows": "Missing process evidence for one market holds four uses until a replacement covers that market.",
+    "browser": [
+      {
+        "journey": "footwear",
+        "label": "One market leaves exactly four manufacturing uses on hold"
+      },
+      {
+        "journey": "footwear",
+        "label": "An effective replacement fills the remaining market only"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_footwear.py::test_market_specific_records_cover_the_explicit_intersection_only"
+    ],
+    "gap": "Validate laboratory evidence against destination-specific material and process restrictions."
+  },
+  "N06": {
+    "title": "Comparable landed cost",
+    "source": "docs/enterprise/nike.md#L106",
+    "shows": "Restoring the missing process route and all eight uses brings back the $270 bid comparison.",
+    "browser": [
+      {
+        "journey": "footwear",
+        "label": "Removing the bid route withholds the converted price"
+      },
+      {
+        "journey": "footwear",
+        "label": "Restoring the route and all eight uses recovers the 270 dollar bid"
+      },
+      {
+        "journey": "planning-guide",
+        "label": "A known total stays visible without a target"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_tool_bid.py::test_omission_of_a_scoped_route_withholds_the_converted_bid",
+      "backend/tests/test_planning_entered.py::test_missing_tool_prices_suppress_dependent_comparisons_but_not_known_totals",
+      "scripts/enterprise/test_lab.py::ScenarioTests.test_unknown_target_preserves_total_and_zero_is_a_price"
+    ],
+    "gap": "Confirm quotes, freight, duties and exchange rates for the actual route."
+  },
+  "N07": {
+    "title": "Factory transfer and first article",
+    "source": "docs/enterprise/nike.md#L113",
+    "shows": "A received flag cannot replace a transfer receipt, and a receipt alone cannot clear the receiving inspection.",
+    "browser": [
+      {
+        "journey": "footwear",
+        "label": "A received flag cannot replace the owner authorization and receipt"
+      },
+      {
+        "journey": "footwear",
+        "label": "A receipt without a receiving inspection cannot schedule production"
+      },
+      {
+        "journey": "footwear",
+        "label": "A receiving suspension after the planned transfer blocks every arrival"
+      },
+      {
+        "journey": "planning-transfer",
+        "label": "A superseded result keeps its history without a current recommendation"
+      },
+      {
+        "journey": "planning-transfer",
+        "label": "Version two saves the previewed inputs and result"
+      },
+      {
+        "journey": "planning-transfer",
+        "label": "A suspended receipt blocks every arrival in a historical rerun"
+      },
+      {
+        "journey": "planning-transfer",
+        "label": "Reset on a phone restores the superseded hold without changing either saved version"
+      },
+      {
+        "journey": "planning-transfer",
+        "label": "A mixed family keeps both ordered pairs on the transferred fixture"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_transfer_record.py::test_confirmation_flag_does_not_replace_an_empty_receipt_list_or_a_matching_receipt",
+      "backend/tests/test_planning_transfer_record.py::test_recorded_transfer_during_site_suspension_withholds_all_arrivals",
+      "frontend/src/components/v4/decisions/plan-report.test.ts::a stale result keeps its record and withholds the saved arrival and worksheet recommendation",
+      "frontend/src/components/v4/decisions/plan-report.test.ts::the library withholds the same outdated recommendation as the opened result",
+      "backend/tests/test_planning_footwear_pg.py::test_prior_tooling_claims_are_readable_but_cannot_anchor_new_returns",
+      "backend/tests/test_planning_footwear.py::test_other_pairs_can_remain_on_another_fixture_during_the_transfer",
+      "backend/tests/test_planning_footwear.py::test_mismatched_uses_keep_the_invoice_but_cannot_measure_the_forecast"
+    ],
+    "gap": "Obtain signed custody evidence and a receiving site's first-article inspection."
+  },
+  "N08": {
+    "title": "Pilot outcomes and reconciliation",
+    "source": "docs/enterprise/nike.md#L120",
+    "shows": "The pilot rejects conflicting invoices. Missing observations stay unknown. Only the selected route supports the one-cent comparison.",
+    "browser": [
+      {
+        "journey": "pilot",
+        "label": "Duplicate ignored and wrong revision excluded"
+      },
+      {
+        "journey": "pilot",
+        "label": "Per pair error is exactly one cent"
+      },
+      {
+        "journey": "planning",
+        "label": "An unselected invoice route keeps the invoice total and withholds the error"
+      },
+      {
+        "journey": "planning",
+        "label": "The selected refurbishment route restores the one cent error per pair"
+      },
+      {
+        "journey": "planning",
+        "label": "Missing observations stay unknown independently of the invoice total"
+      },
+      {
+        "journey": "planning",
+        "label": "Measured zero rejects and on-time shipments remain zero"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_acceptance.py::test_invoice_includes_matched_quality_and_production_only",
+      "backend/tests/test_planning_entered.py::test_unknown_invoice_amount_never_counts_as_paid_zero_or_a_priced_comparison",
+      "backend/tests/test_planning_pilot.py::test_multi_option_invoices_need_a_route_before_comparing_cost_per_pair",
+      "backend/tests/test_planning_pilot.py::test_invoice_observations_distinguish_missing_measurements_from_measured_zero",
+      "backend/tests/test_planning_pilot.py::test_missing_observations_withhold_partial_totals_only_across_matched_rows",
+      "backend/tests/test_planning_footwear_pg.py::test_unsupported_invoice_figures_stay_in_history_but_cannot_enter_a_new_packet",
+      "frontend/src/components/v4/decisions/simulation.test.ts::invoice reconciliation leaves the route unknown until selected and preserves the saved receipt",
+      "backend/tests/test_planning_pilot.py::test_complete_return_measures_forecast_error_while_missing_target_holds_plan"
+    ],
+    "gap": "Reconcile actual production and invoice outcomes against a frozen baseline before claiming savings."
+  },
+  "N09": {
+    "title": "Process scope and qualification",
+    "source": "docs/enterprise/nike.md#L127",
+    "shows": "A process study cannot produce a release packet.",
+    "browser": [
+      {
+        "journey": "planning-transfer",
+        "label": "Process study has no release packet"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_acceptance.py::test_family_demand_receipts_ramp_and_refusal"
+    ],
+    "gap": "Qualify the proposed process with controlled factory trials and independent acceptance."
+  },
+  "A01": {
+    "title": "Noncritical pilot scope",
+    "source": "docs/enterprise/aramco.md#L36",
+    "shows": "An excluded spare cannot produce a review packet.",
+    "browser": [
+      {
+        "journey": "industrial",
+        "label": "The excluded decision cannot export a review packet"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_industrial_pg.py::test_reassignment_without_valid_scope_blocks_a_packet"
+    ],
+    "gap": "Have the equipment owner approve eligible noncritical duties and exclusions."
+  },
+  "A02": {
+    "title": "Asset and material master",
+    "source": "docs/enterprise/aramco.md#L37",
+    "shows": "Neither an empty identifier match nor a matching filename establishes eligibility for a spare.",
+    "browser": [
+      {
+        "journey": "industrial",
+        "label": "An empty match column cannot claim ID resolution"
+      },
+      {
+        "journey": "industrial",
+        "label": "A filename never grants scope to a matching shape"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_industrial.py::test_no_default_identifier_for_an_unmatched_occurrence"
+    ],
+    "gap": "Reconcile equipment, material and spare identifiers against the asset register."
+  },
+  "A03": {
+    "title": "Controlled drawings and use",
+    "source": "docs/enterprise/aramco.md#L38",
+    "shows": "A tolerance change invalidates the lot review even when geometry and measurement stay the same.",
+    "browser": [
+      {
+        "journey": "industrial",
+        "label": "A tolerance-only revision breaks the lot binding without changing the measurement"
+      },
+      {
+        "journey": "industrial",
+        "label": "Third version pins the changed tolerance and retains both worksheet digests"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_industrial.py::test_an_unchanged_shape_does_not_preserve_the_inspection"
+    ],
+    "gap": "Verify the controlled drawing, revision and lot linkage with the document owner."
+  },
+  "A04": {
+    "title": "Stock events and shortage date",
+    "source": "docs/enterprise/aramco.md#L39",
+    "shows": "Moving a receipt to day nine avoids a one-piece shortage on day ten without inventing a price difference.",
+    "browser": [
+      {
+        "journey": "planning-guide",
+        "label": "Earlier receipt removes the temporary shortage without inventing a price"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_acceptance.py::test_synchronized_spare_records_and_single_source_removal",
+      "backend/tests/test_own_plans_pg.py::test_private_quantity_history_without_examples",
+      "backend/tests/test_planning_entered_pg.py::test_private_full_plan_keeps_unknowns_through_revision_and_replay"
+    ],
+    "gap": "Reconcile stock movements and shortage dates with an approved inventory ledger."
+  },
+  "A05": {
+    "title": "Material and inspection requirements",
+    "source": "docs/enterprise/aramco.md#L40",
+    "shows": "A measurement one micrometer above the limit fails even when the inspection text says accepted.",
+    "browser": [
+      {
+        "journey": "industrial",
+        "label": "A measured 30051 exceeds 30050 despite the accepted text"
+      },
+      {
+        "journey": "industrial",
+        "label": "At 30050 the matching lot still has no release authority"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_industrial_pg.py::test_inspection_revision_replay_correction_and_certificate_conflict"
+    ],
+    "gap": "Validate measurement units and limits against genuine lot certificates and inspection plans."
+  },
+  "A06": {
+    "title": "Facility qualification",
+    "source": "docs/enterprise/aramco.md#L41",
+    "shows": "Revoking the matching facility's qualification removes its delivery option and holds the lot.",
+    "browser": [
+      {
+        "journey": "industrial",
+        "label": "An effective plant at review is rechecked on day twelve"
+      },
+      {
+        "journey": "industrial",
+        "label": "Revoking the only matching facility removes delivery and holds the lot"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_industry.py::test_dated_facility_release_and_alternative_horizon"
+    ],
+    "gap": "Confirm dated facility approvals for the exact material and manufacturing process."
+  },
+  "A07": {
+    "title": "Feasible work centres",
+    "source": "docs/enterprise/aramco.md#L42",
+    "shows": "Site Z needs its own shifts and 370 free mill minutes, including setup. At 369 minutes the on-demand total and arrival disappear.",
+    "browser": [
+      {
+        "journey": "industrial",
+        "label": "Plant Z cannot use the closed site Y calendar for delivery or an on-demand price"
+      },
+      {
+        "journey": "industrial",
+        "label": "A Z calendar with 25 minutes of transport restores arrival at minute 410 but no lot approval"
+      },
+      {
+        "journey": "industrial",
+        "label": "Two mill setups block the on-demand price and leave the stock route unchanged"
+      },
+      {
+        "journey": "industrial",
+        "label": "A single missing minute still withholds delivery"
+      },
+      {
+        "journey": "industrial",
+        "label": "Exactly 370 free minutes restore the modeled arrival and on-demand total"
+      },
+      {
+        "journey": "industrial",
+        "label": "Missing free time stays unknown even with an open shift"
+      },
+      {
+        "journey": "industrial",
+        "label": "One extra setup minute on each of two jobs consumes two free minutes"
+      },
+      {
+        "journey": "industrial",
+        "label": "The stock route keeps quantity, currency and price together in both reading directions"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_calendar_site.py::test_the_second_plant_needs_its_own_calendar_even_when_both_are_qualified",
+      "backend/tests/test_planning_entered.py::test_workshop_only_books_explicitly_qualified_jobs_with_known_readiness",
+      "backend/tests/test_planning_calendar_site.py::test_free_minutes_include_setup_once_per_job_and_station",
+      "backend/tests/test_planning_industrial_pg.py::test_an_arrival_that_omitted_setup_from_free_minutes_requires_a_new_review",
+      "frontend/src/components/v4/decisions/simulation.test.ts::station messages keep the reported shortfall separate from an unknown amount",
+      "frontend/src/components/v4/decisions/plan-report.test.ts::supply routes keep the order, amount and site separate in a right-to-left layout"
+    ],
+    "gap": "Compare plant calendars and transit assumptions with actual work center availability."
+  },
+  "A08": {
+    "title": "Supply options and cost",
+    "source": "docs/enterprise/aramco.md#L43",
+    "shows": "The ten-piece option loses its $9.57 unit price ceiling when freight is also missing.",
+    "browser": [
+      {
+        "journey": "industrial",
+        "label": "Ten pieces without a local price give a 957 cent ceiling and no total"
+      },
+      {
+        "journey": "industrial",
+        "label": "Unknown freight removes the limit instead of counting as zero"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_carrying.py::test_unconfirmed_value_never_turns_into_a_saving",
+      "backend/tests/test_planning_carrying.py::test_ordinary_receipts_issues_returns_and_reversals_apply_once",
+      "backend/tests/test_planning_industrial_pg.py::test_missing_price_returns_a_limit_only_for_costed_routes",
+      "backend/tests/test_planning_entered.py::test_entered_spare_comparison_is_a_threshold_not_a_supplier_or_savings_result"
+    ],
+    "gap": "Obtain comparable delivered quotes and confirm terms with purchasing."
+  },
+  "A09": {
+    "title": "Local content evidence",
+    "source": "docs/enterprise/aramco.md#L44",
+    "shows": "Removing, duplicating or expiring an origin reference withholds the affected credit. Distinct lines remain reviewable.",
+    "browser": [
+      {
+        "journey": "planning",
+        "label": "Local reference removed, no gain posted"
+      },
+      {
+        "journey": "planning",
+        "label": "Repeated origin lines preserve declared amounts and remove double credit"
+      },
+      {
+        "journey": "planning",
+        "label": "Two separate lines valid through release document sixty dollars"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_origin.py::test_repeated_origin_line_withholds_both_claims_without_changing_declared_spend",
+      "backend/tests/test_planning_origin.py::test_one_reference_cannot_replace_expired_or_conflicting_evidence_in_either_order",
+      "backend/tests/test_planning_industrial_pg.py::test_duplicated_origin_credit_keeps_history_but_blocks_packet_until_recalculated",
+      "frontend/src/components/v4/decisions/plan-finance.test.ts::an earlier double credit needs fresh origin lines and leaves the saved report unchanged",
+      "backend/tests/test_planning_industry.py::test_origin_reclassification_preserves_total_and_rejects_expiry",
+      "backend/tests/test_planning_entered.py::test_unknown_origin_amount_cannot_be_counted_as_zero"
+    ],
+    "gap": "Have the responsible authority validate origin records and the applicable local-content calculation."
+  },
+  "A10": {
+    "title": "Independent reviews and release",
+    "source": "docs/enterprise/aramco.md#L45",
+    "shows": "The spare-parts trial refuses the preparer’s signature and records a different review digest after an invoice correction.",
+    "browser": [
+      {
+        "journey": "pilot",
+        "label": "The preparer cannot sign their own trial"
+      },
+      {
+        "journey": "pilot",
+        "label": "Prior approval was not inherited"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_entered_pg.py::test_implicit_historical_assumptions_replay_but_cannot_be_reviewed_or_resubmitted",
+      "backend/tests/test_release_quality_pg.py::test_environment_excluded_estimate_cannot_authorize_an_unpriced_invitation"
+    ],
+    "gap": "Confirm reviewer appointments and the customer's separate production release authority."
+  },
+  "A11": {
+    "title": "Processing boundary",
+    "source": "docs/enterprise/aramco.md#L46",
+    "shows": "Missing backup retention blocks intake, and a region change cannot silently move an existing original.",
+    "browser": [
+      {
+        "journey": "location",
+        "label": "Missing backup retention blocks intake"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_tenant_controls_pg.py::test_inventory_drift_ingress_stops_before_receiving_a_body",
+      "backend/tests/test_tenant_location_pg.py::test_a_new_region_cannot_accept_or_move_an_existing_original"
+    ],
+    "gap": "Independently verify actual processing and backup locations, key custody and restore procedures."
+  },
+  "A12": {
+    "title": "Synchronized pilot rehearsal",
+    "source": "docs/enterprise/aramco.md#L47",
+    "shows": "An invoice change invalidates a signed spare-parts packet reconciled across four source exports.",
+    "browser": [
+      {
+        "journey": "pilot",
+        "label": "Align four sources and retain unknown supplier cost"
+      },
+      {
+        "journey": "pilot",
+        "label": "An invoice change retires the signed packet"
+      }
+    ],
+    "tests": [
+      "backend/tests/test_planning_pilot_sources.py::test_exact_rate_after_reversal_and_offsetting_invoice_errors"
+    ],
+    "gap": "Reconcile coordinated source exports with their owners and repeat the trial on an approved spare."
+  }
+}

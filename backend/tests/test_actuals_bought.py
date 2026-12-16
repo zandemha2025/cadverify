@@ -73,7 +73,7 @@ def test_the_summary_says_which_population_and_calibration_ignores_invoices():
     s = acc.summarize(rows)
     assert (s["parts"], s["actuals"], s["enough"]) == (0, 0, False)
     assert s["bought"]["actuals"] == 10 and s["bought"]["parts"] == 10 and s["bought"]["enough"]
-    assert s["bought"]["population"].startswith("What you paid suppliers")
+    assert s["bought"]["population"].startswith("Supplier invoices")
     assert s["population"].startswith("Your own job costs")
     prop = acc.proposal(rows)
     assert prop["parts"] == 0 and prop["processes"] == [] and not prop["enough"] and prop["bought_excluded"] == 10
@@ -103,6 +103,9 @@ def test_source_suggestion_uses_the_header_as_written_and_clears_after_a_choice(
 def test_the_import_reads_po_receipts_as_what_we_paid_a_supplier():
     headers = ["Item", "Vendor", "PO", "Receipt Date", "Qty Received", "Unit Cost"]
     assert guess_source(headers) == ("bought", "the file has a column named “Vendor”")
+    assert guess_source(["Invoice Currency"]) == ("bought", "the file has a column named “Invoice Currency”")
+    assert guess_source(["Operator"]) == ("made", "the file has a column named “Operator”")
+    assert guess_source(["Quote"]) == ("quoted", "the file has a column named “Quote”")
     m = Mapping.from_json(None, Table(headers=headers, rows=[], lines=[], kind="csv"))
     assert (m.source, m.default_kind) == ("bought", "invoice")
     assert m.public()["source_guess"] == "the file has a column named “Vendor”"

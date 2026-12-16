@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import * as material from "../part/material-choice.ts";
 import * as model from "../part/model.ts";
 import * as routes from "../routes.ts";
 import * as firstRun from "./first-run.ts";
@@ -27,7 +28,7 @@ function compare(request: object, change: object = {}) {
     "next/link": { default: ({ children }: { children: string }) => children },
     "../ui": { cx: (...words: unknown[]) => words.filter(Boolean).join(" ") },
     "../part/ctx": { usePart: () => page },
-    "../routes": routes, "../part/model": model, "./first-run": firstRun,
+    "../routes": routes, "../part/model": model, "../part/material-choice": material, "./first-run": firstRun,
   };
   const exports = {};
   runInNewContext(outputText, { exports, require: (key: string) => imports[key] ?? {} });

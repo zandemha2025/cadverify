@@ -251,8 +251,15 @@ async def import_manifest(
     errors: list = []
     now = datetime.now(timezone.utc)
 
+    from src.services.usage_legacy import controlled_terms
+
+    terms = {row[key] for row in rows for key in ("part_id", "parent_assembly") if row.get(key)}
+    protected = await controlled_terms(session, org_id, terms)
     for idx, payload in enumerate(rows):
         part_id = payload["part_id"]
+        if part_id in protected or payload.get("parent_assembly") in protected:
+            errors.append({"index": idx, "reason": "Controlled reference requires a scoped record."})
+            continue
         try:
             async with session.begin_nested():
                 existing = (

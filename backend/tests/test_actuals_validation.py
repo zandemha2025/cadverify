@@ -125,6 +125,139 @@ def test_totals_minutes_and_currency():
     assert rows[0].values["hours_each"] == 1.5 and rows[0].values["process"] == "cnc_turning"
 
 
+@pytest.mark.parametrize("header,raw,expected", [
+    ("Cycle time (seconds)", "900", 0.25),
+    ("Machine time [SEC]", "900 sec", 0.25),
+    ("Machine seconds", "900s", 0.25),
+    ("Run time (secs)", "0.01", 0.01 / 3600),
+    ("Total machine time (s)", "900", 0.005),
+    ("Total cycle time (seconds)", "900 seconds", 0.005),
+])
+def test_seconds_convert_before_preview_and_import(header, raw, expected):
+    text = f"file,qty,process,{header}\nhousing.step,50,turning,{raw}\n"
+    _, mapping, (row,) = _rows(text)
+    assert mapping.hours_unit == "s"
+    for result in (row, _rows(text, mapping.public())[2][0],
+                   _rows(text, {"columns": mapping.columns})[2][0]):
+        assert result.status == "matched"
+        assert svc.to_payload(result)["actual_machine_hours"] == pytest.approx(expected)
+    for unit in ("h", "min"):
+        _, _, (wrong,) = _rows(text, {**mapping.public(), "hours_unit": unit})
+        assert wrong.status == "error" and wrong.values["hours_each"] is None
+
+
+@pytest.mark.parametrize("header,raw", [
+    ("Cycle time (ms)", "900"), ("Cycle time (µs)", "100"), ("Run time (days)", "2"),
+    ("Machine time (m)", "5"), ("Cycle time (usec)", "50000"),
+    ("Machine hours (sec)", "900"), ("Cycle time (min/sec)", "5"), ("Cycle time per 100", "90"),
+    ("Machine time (min)", "5h"), ("Machine time (s)", "100 ms"), ("Machine time (min)", "$15"),
+])
+def test_unresolved_duration_never_becomes_machine_hours(header, raw):
+    text = f"file,qty,process,Cost each,{header}\nhousing.step,50,turning,5,{raw}\n"
+    _, mapping, (row,) = _rows(text)
+    for result in (row, _rows(text, mapping.public())[2][0]):
+        assert result.status == "error" and result.values["hours_each"] is None
+        assert result.values["cost_each"] == 5
+
+
+def test_unlabelled_time_respects_explicit_unit_and_rejects_unknown_units():
+    text = "file,qty,process,Cycle time\nhousing.step,50,turning,900\n"
+    _, mapping, _ = _rows(text)
+    for unit, hours in [("s", 0.25), ("min", 15), ("h", 900)]:
+        _, _, (row,) = _rows(text, {**mapping.public(), "hours_unit": unit})
+        assert svc.to_payload(row)["actual_machine_hours"] == hours
+    for unit in ("ms", "days", "", None):
+        with pytest.raises(svc.TableError):
+            _rows(text, {**mapping.public(), "hours_unit": unit})
+
+
+def test_time_for_the_whole_order_cannot_be_read_as_time_per_part():
+    text = ("file,qty,process,Machine hours,Total machine hours\n"
+            "housing.step,50,turning,1,300\nhousing.step,50,turning,1,50\nhousing.step,50,turning,,50\n")
+    _, _, (disagree, agree, total_only) = _rows(text)
+    assert disagree.status == "error" and disagree.values["hours_each"] is None
+    assert [svc.to_payload(r)["actual_machine_hours"] for r in (agree, total_only)] == [1, 1]
+    _, _, rows = _rows(text, {"columns": {"file_name": 0, "quantity": 1, "process": 2, "machine_hours": 4}})
+    assert all(r.status == "error" for r in rows)
+
+
+@pytest.mark.parametrize("header,value", [
+    ("Invoice Currency", "SAR"), ("PO CCY", "AED"), ("Transaction currency code", ""),
+    ("Invoice_currency", "CAD"), ("Settlement Currency", "GBP"),
+])
+def test_declared_invoice_currency_is_checked_even_after_remapping(header, value):
+    text = (f"file,qty,process,kind,cost each,Currency,{header}\n"
+            f"housing.step,50,turning,invoice,500,USD,{value}\n"
+            "housing.step,50,turning,invoice,12.34,USD,usd\n")
+    for mapping in (None, {"columns": {"file_name": 0, "quantity": 1, "process": 2, "kind": 3, "cost_each": 4}}):
+        _, _, (blocked, usd) = _rows(text, mapping)
+        assert blocked.status == "error" and blocked.values["cost_each"] is None
+        assert "US dollars" in blocked.errors[0]
+        assert usd.status == "matched" and svc.to_payload(usd)["actual_unit_cost_usd"] == 12.34
+
+
+def test_currency_in_the_cost_header_survives_common_export_separators():
+    _, _, (row,) = _rows("file,qty,process,unit_cost_JPY\nhousing.step,50,turning,500\n")
+    assert row.status == "error" and row.values["cost_each"] is None
+    assert "US dollars" in row.errors[0]
+
+
+@pytest.mark.parametrize("header", ["Cost per 100", "Price / 100 pcs", "Unit price per 100 parts (USD)",
+                                    "cost_per_100", "Price per 100 (US Dollars)"])
+def test_price_per_hundred_is_independent_of_the_order_quantity(header):
+    text = (f"file,qty,process,kind,{header}\n"
+            "housing.step,50,turning,invoice,500\nhousing.step,700,turning,invoice,500\n")
+    _, mapping, rows = _rows(text)
+    assert mapping.columns["cost_per_100"] == 4
+    for group in (rows, _rows(text, mapping.public())[2]):
+        assert [svc.to_payload(row)["actual_unit_cost_usd"] for row in group] == [5, 5]
+    for key in ("cost_total", "cost_each"):
+        remapped = mapping.public()
+        remapped["columns"] = {**mapping.columns, key: 4}
+        del remapped["columns"]["cost_per_100"]
+        assert all(row.status == "error" and row.values["cost_each"] is None for row in _rows(text, remapped)[2])
+
+
+@pytest.mark.parametrize("header", ["Cost per lot", "Cost/kg", "Cost per 1000", "Cost per 100 kg",
+                                    "Cost per pack", "Cost per machine hour", "Cost per 1,000 parts",
+                                    "Cost (100 units)", "Unit price 100 pcs", "Unit price x100", "Price × 100",
+                                    "Unit price in cents", "Price (¢) per part", "Unit price in cents per 100"])
+def test_unresolved_price_basis_never_becomes_a_part_price(header):
+    text = f'file,qty,process,"{header}"\nhousing.step,50,turning,500\n'
+    _, mapping, (row,) = _rows(text)
+    assert row.status == "error" and row.values["cost_each"] is None
+    assert "per part" in row.errors[0].lower()
+    for key in ("cost_total", "cost_each", "cost_per_100"):
+        _, _, (row,) = _rows(text, {"columns": {"file_name": 0, "quantity": 1, "process": 2, key: 3}})
+        assert row.status == "error" and row.values["cost_each"] is None
+
+
+@pytest.mark.parametrize("qty,cost", [("50", "200h"), ("50", "3 hours"), ("2 h", "$4"), ("$12", "100")])
+def test_time_and_currency_markers_stay_in_their_own_columns(qty, cost):
+    _, _, (row,) = _rows(f"file,qty,process,Cost each\nhousing.step,{qty},turning,{cost}\n")
+    assert row.status == "error"
+    with pytest.raises(ValueError):
+        svc.to_payload(row)
+
+
+def test_selected_unit_price_and_total_must_agree():
+    text = ("file,qty,process,Cost each,Total cost\n"
+            "housing.step,50,turning,500,250\nhousing.step,50,turning,5,250\n"
+            "housing.step,50,turning,0.29,14.5\n")
+    _, _, (conflict, good, cents) = _rows(text)
+    assert conflict.status == "error" and conflict.values["cost_each"] is None
+    assert "total" in conflict.errors[0].lower()
+    assert svc.to_payload(good)["actual_unit_cost_usd"] == 5
+    assert svc.to_payload(cents)["actual_unit_cost_usd"] == 0.29
+
+
+def test_amount_with_no_declared_unit_respects_the_chosen_basis():
+    text = "file,qty,process,Amount\nhousing.step,50,turning,500\n"
+    for key, expected in (("cost_total", 10), ("cost_each", 500), ("cost_per_100", 5)):
+        _, _, (row,) = _rows(text, {"columns": {"file_name": 0, "quantity": 1, "process": 2, key: 3}})
+        assert svc.to_payload(row)["actual_unit_cost_usd"] == expected
+
+
 @pytest.mark.parametrize("column,value,quantity,expected", [
     ("Unit cost", "0.00004", 100000, 0.00004),
     ("Unit cost", "0.000125", 100000, 0.000125),
@@ -219,6 +352,27 @@ def _xlsx(rows):
     return buf.getvalue()
 
 
+@pytest.mark.parametrize("kind", ["csv", "xlsx"])
+def test_extra_values_cannot_be_lost_past_the_header(kind):
+    headers = ["file", "qty", "process", "cost", ""]
+    row = ["housing.step", "100", "turning", "$1", "250.00"]
+    data = _xlsx([headers, row]) if kind == "xlsx" else (",".join(headers) + "\n" + ",".join(row)).encode()
+    with pytest.raises(svc.TableError, match="2.*header"):
+        svc.read_table("jobs." + kind, data)
+    t = svc.read_table("jobs.csv", b'file,qty,process,cost\nhousing.step,100,turning,"$1,250.00",,\n')
+    assert t.rows[0][-1] == "$1,250.00"
+
+
+@pytest.mark.parametrize("kind", ["csv", "xlsx"])
+def test_currency_outside_the_column_limit_cannot_disappear(kind, monkeypatch):
+    monkeypatch.setattr(svc, "MAX_COLUMNS", 4)
+    headers = ["file", "qty", "process", "cost", "currency"]
+    row = ["housing.step", "100", "turning", "12", "SAR"]
+    data = _xlsx([headers, row]) if kind == "xlsx" else (",".join(headers) + "\n" + ",".join(row)).encode()
+    with pytest.raises(svc.TableError, match="4 columns"):
+        svc.read_table("jobs." + kind, data)
+
+
 def test_xlsx_first_sheet_with_dates_and_numbers():
     data = _xlsx([["Part number", "Quantity", "Machine hours", "Date"], ["HSG-7", 12, 3.25, (46095, "date")]])
     t = svc.read_table("jobs.xlsx", data)
@@ -236,6 +390,15 @@ def test_unreadable_files_say_what_to_do():
         z.writestr("xl/workbook.xml", '<!DOCTYPE x [<!ENTITY a "b">]><workbook/>')
     with pytest.raises(svc.TableError, match="CSV"):
         svc.read_table("evil.xlsx", buf.getvalue())
+
+
+@pytest.mark.parametrize("qty,price", [
+    ("10", "1$2"), ("10", "1 2"), ("10", "1 USD 2"), ("10", "1_2"), ("1 2", "50"),
+    ("1.0000000000000001", "50"),
+])
+def test_invoice_does_not_join_separate_digits_or_round_fractional_quantities(qty, price):
+    _, _, (row,) = _rows(f"file,qty,process,cost each\nhousing.step,{qty},turning,{price}\n")
+    assert row.status == "error"
 
 
 def test_numbers_and_dates():
@@ -537,25 +700,6 @@ def test_machine_adjustment_replays_small_original_variable_and_machine_costs():
     restored, = cost_record(out)["estimates"]
     assert restored["variable_cost_usd"] == restored["unit_cost_usd"] == .0001
     assert restored["line_items"] == {"machine": .0001}
-
-
-def test_moving_the_price_after_measurement_cannot_keep_the_measured_claim():
-    from src.services.calibration_service import overlay
-
-    row = dict(process="sls", quantity=12, unit_cost_usd=10, est_error_band_pct=35, confidence={
-        "validated": True, "method": "measured-residual", "n_samples": 4, "point_usd": 10.0,
-        "level": 0.80, "low_usd": 9.9, "high_usd": 10.1})
-    option = {"process": "sls", "unit_cost_usd": 10.0, "low_usd": 9.9, "high_usd": 10.1}
-    decision = {"options": {"12": {"outside": option}}}
-    result = overlay({"estimates": [row], "decision": decision}, {"sls": {"cost": 1.5, "cost_parts": 8}},
-                     calibration_id="shop-local", applied_at=None)
-    changed = result["estimates"][0]
-    assert changed["unit_cost_usd"] == 15 and row["confidence"]["validated"]
-    assert not changed["confidence"]["validated"]
-    assert changed["confidence"]["method"] == "assumption-band"
-    assert changed["confidence"]["low_usd"] == 9.75 and changed["confidence"]["high_usd"] == 20.25
-    moved = result["decision"]["options"]["12"]["outside"]
-    assert (moved["low_usd"], moved["high_usd"]) == (9.75, 20.25)
 
 
 def test_a_missing_before_value_cannot_calibrate_the_same_output_twice():

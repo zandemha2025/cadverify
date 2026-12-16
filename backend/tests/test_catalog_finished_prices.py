@@ -20,6 +20,8 @@ EXCLUSIONS = [
     pytest.param({"spec_excluded": True}, id="spec"),
     pytest.param({"environment_excluded": True}, id="environment"),
     pytest.param({"route_complete": False}, id="incomplete"),
+    pytest.param({"operation_scope": {"required": ["machine", "inspection"]},
+                  "line_items": {"machine": 7}, "route_complete": True}, id="missing-inspection"),
 ]
 
 

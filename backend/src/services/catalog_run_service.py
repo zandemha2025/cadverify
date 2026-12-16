@@ -30,6 +30,7 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
+import math
 import os
 import re
 from datetime import datetime, timezone
@@ -553,8 +554,6 @@ def quantity_ladder(quantity: Optional[int]) -> list[int]:
     ladder: list[int] = list(QTY_LADDER)
     if quantity is None or quantity <= 0 or quantity in ladder:
         return ladder
-    import math
-
     interior = ladder[1:-1]
     nearest = min(interior, key=lambda q: abs(math.log(q) - math.log(quantity)))
     return sorted([q for q in ladder if q != nearest] + [quantity])
@@ -1775,6 +1774,12 @@ CASE WHEN cost_decisions.result_json IS NULL THEN NULL ELSE
        SELECT jsonb_agg(
          COALESCE((SELECT jsonb_object_agg(k, v) FROM jsonb_each(e) AS t(k, v)
                    WHERE k IN ({_sql_names(_BOARD_ESTIMATE_KEYS)})), '{{}}'::jsonb)
+         || CASE WHEN e ? 'operation_scope' THEN jsonb_build_object(
+              'operation_scope', CASE WHEN jsonb_typeof(e -> 'operation_scope') = 'object' THEN
+                (SELECT jsonb_object_agg(k, v) FROM jsonb_each(e -> 'operation_scope') AS scope(k, v)
+                 WHERE k IN ('required', 'output', 'rate_sha256')) END,
+              'line_items', e -> 'line_items')
+            ELSE '{{}}'::jsonb END
          || CASE WHEN e ? 'drivers' THEN jsonb_build_object('drivers', COALESCE((
               SELECT jsonb_agg(jsonb_build_object('name', d -> 'name', 'value', d -> 'value')
                 || CASE WHEN d ->> 'name' = 'material_cost' AND jsonb_typeof(d -> 'source') = 'string'

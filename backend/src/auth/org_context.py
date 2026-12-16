@@ -270,8 +270,16 @@ async def revoke_org_api_keys(
 
     Membership removal and credential invalidation share one transaction, so a
     key cannot survive offboarding and become usable in another organization.
-    The caller owns flush/commit.
+    The caller owns flush/commit. Lock the account before its membership, then
+    revoke in a new statement so even an issuance that just committed is visible.
     """
+    await session.execute(
+        select(Membership.id)
+        .select_from(User)
+        .join(Membership, Membership.user_id == User.id)
+        .where(User.id == user_id, Membership.org_id == org_id)
+        .with_for_update(key_share=True)
+    )
     result = await session.execute(
         update(ApiKey)
         .where(

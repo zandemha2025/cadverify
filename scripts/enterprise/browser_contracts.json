@@ -1,0 +1,752 @@
+{
+  "homepage": {
+    "minimum": 45,
+    "required": [
+      "Homepage comes from the selected build",
+      "One account action in the introduction without samples or sales links",
+      "File handling is linked before signup",
+      "/developers retires to the local homepage",
+      "/sample?view=design retires to the local homepage",
+      "/pricing retires to the local homepage",
+      "/plans retires to the local homepage",
+      "A canceled V4 checkout returns to billing",
+      "320 rtl keeps account creation readable and reachable",
+      "Escape returns focus to the menu button",
+      "844 reduced motion keeps account creation usable",
+      "The demo offers local video, captions and a direct signup",
+      "The demo opens four decisions with the limits of the example",
+      "Which file do I need? opens from the keyboard",
+      "Can I use an estimate as a quote? opens from the keyboard",
+      "Security explains who can see saved designs",
+      "Saved files, training and deletion limits are explained",
+      "No unsolicited tracking dialog or choice",
+      "Escaping the draft does not grant consent",
+      "Declining leaves all three processors off",
+      "Declining still applies after the account round trip",
+      "A synthetic file drop does not start an upload or account flow",
+      "Keyboard entry opens the two-field signup without a staged part",
+      "The signup form links to the account privacy notice",
+      "Returning visitors can sign in without supplying a design",
+      "Signup stays empty after switching back from sign-in",
+      "No file, account request or telemetry before consent",
+      "No page errors"
+    ],
+    "artifact": "signup-390.png"
+  },
+  "fusion-guide": {
+    "minimum": 13,
+    "required": [
+      "The reference limits Fusion to a local experiment",
+      "The API guide link stays on the test site",
+      "The operator can distinguish a canceled preview from retained bytes",
+      "320px overview and headings fit",
+      "Return link opens the Fusion section",
+      "The local experiment asks search engines to leave it out of results"
+    ],
+    "artifact": "guide-1280.png"
+  },
+  "fusion-retry": {
+    "minimum": 14,
+    "required": [
+      "960px · The receipt displays immutable settings and file identity",
+      "960px · Retry and reopen pass no replacement data or destination"
+    ],
+    "artifact": "320-result.png"
+  },
+  "organization": {
+    "minimum": 45,
+    "required": [
+      "Switch replaces the imports document with Home",
+      "A fresh imports document reads the intended empty history",
+      "Reopened menu shows the selected organization",
+      "Stale preview carries the original file and both identity constraints",
+      "Snapshot read refused for the original actor and organization",
+      "Retry writes one staged batch only",
+      "A stale read cannot render the other organization's snapshot"
+    ],
+    "artifact": "wrong-org-blocked.png"
+  },
+  "controls": {
+    "minimum": 38,
+    "required": [
+      "Open hold prevents ownership transfer",
+      "Downloaded original matches synthetic bytes",
+      "Standard policy keeps the receipt and withholds the original",
+      "Restoring the restricted policy returns the same original",
+      "A saved pause removes the picker without a reload",
+      "Resuming restores the picker in the same tab"
+    ],
+    "artifact": "audit.png"
+  },
+  "session": {
+    "minimum": 22,
+    "required": [
+      "An open viewer tab stops optional tools on a restricted membership refresh",
+      "Incident hold blocks owner",
+      "Resolved hold restores standard account eligibility",
+      "Owner can reach controls without a file picker",
+      "Paused viewer has neither a picker nor admin controls",
+      "Ending the pause restores the normal picker",
+      "The paused owner opens organization controls at 320 pixels",
+      "Controlled access keeps the decision history but removes geometry and original CAD",
+      "A pause closes the open decision on return to the tab",
+      "A simulated membership outage cannot reopen a paused decision",
+      "A paused buyer can check sent requests without opening an inbox or a new release",
+      "A simulated read-only refresh closes open administrator controls"
+    ],
+    "artifact": "paused-owner-320.png"
+  },
+  "decision": {
+    "minimum": 75,
+    "required": [
+      "A tracking-free decision changes consent only on explicit withdrawal",
+      "old snapshot and all four signatures remain",
+      "Re-run is distinct, independent review required",
+      "Offline retry sends a new read and stays recoverable",
+      "Reconnect restores the exact filtered use without a click"
+    ],
+    "artifact": "history.png"
+  },
+  "queue": {
+    "minimum": 54,
+    "required": [
+      "Each width retains one draft through five warm trials and a separate reload",
+      "1280px retains the exact selection and filters after link",
+      "320px retains the exact selection and filters after link",
+      "An inaccessible record cannot reappear on return to the queue",
+      "Reconnecting a second open queue drops the withdrawn use",
+      "An open queue retires a timed grant without navigation",
+      "An open detail closes when its read grant expires",
+      "An offline viewer cannot retrieve the use",
+      "A real reconnect fetches the permitted rows again",
+      "An untouched visible queue loses access even without a reconnect event",
+      "A second session revises the open draft",
+      "200% moved draft focuses a readable queue update",
+      "200% moved draft reaches the next permitted action with Tab",
+      "A moved draft leaves 50 accessible rows on the original filtered page",
+      "Keyboard recovery finds the revised draft under the same filters",
+      "320px revoked use focuses a readable queue update",
+      "320px revoked use reaches the next permitted action with Tab",
+      "Renewed access clears the old notice without restoring a revoked selection"
+    ],
+    "artifact": "queue-revoked.png"
+  },
+  "reviewer": {
+    "minimum": 40,
+    "required": [
+      "Old tab cannot withdraw a replacement signature",
+      "New delegation cannot inherit old signature or draft",
+      "Interrupted save replays exactly one signature",
+      "No stale form after reviewer loses authority"
+    ],
+    "artifact": "stale-signature.png"
+  },
+  "release-policy": {
+    "minimum": 31,
+    "required": [
+      "The unread quote keeps its price and offers a direct route to replies",
+      "The buyer opens an unverified reply with the original quantity and price",
+      "Part and quote details fit a narrow screen",
+      "A shop search recovers the original reply",
+      "The same sub-cent quote stays excluded in actual costs",
+      "Existing CAD link closed after policy and stale save",
+      "Rollback keeps old link off"
+    ],
+    "artifact": "rolled-back.png"
+  },
+  "transition": {
+    "minimum": 34,
+    "required": [
+      "Frozen policy rejects writes",
+      "Browser receives exact assembly units and cents",
+      "Two annual lots show the price behind each rounded site amount",
+      "The demand download adds the same two site amounts as the screen",
+      "An unpriced unit has no dollar total on screen or in the annual row"
+    ],
+    "artifact": "replayed.png"
+  },
+  "scoped": {
+    "minimum": 83,
+    "required": [
+      "A transposed response cannot swap plant prices",
+      "Twenty selected items prevent a twenty-first selection",
+      "A second use references the same file, part and revision",
+      "A read grant permits a quantity check for the exact use version",
+      "Interrupted access verification hides the linked quantity result",
+      "Retry restores all three linked quantity inputs",
+      "A revised use hides the old result and rejects the stale quantity request",
+      "An explicit recheck uses the revised reference",
+      "Revocation denies the linked check and removes the draft and reference"
+    ],
+    "artifact": "two-results.png"
+  },
+  "engineering": {
+    "minimum": 38,
+    "required": [
+      "Recheck preserves measured body and rule",
+      "Open shell has no apparent result"
+    ],
+    "artifact": "comparison.png"
+  },
+  "access": {
+    "minimum": 168,
+    "required": [
+      "Drag finishes right syncs the slider, quantity and ranked estimate",
+      "200% keyboard selection syncs the slider, quantity and ranked estimate",
+      "imports-approved-zoom has no reported automated violations or horizontal overflow"
+    ],
+    "artifact": "imports-approved-zoom.png"
+  },
+  "imports": {
+    "minimum": 161,
+    "required": [
+      "Read-back resolves the same operation once",
+      "Reason required even after rollback confirmation",
+      "Another organization cannot reopen a known snapshot",
+      "Empty history directs administrators to their own files",
+      "New import starts blank without requesting or offering an example",
+      "Keeping a draft preserves the rejected file and its practice warning",
+      "Clearing removes the file, controls and practice flag but keeps the source"
+    ],
+    "artifact": "history-mobile.png"
+  },
+  "imports-linked": {
+    "minimum": 48,
+    "required": [
+      "Only the quality source carries the hold",
+      "Fresh quality review lifts the import hold only",
+      "Old scenario cannot inherit the reviewed correction"
+    ],
+    "artifact": "reviewed.png"
+  },
+  "imports-worksheet": {
+    "minimum": 52,
+    "required": [
+      "Corrected source bytes and earlier proof are traceable",
+      "Corrected result survives a fresh history load",
+      "Invalid UTF-8 never resubmits the prior file",
+      "One-line files retain a singular count and the actual shortage",
+      "Stock CSV template downloads with only six headers",
+      "Stock template maps all six columns and saves only the supplied row",
+      "Stock headers alone cannot save a worksheet",
+      "Stock template leaves the worksheet empty without sample actions",
+      "Pairs CSV template downloads with only six headers",
+      "Pairs template maps all six columns and saves only the supplied row",
+      "Pairs headers alone cannot save a worksheet",
+      "Pairs template leaves the worksheet empty without sample actions",
+      "The import introduction offers no sample"
+    ],
+    "artifact": "held.png"
+  },
+  "quality": {
+    "minimum": 64,
+    "required": [
+      "export retrieves the exact superseded submission",
+      "changed revision loses eligibility",
+      "malformed scope cannot show unrelated cases",
+      "inspection after issue holds the certificate"
+    ],
+    "artifact": "eligible-list.png"
+  },
+  "inspection": {
+    "minimum": 32,
+    "required": [
+      "The earlier reviewed snapshot has lost its supplier release action",
+      "History still contains the earlier specification"
+    ],
+    "artifact": "inspection-history.png"
+  },
+  "planning": {
+    "minimum": 160,
+    "required": [
+      "Qualified opportunities = $300.00",
+      "Repeated origin lines preserve declared amounts and remove double credit",
+      "A distinct expired line earns no credit",
+      "Two separate lines valid through release document sixty dollars",
+      "One cent difference quarantines the duplicate",
+      "Week-two worker absence removes exactly the affected job",
+      "Refurbishment leaves 150 cycles after reservations and the order is 51 short",
+      "Releasing 51 cycles restores the exact fit",
+      "Members start without assumed stock or demand",
+      "A member sees the shortage after reservations without supplying a price",
+      "Missing capacity stays unknown after rounding up starts",
+      "Explicit capacity exposes the three missing starts",
+      "Switching quantities preserves unfinished stock without reusing a result",
+      "An unselected invoice route keeps the invoice total and withholds the error",
+      "The selected refurbishment route restores the one cent error per pair",
+      "Missing observations stay unknown independently of the invoice total",
+      "Measured zero rejects and on-time shipments remain zero",
+      "One repeated spend line holds money and shares while capacity remains visible"
+    ],
+    "artifact": "held-job.png"
+  },
+  "planning-guide": {
+    "minimum": 41,
+    "required": [
+      "Blank freight is unknown",
+      "Price and time permit internal review only",
+      "A yield shock changes starts, time and fee",
+      "A known total stays visible without a target",
+      "Two sizes need 201 starts and both unpriced options stay on hold",
+      "Reopening preserves the quantities and unknown costs without adding any part matches"
+    ],
+    "artifact": "guide-1280.png"
+  },
+  "planning-portfolio": {
+    "minimum": 56,
+    "required": [
+      "Corrected postings restore only the modeled difference",
+      "Closed version remains immutable",
+      "An unnamed forecast cannot fund the selected investment",
+      "An estimate for an extra shift cannot price a contract for the same orders",
+      "The corrected contract cash flow stays negative",
+      "Only the route with both orders can use the full dated estimate",
+      "Losing order-2 keeps one dollar annual net and withholds the three dollar dated estimate",
+      "The explicit dated order set replays without reassignment"
+    ],
+    "artifact": "final-order.png"
+  },
+  "planning-transfer": {
+    "minimum": 70,
+    "required": [
+      "An unavailable inspector stops the exact fit",
+      "One micrometre over tolerance blocks lot",
+      "Process study has no release packet",
+      "A superseded result keeps its history without a current recommendation",
+      "Version two saves the previewed inputs and result",
+      "A suspended receipt blocks every arrival in a historical rerun",
+      "Reset on a phone restores the superseded hold without changing either saved version",
+      "A mixed family keeps both ordered pairs on the transferred fixture"
+    ],
+    "artifact": "changed-insert.png"
+  },
+  "planning-timing": {
+    "minimum": 13,
+    "required": [
+      "Exact 100-use revision D result",
+      "Median correct visible result under two seconds"
+    ],
+    "artifact": "timings.json"
+  },
+  "supplier": {
+    "minimum": 163,
+    "required": [
+      "Two equally priced bids remain distinct",
+      "Same command and receipt for actions",
+      "CAD retry returns the approved file with the draft intact",
+      "ZIP retry returns the approved file with the draft intact",
+      "Denied bid clears the form and request content immediately",
+      "Denied CAD download clears the request and draft without a file",
+      "Denied ZIP download clears the request and draft without a file",
+      "Revoking one request leaves the other facility's manifest unchanged",
+      "Old request offers no duplicate replacement"
+    ],
+    "artifact": "closed-on-denial.png"
+  },
+  "evidence": {
+    "minimum": 78,
+    "required": [
+      "Three independent signatures",
+      "Withdrawn receipt excluded",
+      "History retains approval and rollback without the former prices",
+      "Exclusions link to the withdrawn receipt without returning its price"
+    ],
+    "artifact": "quarantined.png"
+  },
+  "commercial": {
+    "minimum": 90,
+    "required": [
+      "Setup counts only the one eligible cost",
+      "Prior approval remains in audit history",
+      "Historical price and prior signoff are excluded from current part history",
+      "An older record never invents measurements or prints NaN",
+      "A fresh read keeps the first search for approved",
+      "A fresh read keeps the first search for out of date",
+      "A fresh read keeps the first search for quarantined",
+      "Retirement targets the displayed adjustment and never republishes a held factor",
+      "An eligible run shows the saved estimate basis and offers the scoped PDF",
+      "Held run blocks report.pdf",
+      "Retry keeps export unavailable on a held run",
+      "A held shop adjustment links to the saved decision without disclosing factors",
+      "Retired adjustment links survive undo without clearing unknown impact",
+      "A pre-undo impact review cannot quarantine the decision",
+      "Preview holds unknown origins and foreign currency",
+      "A 900-second cycle previews as a quarter hour",
+      "Choosing hours blocks seconds without dropping an unrelated invoice",
+      "Restoring seconds keeps the job marked as practice",
+      "The reviewed practice job shows fifteen minutes per part",
+      "The practice price stays below one cent in the preview",
+      "Invoice counts read in order beside a right-to-left filename",
+      "The buyer reviews the full practice rate before import",
+      "Replay preserves a single excluded comparison below a cent",
+      "The comparison shows the original amounts and the matching percentage",
+      "A price per hundred stays separate from the order quantity",
+      "A conflicting price selection cannot inflate an invoice",
+      "Restoring the price basis restores the reviewed amount",
+      "The buyer sees 50 parts at five dollars each before import",
+      "A failed refresh disables the previous preview",
+      "Lost reply follows a real three-row commit",
+      "Retry counts existing entries without duplicating the import",
+      "Report separates unverified invoices and quotes",
+      "The matched count stays before its label in a right-to-left layout",
+      "The three in three-axis milling stays before the process name",
+      "The supplier signature remains on the original $0.004 per part",
+      "A changed supplier price requires review in history and private exports",
+      "The pilot flags the old approval and opens its recorded quantity",
+      "A missing supplier read disables buying until a successful retry",
+      "The new supplier price needs its own decision and signature",
+      "The refreshed report retains the newly signed supplier decision",
+      "A different price between review and save leaves the old decision intact",
+      "A change to the rationale blocks approval until the buyer reads it again",
+      "A failed review in Records cannot record an empty supplier price",
+      "Canceling a supplier review leaves the draft and the signed record intact",
+      "The retry shows the recorded 50 parts and separates the prior signer from the next action",
+      "Viewing 100 parts blocks approval until the buyer restores the 50-part supplier order",
+      "A fresh link appears on the signed record before Save note",
+      "Saving a revised outcome note removes the link, copy controls and Shared marker before reload",
+      "Saving a revised outcome note closes the same signed link in the reply, record and list",
+      "A fresh link appears on the signed record before Reopen",
+      "Reopening approval removes the link, copy controls and Shared marker before reload",
+      "Reopening approval closes the same signed link in the reply, record and list",
+      "A fresh link appears on the signed record before Withdraw",
+      "Withdrawing a signed outcome removes the link, copy controls and Shared marker before reload",
+      "Withdrawing a signed outcome closes the same signed link in the reply, record and list",
+      "History shows the shared Fusion record and the session scenario",
+      "The workbench offers the existing link before reopening",
+      "Reopening from search closes the link without replacing the tab",
+      "After Back, Share offers creation and hides the retired link",
+      "The same tab keeps its scenario and shows the reopened record as private",
+      "The Fusion revision is approved for the return check",
+      "Undoing the shop adjustment blocks a new approval of the same Fusion revision"
+    ],
+    "artifact": "history-320.png"
+  },
+  "job": {
+    "minimum": 35,
+    "required": [
+      "Supplier scope and full observations persisted under independent approval",
+      "Observed timing stays separate from blinded evidence",
+      "Missing delivered cost stays separate from a measured zero",
+      "Job detail identifies both the original source and the estimate"
+    ],
+    "artifact": "job-comparison.png"
+  },
+  "fabrication": {
+    "minimum": 26,
+    "required": [
+      "Verified worksheet binds this assembly and lot",
+      "USD 21 actual versus USD 20 worksheet remains a private comparison"
+    ],
+    "artifact": "approved-scope.png"
+  },
+  "progress": {
+    "minimum": 89,
+    "required": [
+      "no false clipboard confirmation",
+      "creator revoked the saved link",
+      "stored polymer persists USER pricing",
+      "stored polymer excludes metal stock",
+      "stored automatic persists DEFAULT pricing",
+      "stored automatic uses sheet inference",
+      "390 ^Decision keyboard return keeps the full field readable",
+      "390 ^Decision retains draft"
+    ],
+    "artifact": "v4-held.png"
+  },
+  "coverage": {
+    "minimum": 42,
+    "required": [
+      "Setup and inspection survive a quantity change",
+      "A stale flag cannot price missing inspection",
+      "Incomplete routes stay outside finished prices",
+      "Choosing Plastic records USER for the same class",
+      "Automatic requests a fresh material decision",
+      "Automatic restores DEFAULT in the saved record",
+      "Reopened Specs shows Automatic with Default Plastic",
+      "Stored material changes send no new file",
+      "Compare ranks the finished mill route at 10,000",
+      "Compare withholds the blank and its percentage change",
+      "Compare keeps the missing price readable at 320",
+      "Cost breakdown opens the mill and omits the unfinished casting",
+      "Programs uses the same saved mill price at 25",
+      "Programs keeps the price and yearly total at 320 and 1440"
+    ],
+    "artifact": "coverage-320.png"
+  },
+  "claims": {
+    "minimum": 100,
+    "required": [
+      "Missing supplier prices stay unknown and yield no savings claim",
+      "The report links directly to the pilot form",
+      "Pilot intake leads to data approval without submitting",
+      "The narrow file disclosure reaches Security by keyboard",
+      "Members can reopen the workspace without another signup",
+      "Calibration distinguishes supplier, synthetic and unsupported costs",
+      "Retry separates provider, region, storage and backups",
+      "RTL multilingual hosting at 320 fits the viewport",
+      "Keyboard users reach the last data summary entry without losing the header"
+    ],
+    "artifact": "security-hosting.png"
+  },
+  "queue-batch": {
+    "minimum": 30,
+    "required": [
+      "Completing the last reviewed use keeps its original receipt visible",
+      "Refreshing unchanged work keeps the exact selection",
+      "A later calculation retires the quoted figure on the open receipt",
+      "A withdrawn reader loses the receipt details and link"
+    ],
+    "artifact": "historical-receipt.png"
+  },
+  "pilot": {
+    "minimum": 144,
+    "required": [
+      "An invoice change retires the signed packet",
+      "One cent over per piece leaves a visible discrepancy",
+      "Destination packet reconciles the chosen route",
+      "Earlier file still replays but cannot be exported"
+    ],
+    "artifact": "order-variance.png"
+  },
+  "practice": {
+    "minimum": 37,
+    "required": [
+      "Guide at 320 fits four usable actions",
+      "Cancel keeps practice open and restores keyboard focus",
+      "Receiving a day earlier removes the shortage without adding a supplier price",
+      "The longer shift still leaves ten dollars and eighty cents over target",
+      "Meeting the sample budget never authorizes release",
+      "The owner no longer sees a supplier release link",
+      "Withdrawing the review blocks the same part for its owner",
+      "Part 00007 is ten short after reservations",
+      "End practice closes the exercise before the timer"
+    ],
+    "artifact": "practice-1280.png"
+  },
+  "imports-practice": {
+    "minimum": 34,
+    "artifact": "zoom.png",
+    "required": [
+      "Replacing the file and retrying preserves practice provenance and identity",
+      "Refresh recovers the exact active practice snapshot",
+      "A stale ordinary preview cannot mix with a committed exercise",
+      "Exactly one active source survives the two publication attempts",
+      "The full zoomed viewport shows the practice quotation warning",
+      "An ordinary file shows no practice warning",
+      "A normalized practice marker also blocks an ordinary correction"
+    ]
+  },
+  "plant": {
+    "minimum": 60,
+    "required": [
+      "Stale reservation cannot overwrite the saved crew calendar",
+      "The proposed slot actually fits and moves the job to minute 81",
+      "Both holders of a duplicate reference are excluded",
+      "The packet ties corrections to the immutable posting versions",
+      "The zoom frame contains the full posting viewport"
+    ],
+    "artifact": "trace.png"
+  },
+  "paged-exports": {
+    "minimum": 26,
+    "required": [
+      "Interruption after page two produces no import",
+      "Wrong byte hash holds the handoff",
+      "CSV bytes match the original page bodies in order",
+      "The operator can compare the local file hash on screen",
+      "The signed preview retains the practice label and exact CSV hash",
+      "Replay reuses exactly one unpublished practice snapshot"
+    ],
+    "artifact": "review.png"
+  },
+  "disruption": {
+    "minimum": 71,
+    "artifact": "capacity.png",
+    "required": [
+      "Capacity expiring before day 15 cannot supply the four missing units",
+      "A cyclic assembly suppresses the modeled net",
+      "A previously used resolution cannot close a reopened exception",
+      "A partial issue against held pieces leaves free stock unchanged",
+      "Unnamed site capacity cannot duplicate a named mill",
+      "An unnamed stock pool cannot combine A and B",
+      "A reservation preserves 98 owned piece-days and a 32 cent carrying cost",
+      "A temporary physical deficit keeps carrying cost on hold after a reversal"
+    ]
+  },
+  "audit": {
+    "minimum": 36,
+    "required": [
+      "Losing the response preserves the committed delivery",
+      "Retry two by a different administrator returns identical bytes",
+      "Changing one byte clears prior consent",
+      "One acknowledged batch records both customer administrators",
+      "A second organization has no event or delivery match",
+      "The denial lookup resolves one exact event and its delivery"
+    ],
+    "artifact": "receipt.png"
+  },
+  "location": {
+    "minimum": 28,
+    "required": [
+      "A missing key has no download or renewal",
+      "Earlier and unavailable keys are counted separately",
+      "A new hold stops an open confirmation",
+      "Held file remains readable",
+      "Current key protects the same stored file",
+      "Renewed download matches the original bytes",
+      "Oversized original stops before storage",
+      "The regional readiness label names the current upload key",
+      "Four key counts share one desktop row",
+      "Key counts fit two rows on a narrow screen"
+    ],
+    "artifact": "renewed-320.png"
+  },
+  "retention": {
+    "minimum": 49,
+    "required": [
+      "A held preview can be checked again without reloading",
+      "A late hold preserves the same receipt and stored bytes",
+      "A hold is distinct from a retry",
+      "Release lets the same receipt remove the mesh",
+      "A receipt rendered without new fields makes no completion claim",
+      "organization pending does not claim full disposal",
+      "Receipt refresh follows the same administrator to the workspace recorded at closure",
+      "The deleting administrator can still check the pending receipt",
+      "Organization closure revokes the other member's session",
+      "Account closure revokes the old session",
+      "Authenticated part removal displays its own confirmed receipt"
+    ],
+    "artifact": "held.png"
+  },
+  "footwear": {
+    "minimum": 135,
+    "required": [
+      "Family replay counts eight exact uses from nine rows",
+      "A conflicting unit cannot replace the earlier version",
+      "One market leaves exactly four manufacturing uses on hold",
+      "An effective replacement fills the remaining market only",
+      "Suspension at transfer blocks site Y even with an active sister site",
+      "returns exact 1,000-row result 5",
+      "Stock movement sheet recalculates industrial balance without a price",
+      "A revised insert reopens 52 of 100 uses and leaves the other 48 alone",
+      "The full list of unpriced invoices remains available",
+      "A rejected upload cannot display the previous ready verdict",
+      "Week one stays 120 pairs short even though the final total is 180",
+      "Restoring the due week returns the 582-minute modeled arrival",
+      "Omitting material readiness withholds every arrival",
+      "Revoked tooling sites lose the shift assignments and arrival",
+      "A received flag cannot replace the owner authorization and receipt",
+      "A receipt without a receiving inspection cannot schedule production",
+      "Deleting covered uses cannot turn the bid into a generic price",
+      "Restoring the route and all eight uses recovers the 270 dollar bid",
+      "A receiving suspension after the planned transfer blocks every arrival",
+      "A medium pair in another market cannot replace the ordered fixture use",
+      "Review opens the exact fixture ID for the ordered use",
+      "Correcting both sides restores arrival without moving another market",
+      "A shift one minute short removes only the affected arrival",
+      "Restoring the last free shift minute restores refurbishment",
+      "Shift extension includes commitments even when no time remains",
+      "The first batch of each size includes its setup once and the order recovers"
+    ],
+    "artifact": "uncovered.png"
+  },
+  "industrial": {
+    "minimum": 63,
+    "artifact": "changed.png",
+    "required": [
+      "Exact replay preserves two uses and one noncritical target",
+      "A measured 30051 exceeds 30050 despite the accepted text",
+      "At 30050 the matching lot still has no release authority",
+      "Earlier inspection replays its original file and loses packet access",
+      "A tolerance-only revision breaks the lot binding without changing the measurement",
+      "Ten pieces without a local price give a 957 cent ceiling and no total",
+      "Unknown freight removes the limit instead of counting as zero",
+      "Revoking the only matching facility removes delivery and holds the lot",
+      "The excluded decision cannot export a review packet",
+      "Another equipment tag cannot inherit the original purchase or inspection",
+      "Five attached source files retain all digests and no write authority",
+      "The trial price and route worksheet use separate charges for ten pieces",
+      "Plant Z cannot use the closed site Y calendar for delivery or an on-demand price",
+      "A Z calendar with 25 minutes of transport restores arrival at minute 410 but no lot approval",
+      "Two mill setups block the on-demand price and leave the stock route unchanged",
+      "A single missing minute still withholds delivery",
+      "Exactly 370 free minutes restore the modeled arrival and on-demand total",
+      "Missing free time stays unknown even with an open shift",
+      "One extra setup minute on each of two jobs consumes two free minutes",
+      "The stock route keeps quantity, currency and price together in both reading directions"
+    ]
+  },
+  "assembly": {
+    "minimum": 76,
+    "artifact": "pairs.png",
+    "required": [
+      "All 44 candidates were measured",
+      "The STEP file yields 22 overlaps and ten seats",
+      "The displayed total uses exactly one estimate per occurrence",
+      "The plate exposes all fourteen neighbors",
+      "A neighbor beyond the old eight-row cutoff becomes the selected part",
+      "Keyboard selection reaches a different part",
+      "Each of 32 joints is reachable from both sides",
+      "Selecting another nut moves the highlight on the rendered 3D model",
+      "A catalog nut does not propose a sheet metal route",
+      "The account control stays on the first row at 320 pixels",
+      "An unpriced repeat makes the sum pending",
+      "A rejected solid cannot use a matching catalog estimate",
+      "An empty partial scan makes no clearance claim",
+      "The earlier workspace also opens a measured neighbor",
+      "The earlier workspace shows the same priced rod and rate card",
+      "The assembly redraws on selection and stops drawing at rest"
+    ]
+  },
+  "key": {
+    "minimum": 28,
+    "artifact": "seven-days.png",
+    "required": [
+      "First key lasts seven days",
+      "Stale request created nothing",
+      "Replacement respects the shorter limit",
+      "Viewer keyboard selection stays read only",
+      "Readback survives a policy outage",
+      "Blank name creates a bounded default key"
+    ]
+  },
+  "basis": {
+    "minimum": 34,
+    "artifact": "recalculated.png",
+    "required": [
+      "The checker accepts a confirmed material during the upload",
+      "The analysis honors steel selected while the STEP probe was running",
+      "The form starts from the returned material, region and counted quantity",
+      "Invalid lot edits never upload another file",
+      "No clipped prices or text at 320 ltr",
+      "No clipped prices or text at 1280 ltr",
+      "A response for the old lot cannot masquerade as a new estimate",
+      "Retry uses the full submitted context and leaves the 3D file alone",
+      "The server returns stainless in Saudi Arabia at nine builds",
+      "Every priced lot matches its group count multiplied by nine",
+      "The selected occurrence stays on its original tree path",
+      "The nut count is eight per build and seventy-two per year",
+      "A yearly lot changes the rates while the total is still per assembly",
+      "Clearing builds restores per-assembly quantities and keeps the region",
+      "Per-build prices replace annual lot prices after reset",
+      "Choosing steel leaves the undeclared cost region at its default",
+      "A general pass cannot clear a warning on the priced wire EDM route",
+      "The disclosed grade and rate card match the priced route",
+      "Excluded finish machining has a reason and no competing price",
+      "Process findings and rate digest fit at 320",
+      "A catalog nut cannot retain the rod review"
+    ]
+  },
+  "weldment": {
+    "minimum": 62,
+    "artifact": "weldment-reviewed.png",
+    "required": [
+      "The recipient sees the exact graded preview without buyer costs or CAD",
+      "A material-only bid cannot enter the comparison",
+      "A same-total correction retires the reviewed source",
+      "A replacement rejects the prior manifest and preserves buyer history",
+      "The source preview keeps inspection requirements separate from all six lot charges",
+      "The reviewed receipt retains the inspection plan, unit inspection cost and all six lot charges"
+    ]
+  }
+}

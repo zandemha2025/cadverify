@@ -3,14 +3,10 @@
  * summary with its honest thresholds, and what a calibration would change.
  * Pure, so it runs under `node --test`.
  */
-import { quotedDollars } from "../measurements.ts";
+import { MIN_REAL_RECORDS as MIN_PARTS, MIN_HELD_OUT as MIN_PER_METHOD } from "../calibration-limits.ts";
+import { measuredNumber, quotedDollars } from "../measurements.ts";
 import { processLabel, processName } from "../process-names.ts";
 import type { Comparison, FactorEntry, HourLine, Metric, Proposal, Stats, Summary } from "./api.ts";
-
-/** Parts with actuals before ScaleCAD's accuracy for you is a fair picture (groundtruth_service.MIN_REAL_RECORDS). */
-export const MIN_PARTS = 8;
-/** Actuals a method needs before its own figure says much (costing/groundtruth.MIN_RESIDUALS). */
-export const MIN_PER_METHOD = 3;
 
 const MINUS = "−";
 
@@ -22,7 +18,8 @@ export function trim(n: number, digits = 1): string {
 /** 0.0015 → "5 s", 0.42 → "25 min", 4.1 → "4.1 h", 1234 → "1,234 h". */
 export function hoursWord(h: number | null | undefined): string {
   if (h == null || !Number.isFinite(h)) return "—";
-  if (h * 60 < 1) return `${Math.max(1, Math.round(h * 3600))} s`;
+  if (h * 3600 < 1) return `${measuredNumber(h * 3600)} s`;
+  if (h * 60 < 1) return `${Math.round(h * 3600)} s`;
   if (h < 1) return `${trim(h * 60, h * 60 < 10 ? 1 : 0)} min`;
   if (h < 100) return `${trim(h, 1)} h`;
   return `${Math.round(h).toLocaleString("en-US")} h`;
@@ -79,31 +76,38 @@ export function partsWord(n: number): string {
   return `${n} ${n === 1 ? "part" : "parts"}`;
 }
 
-/** The headline for a set of comparisons, honest about how many parts it rests on. */
-/** What you paid suppliers, against ScaleCAD's outside price: its own line, never mixed with what you made (op-18). */
 export function boughtLine(s: Summary | null): string | null {
-  const b = s?.bought;
-  if (!b || !b.actuals) return null;
-  const head = `${b.actuals} supplier ${b.actuals === 1 ? "invoice" : "invoices"} against ScaleCAD’s outside price at the same quantity`;
-  if (!b.parts) return `${head}: none comparable yet.`;
-  if (!b.enough) return `${head}: ${partsWord(b.parts)}, not enough to say how close it is; ${s!.min_parts} or more give a fair picture. They never calibrate your machines.`;
-  return `${head}: within ${absPct(b.cost.median_abs_pct)} (median) on ${partsWord(b.parts)}. They never calibrate your machines.`;
+  const lines: string[] = [];
+  for (const [row, name] of [[s?.bought, "invoice"], [s?.quoted, "quote"]] as const) {
+    if (!row?.actuals) continue;
+    const label = `${row.actuals} supplier ${name}${row.actuals === 1 ? "" : "s"}`;
+    const basis = s?.record_basis === "run" ? "this run’s outside estimate" : "the latest outside estimate";
+    const matches = `${row.compared} matched ${basis} at the same quantity`;
+    const errors = row.enough ? ` Median absolute error was ${absPct(row.cost.median_abs_pct)} across ${partsWord(row.parts)}.` : "";
+    lines.push(`${label}. ${matches}.${errors}`);
+  }
+  for (const name of ["invoice", "quote"] as const) {
+    const count = s?.supplier_excluded?.[name];
+    if (count) lines.push(`${count} unverified supplier ${name}${count === 1 ? "" : "s"} excluded from summary figures.`);
+  }
+  return lines.length ? lines.join(" ") + " Supplier records stay outside machine calibration." : null;
 }
 
 export function summaryLine(s: Summary | null): string {
   if (!s) return "";
   if (s.parts === 0) {
-    if (s.bought?.actuals && !s.actuals) return "No job you made in-house is logged yet, so how close ScaleCAD’s in-house estimates are isn’t known. Supplier invoices are compared below.";
+    if ((s.bought?.actuals || s.quoted?.actuals) && !s.actuals) return "No job you made in-house is logged yet, so how close ScaleCAD’s in-house estimates are isn’t known. See the supplier records below.";
     if (s.actuals > 0) return `${s.actuals} ${s.actuals === 1 ? "actual" : "actuals"} matched, none comparable with ScaleCAD’s estimates yet.`;
-    return s.test ? "Only test rows so far. Real actuals are compared here." : "No actuals matched to your parts yet.";
+    return s.test ? "All matching rows are excluded from the summary." : "No actuals matched to your parts yet.";
   }
   if (!s.enough) {
-    return `${partsWord(s.parts)} with actuals: not enough to say how accurate ScaleCAD is for you; ${s.min_parts} or more give a fair picture.`;
+    return `${partsWord(s.parts)} with actuals. Comparisons start at ${s.min_parts} parts.`;
   }
   const bits: string[] = [];
-  if (s.hours.n) bits.push(`machine hours within ${absPct(s.hours.median_abs_pct)}`);
-  if (s.cost.n) bits.push(`cost within ${absPct(s.cost.median_abs_pct)}`);
-  return `Checked against your real numbers on ${partsWord(s.parts)}: ${bits.join(", ")} (median).`;
+  if (s.hours.n) bits.push(`machine hours ${absPct(s.hours.median_abs_pct)}`);
+  if (s.cost.n) bits.push(`cost ${absPct(s.cost.median_abs_pct)}`);
+  const basis = s.record_basis === "run" ? "the estimates saved for this run" : "the latest estimates";
+  return `Median absolute error on ${partsWord(s.parts)} — ${bits.join(", ")}. These comparisons use ${basis}.`;
 }
 
 /** "Median 14% on 9 parts · worst +38% · 8 of 9 inside ScaleCAD's range". */
@@ -158,7 +162,7 @@ export function changeWord(process: string, kind: "hours" | "cost", factor: numb
  */
 export function calibrationLead(p: Proposal, hasOffer: boolean): string {
   if (!p.processes.length && p.bought_excluded)
-    return `Nothing to calibrate yet: your ${p.bought_excluded} supplier ${p.bought_excluded === 1 ? "invoice is" : "invoices are"} compared with ScaleCAD’s outside price and never change your machines’ estimates. Log what jobs you made in-house cost to calibrate them.`;
+    return `${p.bought_excluded} supplier ${p.bought_excluded === 1 ? "record stays" : "records stay"} outside machine calibration. Log an in-house job to calculate a change.`;
   if (!p.processes.length) return "Nothing to calibrate yet: no actual matches a checked part. Log a job against a part, or import actuals with a file name or part number.";
   if (!p.enough) {
     const counts = p.processes.map((x) => `${methodWord(x.process)} has ${Math.max(x.hours.n, x.cost.n)}`).join(", ");
@@ -241,7 +245,7 @@ export function contextLine(r: Comparison): string {
   if (r.machine) bits.push(`on ${r.machine}`);
   if (r.reference && !/STAND-IN/i.test(r.reference)) bits.push(r.reference);
   if (r.date) bits.push(dateWord(r.date));
-  if (r.test) bits.push("test numbers");
+  if (r.test) bits.push(r.kind === "bought" ? "excluded from summary" : "test numbers");
   return bits.join(" · ");
 }
 

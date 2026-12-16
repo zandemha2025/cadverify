@@ -26,26 +26,38 @@ Org-scoped: the overlay only ever reads the caller org's calibration.
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 import logging
 import math
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Iterable, Optional
 
-from sqlalchemy import select
+from sqlalchemy import Text, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.costing.confidence import band_price, confidence_interval
 from src.costing.price_scope import is_outside_twin
-from src.db.models import OrgCalibration
+from src.db.models import (
+    CostDecision,
+    GroundTruthRecordRow,
+    Organization,
+    OrgCalibration,
+)
 
 logger = logging.getLogger("cadverify.calibration")
 
 CAL_DRIVER = "your_actuals_cost"
 
 
-async def active_calibration(session: AsyncSession, org_id: str) -> Optional[OrgCalibration]:
-    """The calibration in effect for the org: its newest applied one, else None."""
+async def _lock_history(session: AsyncSession, org_id: str) -> None:
+    # Serialize the act of reading and changing the current application, even on first use.
+    await session.execute(select(Organization.id).where(Organization.id == org_id).with_for_update())
+
+
+async def _latest(session: AsyncSession, org_id: str) -> Optional[OrgCalibration]:
+    """Undo can retire the latest application even if its sources are on hold."""
     return (await session.execute(
         select(OrgCalibration)
         .where(OrgCalibration.org_id == org_id, OrgCalibration.status == "applied")
@@ -54,7 +66,70 @@ async def active_calibration(session: AsyncSession, org_id: str) -> Optional[Org
     )).scalar_one_or_none()
 
 
-async def history(session: AsyncSession, org_id: str, limit: int = 20) -> list[OrgCalibration]:
+def _pairs(row: OrgCalibration) -> set[tuple[str, str]]:
+    pairs = (row.basis or {}).get("sources")
+    if not isinstance(pairs, list) or not all(
+        isinstance(pair, list) and len(pair) == 2 and all(isinstance(key, str) and key for key in pair)
+        for pair in pairs
+    ):
+        return set()
+    return {(job, decision) for job, decision in pairs}
+
+
+async def _fingerprints(session: AsyncSession, org_id: str, pairs: set[tuple[str, str]]) -> dict:
+    """Load shared inputs once for the whole history page. Never substitute a newer estimate."""
+    from src.services.cost_decision_service import current_price_clause
+    from src.services.groundtruth_service import calibration_exclusion, row_to_public
+    from src.services.usage_access import is_controlled_many
+    from src.services.usage_service import digest
+
+    if not pairs:
+        return {}
+    jobs = {r.ulid: r for r in await session.scalars(select(GroundTruthRecordRow).where(
+        GroundTruthRecordRow.org_id == org_id, GroundTruthRecordRow.ulid.in_({j for j, _ in pairs})
+    )) if calibration_exclusion(r) in (None, "hours_only")}
+    held = await is_controlled_many(session, org_id, [r.evidence_sha256 for r in jobs.values() if r.evidence_sha256])
+    # Hash the stored JSONB in place. The application needs no duplicate copy of each complete result.
+    checksum = func.encode(func.sha256(func.convert_to(CostDecision.result_json.cast(Text), "UTF8")), "hex")
+    prices = {r.ulid: r for r in await session.execute(
+        select(CostDecision.ulid, CostDecision.mesh_hash, CostDecision.engine_version, CostDecision.params_hash,
+               checksum.label("result_sha256")).where(
+            CostDecision.org_id == org_id, CostDecision.ulid.in_({d for _, d in pairs}), current_price_clause()
+        )
+    )}
+    result = {}
+    for pair in pairs:
+        job = jobs.get(pair[0])
+        price = prices.get(pair[1])
+        if (job and price and price.result_sha256 and job.evidence_sha256
+                and job.evidence_sha256 == price.mesh_hash and price.mesh_hash not in held):
+            result[pair] = digest({"job": row_to_public(job), "estimate": list(price)})
+    return result
+
+
+def _source_hash(org_id: str, pairs: set[tuple[str, str]], factors: dict, signatures: dict) -> str | None:
+    if not pairs or not pairs.issubset(signatures):
+        return None
+    payload = [org_id, factors, [signatures[pair] for pair in sorted(pairs)]]
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def _matches(row: OrgCalibration, signatures: dict) -> bool:
+    key = (row.basis or {}).get("source_sha256")
+    return bool(key and key == _source_hash(row.org_id, _pairs(row), row.factors, signatures))
+
+
+async def _current(session: AsyncSession, row: OrgCalibration) -> bool:
+    return _matches(row, await _fingerprints(session, row.org_id, _pairs(row)))
+
+
+async def active_calibration(session: AsyncSession, org_id: str) -> Optional[OrgCalibration]:
+    latest = await _latest(session, org_id)
+    return latest if latest and await _current(session, latest) else None
+
+
+async def history(session: AsyncSession, org_id: str, limit: int | None = 20) -> list[OrgCalibration]:
     return list((await session.execute(
         select(OrgCalibration)
         .where(OrgCalibration.org_id == org_id)
@@ -77,17 +152,53 @@ def _iso(dt) -> Optional[str]:
     return dt.isoformat() if dt else None
 
 
-async def public_history(session: AsyncSession, org_id: str) -> list[dict]:
-    rows = await history(session, org_id)
-    who = await _emails(session, {r.applied_by for r in rows} | {r.undone_by for r in rows})
+async def _reviewed_history(session: AsyncSession, org_id: str, limit: int | None):
+    rows = await history(session, org_id, limit)
     active = next((r for r in rows if r.status == "applied"), None)
+    if active is None and limit is not None and len(rows) == limit:
+        active = await _latest(session, org_id)
+        if active:
+            rows.append(active)
+    signatures = await _fingerprints(session, org_id, {pair for row in rows for pair in _pairs(row)})
+    verified = {row.ulid for row in rows if _matches(row, signatures)}
+    return rows, active, verified
+
+
+async def shop_impact(session: AsyncSession, org_id: str) -> tuple[dict, dict]:
+    """An old decision can refer to a retired application beyond the recent history page."""
+    rows, active, verified = await _reviewed_history(session, org_id, limit=None)
+    current = {"status": "absent"}
+    adjustments = {}
+    for row in rows:
+        valid = row.ulid in verified
+        summary = {"id": row.ulid, "applied_at": _iso(row.applied_at),
+                   "source_sha256": (row.basis or {}).get("source_sha256")}
+        if row is active:
+            status = "active" if valid else "held"
+            current = {**summary, "status": status}
+        else:
+            status = "undone" if row.status == "undone" else "superseded"
+        adjustments[row.ulid] = {
+            **summary, "status": status, "undone_at": _iso(row.undone_at), "sources_current": valid,
+            "factors": {process: {k: f.get(k) for k in ("cost", "hours")}
+                        for process, f in row.factors.items()} if valid else {},
+        }
+    return current, adjustments
+
+
+async def public_history(session: AsyncSession, org_id: str) -> list[dict]:
+    rows, active, verified = await _reviewed_history(session, org_id, limit=20)
+    who = await _emails(session, {r.applied_by for r in rows} | {r.undone_by for r in rows})
     return [
         {
             "id": r.ulid,
             "status": r.status,
-            "in_effect": active is not None and r.id == active.id,
-            "factors": r.factors or {},
-            "basis": r.basis or {},
+            "in_effect": active is r and r.ulid in verified,
+            "held": active is r and r.ulid not in verified,
+            "sources_current": r.ulid in verified,
+            "factors": r.factors if r.ulid in verified else {},
+            "basis": {k: v for k, v in (r.basis or {}).items() if k in (
+                "parts", "applied_processes", "previous", "source_sha256", "job_count", "estimate_count")},
             "applied_at": _iso(r.applied_at),
             "applied_by": who.get(r.applied_by),
             "undone_at": _iso(r.undone_at),
@@ -107,6 +218,7 @@ async def apply(session: AsyncSession, org_id: str, user_id: Optional[int],
     """
     from src.services import accuracy_service as acc
 
+    await _lock_history(session, org_id)
     rows = await acc.comparisons(session, org_id, acc.Scope())
     prop = acc.proposal(rows)
     if not prop["enough"]:
@@ -142,10 +254,23 @@ async def apply(session: AsyncSession, org_id: str, user_id: Optional[int],
     if not offered:
         raise ValueError("Nothing new to apply: the calibration in effect already has these changes.")
     factors.update(offered)
+    # Include every job that earns the organization-wide floor, also the
+    # sources of previous factors when retaining a method from an earlier fit.
+    pairs = {(r["id"], r["record_id"]) for r in rows
+             if not r["test"] and r["kind"] != "bought" and (r["hours"] or r["cost"])}
+    if current and factors.keys() - offered.keys():
+        pairs.update(_pairs(current))
+    signatures = await _fingerprints(session, org_id, pairs)
+    source_hash = _source_hash(org_id, pairs, factors, signatures)
+    if not source_hash:
+        raise ValueError("Review the source jobs before applying a calibration.")
     row = OrgCalibration(
         org_id=org_id,
         factors=factors,
-        basis={"parts": prop["parts"], "applied_processes": sorted(offered), "previous": current.ulid if current else None},
+        basis={"parts": prop["parts"], "applied_processes": sorted(offered),
+               "previous": current.ulid if current else None, "sources": [list(pair) for pair in sorted(pairs)],
+               "job_count": len({j for j, _ in pairs}), "estimate_count": len({d for _, d in pairs}),
+               "source_sha256": source_hash},
         status="applied",
         applied_by=user_id,
         applied_at=datetime.now(timezone.utc),
@@ -168,11 +293,21 @@ def same_factors(a: Optional[dict], b: Optional[dict], tol: float = 5e-4) -> boo
     return True
 
 
-async def undo(session: AsyncSession, org_id: str, user_id: Optional[int]) -> Optional[OrgCalibration]:
-    """Undo the calibration in effect; returns it (now undone), or None if none was applied."""
-    current = await active_calibration(session, org_id)
+async def undo(session: AsyncSession, org_id: str, user_id: Optional[int],
+               expected: str | None = None) -> Optional[OrgCalibration]:
+    """Retire just the reviewed application. A legacy request is unambiguous only on first use."""
+    await _lock_history(session, org_id)
+    current = await _latest(session, org_id)
     if current is None:
         return None
+    if expected is None:
+        other = await session.scalar(select(OrgCalibration.id).where(
+            OrgCalibration.org_id == org_id, OrgCalibration.id != current.id,
+        ).limit(1))
+        if other is None:
+            expected = current.ulid
+    if current.ulid != expected:
+        raise ValueError("Review the current shop adjustment before undoing it.")
     current.status = "undone"
     current.undone_by = user_id
     current.undone_at = datetime.now(timezone.utc)

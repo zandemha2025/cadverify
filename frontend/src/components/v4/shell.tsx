@@ -14,14 +14,15 @@ import { useAuth } from "@/components/ui/auth-provider";
 import { API_BASE } from "@/lib/api-base";
 import { browserPendingPartStore, peekPendingPartFor } from "@/lib/pending-part";
 import { ANALYTICS_PREFERENCES_EVENT } from "@/lib/analytics";
-import { CHOICES_EVENT, choicesSummary, readChoices, type PrivacyChoices } from "@/lib/privacy-choices";
+import { CHOICES_EVENT, choicesSummary, readChoices, trackingFreePath, type PrivacyChoices } from "@/lib/privacy-choices";
+import { inEnabledDocument } from "@/lib/processors";
 import { NAV, R, GO_KEYS, sectionOf } from "./routes";
 import { setPendingFile } from "./pending-file";
 import { Palette, PaletteProvider, searchWords, usePalette } from "./palette";
 import { cx } from "./ui";
 import { WorkBar } from "./work/work-bar";
 import { useFocusTrap } from "./moments/focus";
-import { checkBlockedLine } from "./viewer-access";
+import { checkBlockedLine, isCustomerAdmin, isCustomerWriter } from "./viewer-access";
 import { accessNotice, accessReader, checkoutNotice, initialAccess, type Usage, type Orgs, type UploadAccess } from "./upload-access";
 import { retireLegacyPreviews } from "./part/mesh-cache";
 import { switchBlockReason } from "./part/store-activity";
@@ -45,9 +46,10 @@ const ShellContext = React.createContext<{
   usage: Usage | null;
   uploadAccess: UploadAccess;
   refreshUsage: () => void;
+  reportUnavailablePhone: () => void;
   /** Set for an org viewer: the line saying why Check a part is off. */
   checkBlocked: string | null;
-}>({ organization: null, pickFile: () => {}, openShortcuts: () => {}, usage: null, uploadAccess: "pending", refreshUsage: () => {}, checkBlocked: null });
+}>({ organization: null, pickFile: () => {}, openShortcuts: () => {}, usage: null, uploadAccess: "pending", refreshUsage: () => {}, reportUnavailablePhone: () => {}, checkBlocked: null });
 
 export function useShell() {
   return React.useContext(ShellContext);
@@ -63,6 +65,48 @@ export function UploadAccessNotice() {
       {uploadAccess === "failed" && <button className="btn ink sm" type="button" onClick={refreshUsage}>Retry access</button>}
       {uploadAccess === "changed" && <button className="btn ink sm" type="button" onClick={() => window.location.replace(R.home)}>Open Home</button>}
     </>
+  );
+}
+
+type HoldReason = "phone-unavailable" | "controlled" | "paused";
+
+
+// Only recovery, containment and account safety stay available during an incident.
+// Controlled workspaces can also read their governed decisions.
+function holdForPage(access: UploadAccess, path: string): HoldReason | null {
+  if (access === "phone-unavailable") {
+    return path === R.home || path === R.check || path === R.phone ? access : null;
+  }
+  if (access !== "paused" && access !== "controlled") return null;
+  if (path === R.controls || path === R.security || path === R.data || path === R.sourcing) return null;
+  if (access === "controlled" && path === R.queue) return null;
+  return access;
+}
+
+export function UploadHold({ reason, showControls = false, showSent = false }: {
+  reason: HoldReason;
+  showControls?: boolean;
+  showSent?: boolean;
+}) {
+  return (
+    <main className="world page" style={{ display: "grid", placeItems: "center", padding: 24 }}>
+      <section style={{ maxWidth: 460, minWidth: 0, overflowWrap: "anywhere" }}>
+        <h1 className="lead">
+          {reason === "phone-unavailable" ? "Phone codes unavailable" : reason === "paused" ? "Uploads paused" : "Controlled uploads only"}
+        </h1>
+        <p className="sub" role="status">{accessNotice[reason]}</p>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 20 }}>
+          {showControls && <Link className="btn ink" href={R.controls}>Organization controls</Link>}
+          {reason === "controlled" && <Link className="btn" href={R.queue}>Decisions</Link>}
+          {showSent && <Link className="btn" href={R.sourcing + "?tab=sent"}>Sent requests</Link>}
+          {reason === "phone-unavailable" && <>
+            <Link className="btn ink" href="/contact#general">Contact support</Link>
+            <Link className="btn" href={R.parts}>Saved parts</Link>
+          </>}
+          <button type="button" className="btn" onClick={() => window.location.reload()}>Check access again</button>
+        </div>
+      </section>
+    </main>
   );
 }
 
@@ -107,7 +151,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     if (!accountId) return new Response(null, { status: 401 });
     return workspaceFetch(path, { ...init, headers: accountHeaders(accountId) });
   }), [accountId]);
-  const refreshUsage = reader.refresh;
+  const { refresh: refreshUsage, reportUnavailablePhone } = reader;
 
   React.useEffect(() => setSingleKeys(readSingleKeyShortcuts()), []);
   const changeSingleKeys = (enabled: boolean) => {
@@ -169,7 +213,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   // is off, and anything that would open the file picker lands on the check
   // page, which says why.
   const organization = orgs?.list.find((o) => o.org_id === orgs.active) ?? null;
-  const checkBlocked = checkBlockedLine(organization);
+  const checkBlocked = checkBlockedLine(organization, orgs?.accountCanWrite);
   const blocked = accessNotice[uploadAccess] ?? checkBlocked;
 
   const pickFile = React.useCallback(() => {
@@ -203,9 +247,17 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     return () => { live = false; };
   }, [canResume, workspaceId]);
 
+  const section = sectionOf(pathname);
+  const limited = uploadAccess === "controlled" || uploadAccess === "paused";
+  const holdEntry = holdForPage(uploadAccess, pathname);
+  const showSent = limited && isCustomerWriter(me?.role, organization?.org_role, checkBlocked);
+  const phonePageBlocked = pathname === R.phone && uploadAccess !== "phone" && uploadAccess !== "ready";
+  const showControls = limited && isCustomerAdmin(me?.role, organization?.org_role, checkBlocked);
+  const canSearch = Boolean(workspaceId) && !limited && !phonePageBlocked && !holdEntry;
+
   // ⌘K / Ctrl K opens search from anywhere; ? and go-to letters only outside text fields and dialogs.
   React.useEffect(() => {
-    if (!workspaceId) return;
+    if (!canSearch) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -227,7 +279,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [palette, shortcuts, singleKeys, router, workspaceId]);
+  }, [palette, shortcuts, singleKeys, router, canSearch]);
 
   if (uploadAccess === "unassigned") return (
     <main className="ob" data-ui="v4" style={{ display: "grid", placeItems: "center", padding: 24 }}>
@@ -259,9 +311,8 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     </main>
   );
 
-  const section = sectionOf(pathname);
   return (
-    <ShellContext.Provider value={{ organization, pickFile, openShortcuts: () => setShortcuts(true), usage, refreshUsage, checkBlocked, uploadAccess }}>
+    <ShellContext.Provider value={{ organization, pickFile, openShortcuts: () => setShortcuts(true), usage, refreshUsage, reportUnavailablePhone, checkBlocked, uploadAccess }}>
       <div className="ob" data-ui="v4">
         <header className="bar">
           <Link className="brand" href={R.home}>
@@ -272,14 +323,14 @@ function ShellInner({ children }: { children: React.ReactNode }) {
             ScaleCAD
           </Link>
           <nav ref={navRef} aria-label="Main" className={cx(navMore.left && "more-l", navMore.right && "more-r")} style={{ display: "flex", flexWrap: "wrap" }} onScroll={measureNav}>
-            {NAV.map((n) => (
+            {NAV.filter(n => !limited || n.href === R.home || (uploadAccess === "controlled" && n.href === R.queue)).map((n) => (
               <Link key={n.key} className={cx("pl", section === n.key && "on")} href={n.href} aria-current={section === n.key ? "page" : undefined}>
                 {n.label}
                 {n.pilot ? <small>{navTag(n.key, usage)}</small> : null}
               </Link>
             ))}
           </nav>
-          <button className="find" type="button" disabled={!workspaceId} onClick={() => palette.setOpen(true)} aria-keyshortcuts="Meta+K Control+K">
+          <button className="find" type="button" disabled={!canSearch} onClick={() => palette.setOpen(true)} aria-keyshortcuts="Meta+K Control+K">
             <span className="find-copy">{searchWords(palette.extra).button}</span>
             <span className="kbd" aria-hidden="true">⌘K</span>
           </button>
@@ -312,10 +363,10 @@ function ShellInner({ children }: { children: React.ReactNode }) {
               router.push(R.check);
             }}
           />}
-          {workspaceId && <Bell />}
+          {workspaceId && !limited && <Bell />}
           <AccountMenu usage={usage} orgs={orgs} singleKeys={singleKeys} onShortcuts={() => setShortcuts(true)} />
         </header>
-        {returned ? (
+        {returned && !limited ? (
           <div className="toast" role="status" style={{ position: "absolute", right: 16, top: 66, zIndex: 20, maxWidth: "calc(100% - 32px)", flexWrap: "wrap" }}>
             <span>{checkoutNotice({ usage, orgs, uploadAccess })}</span>
             {canResume && waiting && (
@@ -329,18 +380,22 @@ function ShellInner({ children }: { children: React.ReactNode }) {
             </button>
           </div>
         ) : null}
-        {workspaceId ? (
+        {holdEntry ? (
+          <UploadHold reason={holdEntry} showControls={showControls} showSent={showSent} />
+        ) : workspaceId && !phonePageBlocked ? (
           <>
             {children}
-            <WorkBar />
-            <Palette onPickFile={pickFile} onShortcuts={() => setShortcuts(true)} singleKeys={singleKeys} checkBlocked={blocked} />
+            {!limited && <WorkBar />}
+            {canSearch && <Palette onPickFile={pickFile} onShortcuts={() => setShortcuts(true)} singleKeys={singleKeys} checkBlocked={blocked} />}
           </>
         ) : (
           <main style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", justifyContent: "center", padding: 24 }}>
-            <UploadAccessNotice />
+            {uploadAccess === "viewer" ? (
+              <><span role="status">{checkBlocked}</span><Link className="btn" href={R.home}>Open Home</Link></>
+            ) : <UploadAccessNotice />}
           </main>
         )}
-        {shortcuts ? <Shortcuts onClose={() => setShortcuts(false)} singleKeys={singleKeys} onSingleKeysChange={changeSingleKeys} /> : null}
+        {shortcuts && canSearch ? <Shortcuts onClose={() => setShortcuts(false)} singleKeys={singleKeys} onSingleKeysChange={changeSingleKeys} /> : null}
       </div>
     </ShellContext.Provider>
   );
@@ -421,6 +476,7 @@ function AccountMenu({
   }, [open]);
 
   const active = orgs?.list.find((o) => o.org_id === orgs.active) ?? null;
+  const limited = orgs?.mode === "controlled" || orgs?.mode === "paused";
   const email = user?.email ?? "";
   const who = initials(email);
   const role = active?.org_role ? active.org_role[0].toUpperCase() + active.org_role.slice(1) : user?.role ?? "";
@@ -521,7 +577,7 @@ function AccountMenu({
             </label>
           ) : null}
           {switchError && <p role="alert" style={{ margin: "0 10px 8px" }}>{switchError}</p>}
-          {usage && !usage.unlimited ? (
+          {!limited && usage && !usage.unlimited ? (
             <div style={{ margin: "0 10px 8px", padding: "10px 12px", borderRadius: 12, background: "rgba(20,24,31,.04)", display: "flex", flexDirection: "column", gap: 6 }}>
               <span style={{ display: "flex", justifyContent: "space-between" }}>
                 <span style={{ color: "var(--ink2)" }}>{pro ? "Pro checks this month" : "Free checks"}</span>
@@ -541,7 +597,7 @@ function AccountMenu({
             </div>
           ) : null}
           <div style={{ height: 1, background: "var(--rule)", margin: "2px 10px 4px" }} />
-          {links.map(([label, href, note]) => (
+          {links.filter(([, href]) => !limited || href === R.security || href === R.data).map(([label, href, note]) => (
             <Link key={href} href={href} onClick={() => setOpen(false)} style={{ display: "flex", justifyContent: "space-between", padding: "7px 10px", borderRadius: 10, color: "var(--ink)", textDecoration: "none" }}>
               {label}
               <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>{note}</span>
@@ -554,7 +610,9 @@ function AccountMenu({
               <Link href={R.data} onClick={() => setOpen(false)} style={{ fontSize: 12.5 }}>
                 Details
               </Link>
-              <small style={{ display: "block", color: "var(--ink3)", fontSize: 12 }}>{choicesSummary(consent)}</small>
+              <small style={{ display: "block", color: "var(--ink3)", fontSize: 12 }}>
+                {inEnabledDocument() && !trackingFreePath(location.pathname) ? choicesSummary(consent) : "All off on this page"}
+              </small>
             </span>
             <button
               type="button"
@@ -568,21 +626,23 @@ function AccountMenu({
             </button>
           </div>
           <div style={{ height: 1, background: "var(--rule)", margin: "4px 10px" }} />
-          <Link href={`${R.home}?welcome=1`} onClick={() => setOpen(false)} style={{ display: "flex", justifyContent: "space-between", padding: "7px 10px", borderRadius: 10, color: "var(--ink)", textDecoration: "none" }}>
-            Start here<span style={{ color: "var(--ink3)", fontSize: 12.5 }}>get started</span>
-          </Link>
-          <button
-            type="button"
-            className="btn sm ghost"
-            onClick={() => {
-              setOpen(false);
-              buttonRef.current?.focus();
-              onShortcuts();
-            }}
-            style={{ justifyContent: "space-between", color: "var(--ink)", margin: "0 2px", fontWeight: 400, fontSize: 13.5 }}
-          >
-            Keyboard shortcuts{singleKeys ? <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>?</span> : null}
-          </button>
+          {!limited && <>
+            <Link href={`${R.home}?welcome=1`} onClick={() => setOpen(false)} style={{ display: "flex", justifyContent: "space-between", padding: "7px 10px", borderRadius: 10, color: "var(--ink)", textDecoration: "none" }}>
+              Start here<span style={{ color: "var(--ink3)", fontSize: 12.5 }}>get started</span>
+            </Link>
+            <button
+              type="button"
+              className="btn sm ghost"
+              onClick={() => {
+                setOpen(false);
+                buttonRef.current?.focus();
+                onShortcuts();
+              }}
+              style={{ justifyContent: "space-between", color: "var(--ink)", margin: "0 2px", fontWeight: 400, fontSize: 13.5 }}
+            >
+              Keyboard shortcuts{singleKeys ? <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>?</span> : null}
+            </button>
+          </>}
           {askOut ? (
             <div className="swap" role="alertdialog" aria-label="Sign out" style={{ margin: "4px 6px 2px", padding: "10px 12px", borderRadius: 12, background: "var(--bad-bg)", display: "flex", flexDirection: "column", gap: 8 }}>
               <span style={{ color: "var(--ink2)" }}>Sign out{active ? ` of ${active.name}` : ""}? You&apos;re signed out on every device. Saved parts and decisions stay.</span>

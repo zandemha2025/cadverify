@@ -15,6 +15,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { cancelBatch, getBatchProgress, type BatchProgress } from "@/lib/api/batch";
 import { R } from "../routes";
+import { partViewHref } from "../part/url-state";
 import { unitDollars } from "../measurements";
 import { Content, Empty, Fig, Figs, Loading, PageHead, Panel, Sheet, cx } from "../ui";
 import { markWorkSeen, registerWork, runKey } from "../work/work-bar";
@@ -576,7 +577,7 @@ function PartRow({ r, machines, onRecheck, rechecking, readOnly }: { r: BoardRow
   const href = r.part_key ? R.part(r.part_key) : null;
   const warning = listPriceWarning(r);
   const priceReview = warning && r.part_key && r.cost_decision_id && Number.isSafeInteger(r.quantity) && r.quantity > 0
-    ? `${R.part(r.part_key, r.cost_decision_id, { lens: "decide" })}&qty=${r.quantity}` : null;
+    ? partViewHref(r.part_key, r.cost_decision_id, "decide", r.quantity, null) : null;
   const cheaper = !r.price_withheld && r.cheaper_outside && positivePrice(r.cheaper_outside.unit_cost_usd) ? r.cheaper_outside : null;
   const sub = (s: string) => {
     const i = s.indexOf(" · ");

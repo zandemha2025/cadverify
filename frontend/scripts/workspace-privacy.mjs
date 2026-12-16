@@ -321,7 +321,12 @@ async function run(browser, proof) {
     assert.equal(status.status(), 404);
     assert.equal(price.status(), 404);
     await page.getByRole("heading", { name: "Part not found" }).waitFor();
-    await page.getByText("Nothing saved for this part", { exact: true }).waitFor();
+    const desk = page.getByRole("main", { name: "Decisions" });
+    await desk.getByRole("heading", { name: "No record is available to this account", exact: true }).waitFor();
+    assert.equal(await desk.getByRole("link", { name: "Check a part" }).getAttribute("href"), "/app/check");
+    const visible = await page.locator("body").innerText();
+    assert(!visible.includes(filename) && !visible.includes(oldLabel) && !visible.includes(key));
+    assert.equal(await page.locator("canvas,.pv > .sheet,.rank").count(), 0);
     const refusal = await get(glb + "?units=mm");
     assert.equal(refusal.status(), 404);
     assert.match(refusal.headers()["content-type"], /application\/json/);
@@ -330,7 +335,7 @@ async function run(browser, proof) {
       assert(!text.includes(filename) && !text.includes(oldLabel));
     }
     await clean(true);
-    await frame(name, page.locator("main.world.pv"));
+    await frame(name, desk);
     await clean(true);
     assert.equal(previews, before);
     verified({ source: 404, decision: 404, directPreview: 404, automaticPreviewRequests: 0, legacyOpens: 0 });
@@ -500,7 +505,7 @@ async function run(browser, proof) {
   const changingAccount = await stageInAnotherTab(false);
   const afterAccountLimits = await stageInAnotherTab(true);
   await signOutWithOpenResult();
-  const secondId = (await api("/api/auth/signup", account())).user.id;
+  const secondId = (await api("/api/auth/signup", { ...account(), name: "Workshop" })).user.id;
   assert(secondId && secondId !== ownerId);
   const next = await api(orgs);
   assert.equal(next.organizations.length, 1);
@@ -552,13 +557,16 @@ async function run(browser, proof) {
   assert.equal(removed.status(), 200);
   const result = await removed.json();
   assert(result.id && result.target === key && result.scope === "part");
-  const receipt = page.getByRole("dialog", { name: "Part deleted" });
-  await receipt.getByRole("status").filter({ hasText: "Deleted. The stored file and every record of it are gone." }).waitFor({ timeout: 75_000 });
+  const receipt = page.getByRole("dialog", { name: "Part deletion receipt" });
+  await receipt.getByRole("status").filter({ hasText: "ScaleCAD removed the part from the catalog. File cleanup is complete for active storage. Backups and earlier versions may remain." }).waitFor({ timeout: 75_000 });
   assert((await receipt.innerText()).includes(result.id));
   const persisted = await api("/api/proxy/data-deletions/" + encodeURIComponent(result.id));
   assert.equal(persisted.id, result.id);
   assert.equal(persisted.target, key);
   assert.equal(persisted.status, "done");
+  assert.equal(persisted.files.state, "complete");
+  assert.equal(persisted.files.final_sweep_due_at, null);
+  assert(persisted.completed_at);
   assert.equal(persisted.removed.cost_records, 1);
   assert.equal(persisted.files.steps_done, persisted.files.steps_total);
   assert(persisted.files.removed > 0);

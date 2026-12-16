@@ -150,7 +150,7 @@ async function waitForRevision(designId: string, n: number): Promise<Design> {
 }
 
 /** Generate the next revision with one parameter changed, then check it like an upload. */
-export function startStudioRevision(key: string, origin: StudioOrigin, changes: { problem: string; param: StudioParam; value: number }[], materialClass: string) {
+export function startStudioRevision(key: string, origin: StudioOrigin, changes: { problem: string; param: StudioParam; value: number }[], materialClass?: string) {
   const { problem, param, value } = changes[0];
   const plan = { ...origin.plan } as Record<string, unknown>;
   for (const c of changes) plan[c.param.key] = c.value;

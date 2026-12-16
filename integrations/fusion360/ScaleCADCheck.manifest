@@ -1,0 +1,11 @@
+{
+  "autodeskProduct": "Fusion",
+  "type": "addin",
+  "id": "",
+  "author": "ScaleCAD",
+  "description": {"": "Preview a saved STEP export for a local ScaleCAD experiment."},
+  "version": "0.2.0",
+  "runOnStartup": false,
+  "supportedOS": "windows|mac",
+  "editEnabled": true
+}

@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, MagicMock
 from ulid import ULID
 
 from src.auth import keys_api
+from src.auth.org_binding import bind_gate_org, release_gate_org
 from src.auth.dashboard_session import require_dashboard_session
 
 _PG = os.environ.get("DATABASE_URL", "").startswith("postgresql")
@@ -265,9 +266,10 @@ async def test_rotate_audit_failure_never_commits_revocation(monkeypatch):
             return self.row
 
     session = AsyncMock()
+    session.scalar.return_value = None  # No tenant lifetime restriction.
     session.execute.side_effect = [
         Result(("org-1", "member")),
-        Result(("rotate-me", "org-1", "oldpref", "read", None)),
+        Result(("rotate-me", "oldpref", "read", None)),
         Result((99,)),
     ]
 
@@ -297,6 +299,7 @@ async def test_rotate_audit_failure_never_commits_revocation(monkeypatch):
 _ENDPOINTS = (
     ("GET", "", None),
     ("GET", "/org", None),
+    ("GET", "/policy", None),
     ("POST", "", {"name": "New connection"}),
     ("POST", "/7/rotate", None),
     ("PATCH", "/7", {"name": "Changed"}),
@@ -306,16 +309,26 @@ _ENDPOINTS = (
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("method,path,body", _ENDPOINTS)
-async def test_key_settings_refuse_a_stale_workspace_before_any_write(monkeypatch, method, path, body):
+@pytest.mark.parametrize("changed_after_admission", [False, True])
+async def test_key_settings_refuse_a_stale_workspace_before_any_write(
+    monkeypatch, method, path, body, changed_after_admission,
+):
     session = AsyncMock()
     session.__aenter__.return_value = session
     row = MagicMock()
     row.first.return_value = ("current", "admin")
+    row.all.return_value = []
     session.execute.return_value = row
+    session.scalar.return_value = "Current workshop"
+    monkeypatch.setattr(keys_api, "_max_key_days", AsyncMock(return_value=5))
     monkeypatch.setattr(keys_api, "_session", lambda: lambda: session)
-    async with _client(1) as client:
-        r = await client.request(method, "/api/v1/keys" + path, json=body,
-                                 headers={"X-ScaleCAD-Workspace-ID": "previous"})
+    token = bind_gate_org(1, "previous") if changed_after_admission else None
+    headers = {} if changed_after_admission else {"X-ScaleCAD-Workspace-ID": "previous"}
+    try:
+        async with _client(1) as client:
+            r = await client.request(method, "/api/v1/keys" + path, json=body, headers=headers)
+    finally:
+        release_gate_org(token)
     assert r.status_code == 409
     assert r.headers["X-ScaleCAD-Workspace-Changed"] == "1"
     assert r.json()["detail"]["code"] == "workspace_changed"

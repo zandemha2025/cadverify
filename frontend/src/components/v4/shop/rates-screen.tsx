@@ -12,6 +12,7 @@ import Link from "next/link";
 import { API_BASE } from "@/lib/api-base";
 import { workspaceFetchRequired } from "@/lib/workspace-binding";
 import { R, TABS } from "../routes";
+import { unitDollars as money } from "../measurements";
 import { Content, Empty, Loading, PageHead, Panel, Sheet, Src, cx } from "../ui";
 import { useShell } from "../shell";
 import {
@@ -52,8 +53,6 @@ import {
   draftFormFrom,
   type DraftForm,
 } from "./rates-derive";
-
-const money = (v: number) => `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 type Shop = { id: string; name: string; region: string | null; source: string | null };
 
@@ -707,7 +706,7 @@ function RatePreview({
   const hours = laborLine?.name.match(/(\d+(?:\.\d+)?) h$/)?.[1];
   const presets = [base - 10, base, base + 10, base + 20, base + 30].filter((v) => v > 0);
   const qty = headlineQty(cur.d.quantities);
-  const changed = Math.abs(p.delta) >= 0.005;
+  const changed = p.delta !== 0;
   const deltaText = !changed ? "$0.00" : `${p.delta > 0 ? "+" : "−"}${money(Math.abs(p.delta))}`;
   const c = counts;
 

@@ -1,100 +1,63 @@
-# Production deploys (Render: web + api + worker)
+# Deploy ScaleCAD on Render
 
-Verified 2026-11-14. The three live services, all deployed from this repo on
-Render, all with auto-deploy **off**:
+A website release can leave the running API and worker in place. A database change needs a maintenance window and a tested recovery path. The three services change one at a time. A green test run gives no permission to deploy or handle customer files.
 
-| Service | Render id | Plan |
-| --- | --- | --- |
-| `cadverify-web` (scalecad.ai) | `srv-daiqvcrm8hqs73duucd0` | Starter 1 CPU / 2 GB |
-| `cadverify-api` | `srv-daibaifqj5pc739cvas0` | Starter 1 CPU / 2 GB |
-| `cadverify-worker` | `srv-dajgag0ae00c739s91h0` | Starter 2 CPU / 4 GB |
+Use a reviewed checkout of the release commit and the production workspace. Confirm the service names, IDs and repository against the dashboard. The browser and CLI can use different workspaces. The [release tool](../../scripts/enterprise/release_render.py) matches the existing three Oregon services and requires manual deploys, one instance per service and the main branch. It stops on an unrecognized listing, missing maintenance evidence, an active deploy, multiple live records or a mismatched owner.
 
-## Release one commit
+Set `SHA` to the approved full Git commit on `origin/main`. Use Git, Python 3.11 or later and an authenticated [Render CLI](https://render.com/docs/cli). Run commands from the repository root. Record the prior deployment IDs and full revisions. Keep credentials, screenshots of accounts and raw service output out of tickets and build artifacts.
 
-Use this sequence when the new worker can run on the current schema. This
-release keeps Alembic revision `0065`. The API image runs migrations before
-it binds, so a worker that needs a newer schema requires a separate plan.
+## Website only
 
-Keep auto-deploy off on all three services. Build the web app with
-`NEXT_PUBLIC_UI_V4=1` and the full `RENDER_GIT_COMMIT`. From the repository
-root, run `scripts/deploy_prod.sh <sha>` for a commit on `origin/main`.
-Omitting the argument selects the tip of `origin/main`.
+Use this path for a reviewed, compatible web change with public traffic open. Compare its API requests and response handling against the live backend. The tool checks Git ancestry for all three versions and rejects changes under `backend` since the live API, apart from tests. It cannot determine whether a changed client expects a newer response.
 
-Save the three live deploy IDs and full commits the script prints before
-it changes anything. Each service must have one live deploy and no pending
-transition. A failure stops the script. Earlier changes remain in place.
+```sh
+scripts/deploy_prod.sh --web-only "$SHA"
+scripts/deploy_prod.sh --web-only --verify-only "$SHA"
+```
 
-1. The script rolls out the worker. It checks the live commit in Render
-   before starting the API.
-2. The script waits up to 60 minutes for the worker and API commits to match
-   and for the API to serve the new build. `GET /health` must return HTTP 200,
-   matching `build_id` and `version`, healthy PostgreSQL and Redis, and
-   `async.worker` set to `ok`. The previous API lacks the size limits the new
-   web app needs to start a file check.
-3. The script rolls out the web app. It waits up to 10 minutes for
-   `GET https://scalecad.ai/login` to return HTTP 200 with one
-   `X-ProofShape-Build` header matching the full commit. It rechecks all three
-   live commits and API health before reporting success.
+The first command deploys the web service if needed. The second checks the live state without starting a deploy. Both require a matching web build header on `/login`, the original API build ID and version on `/health`, working PostgreSQL and Redis, and a worker heartbeat. The worker and API deployment revisions must match. Check the actual homepage and account journey using the [first-part checklist](../../.cursor/skills/verify-scalecad/features/first-part.md). Use generated files on disposable infrastructure.
+
+## All three services
+
+The following path covers the reviewed migration graph through `0076_release_monitor`. Rehearse a new graph before updating the tree pin. The prior API’s default startup fails on 0076. Starting the prior code directly could expose links that an incident hold blocks. Keep it isolated from users. **Prepare a compatible recovery build and verify a recent restore before starting.** See the [upgrade and rollback rehearsal](../enterprise/release-verification.md).
+
+1. Arrange an exclusive deployment window. Pause scheduled releases and outside producers. Verify the app, API, worker, database and queue bindings from the operator console. Confirm [SSH](https://render.com/docs/ssh) access and host keys for both web services. The tool keeps the deep-health token on the API host.
+2. Enable [maintenance mode](https://render.com/docs/maintenance-mode) on both `cadverify-web` and `cadverify-api`. Check alternate domains and private callers. Let open requests finish. The tool checks Render settings and requires public HTTP 503 on the site login and direct API health routes. Private clients can still connect.
+3. Confirm there is no pending work. The [read-only probe](../../scripts/enterprise/release_quiescence.py) counts the worker queue before and after a PostgreSQL snapshot. It checks jobs, batches, their items, pending webhooks, uploads awaiting cleanup and unfinished deletions. The probe rejects filtered reads, stale timestamps and unknown states. Do not purge a queue to clear a hold.
+4. Run the deploy command only when the maintenance and recovery plans are approved.
+
+```sh
+scripts/deploy_prod.sh "$SHA"
+```
+
+| Service | Required evidence before continuing |
+| --- | --- |
+| API | The [image startup](../../backend/Dockerfile) upgrades the database. The API and the database probe must agree on 0076 before a new worker starts. The prior API at 0065 has no schema field, so preflight uses the database observation. |
+| Worker | Its Render deployment must match the target commit. The API must see a fresh heartbeat for that commit. Only the pinned old worker can lack build metadata before its replacement. |
+| Web | A request inside the web instance must return HTTP 200 and the target commit in `X-ProofShape-Build`. A healthy prior web process cannot satisfy this check. |
+
+The tool rechecks the baseline after each deploy. An occupied queue, stale process or missing observation stops the next action. A repeat at the same approved revision skips services already deployed. Before retrying, confirm the state of every service and the actual database head. A timeout can leave a [deploy](https://render.com/docs/deploys) in progress. Never rely on a single observation to exclude concurrent writes.
+
+The command leaves maintenance mode enabled. Review the recorded revisions, the migration, internal health, work backlog and required approvals. Once the release owner authorizes traffic, restore API access and then website access. Check public and private health again before resuming other producers.
+
+```sh
+scripts/deploy_prod.sh --verify-only "$SHA"
+```
 
 ## Verify file checks
 
-Render identifies the worker commit. The API checks the shared queue's
-health signal. To confirm processing limits, use an authorized test account
-to read `GET /api/proxy/uploads/capabilities?purpose=part` on the website.
-Check `check_limits.web` and `check_limits.worker` for each file type.
-The worker limit reflects recent reports and can miss other workers.
-A null worker limit leaves large, uncompressed files on hold.
-Archives still need a size check after unpacking.
+With an authorized test account, read `GET /api/proxy/uploads/capabilities?purpose=part` on the website. Check `check_limits.web` and `check_limits.worker` for each file type. The worker limit reflects recent reports and can miss other workers. A null worker limit leaves large uncompressed files on hold. Archives still need a size check after unpacking.
 
-Run `python3 -m pytest -q scripts/ci/tests/test_deploy_prod.py` for the
-offline ordering checks. These use fake Git, Render and HTTP responses.
+Run `python3 -m pytest -q scripts/ci/tests/test_deploy_prod.py` and `python3 -m unittest discover -s scripts/enterprise -p test_release_render.py` to exercise the operator commands against a fake provider. The tests check the migration first, the worker heartbeat second and the web revision last.
 
-## Roll back a partial release
+## Recover or hold
 
-Check the live deploys first. Restore only the services that changed, in
-**web → API → worker** order. Use the saved deploy for each service in Render,
-or run `render deploys create <service> --commit <old-sha> --wait --confirm`
-with that service's saved commit. Verify the served web build before
-reverting the API. Recheck API health and the live worker commit afterward.
-Reload existing browser tabs so they use the restored app.
+If a check fails during a full release, keep both entry points closed. Save the last confirmed revisions and the failing step. Identify which migration and which workers actually ran. Use the tested recovery build for the retained schema or fix forward. Do not run the original 0065 API startup on a database that has reached 0076. A [service rollback](https://render.com/docs/rollbacks) cannot undo database writes. The tool never downgrades a database, selects a fallback or reopens traffic.
 
-## Render one-off jobs run the start command with no shell
+For a web-only failure, verify the previous web build is still compatible with the running API. Use its recorded deployment as the recovery target under the approved recovery procedure. Require a successful HTTP response and verify the returned web header.
 
-A Render **one-off job** executes its start command directly — not through a
-shell. `cd backend && python …` or anything with `&&`, `;`, `>` silently
-fails (observed 2026-11-13: a job "succeeded" doing nothing). Use
-`python3 -c "…"` with everything inlined, or `python3 -m …` with the working
-directory set on the service. Job logs are not reliably surfaced through the
-Render logs API; test the command first against the same image locally.
+## Operator checks
 
-## Operator access to production data
+Use audited staff tools such as [set_plan.py](../../backend/scripts/set_plan.py) for authorized account changes. A Render one-off job needs an executable and arguments. Avoid shell operators in its start command unless the chosen executable is a shell. Test operational tasks on a disposable hosted runner first.
 
-The worker's environment (read with the Render CLI: `render env-vars list`)
-carries `DATABASE_URL` with the external hostname — both services point at
-the same database. Staff operations that touch accounts go through the
-audited scripts, never raw SQL: plan changes use
-`backend/scripts/set_plan.py` (writes a `user.plan_changed` audit row, actor
-"staff script"). Keep the connection string out of shells, logs and
-terminals.
-
-## E2E smoke accounts
-
-Users 50/51 (plus the work-tier signup) are permanent smoke accounts on
-production. The full live pass is
-`scripts/e2e/live-production-capability-pass.mjs` — real browser, real UI
-(signup/login/uploads/exports/share links), API used read-only for parity
-assertions:
-
-```
-node scripts/e2e/live-production-capability-pass.mjs            # full pass
-ONLY=login-pilot,share-link-lifecycle node …                    # one phase
-EXPECT_TOLERANCES=1 node …                # after an OCP/PMI deploy: require
-                                           # the Specs PMI block on NIST CTC-01
-```
-
-It writes `/tmp/scalecad_live_receipt.json` and screenshots under
-`/tmp/live-pass-*`. Note the allowance behaviour while using it
-(`docs/operations/free-checks.md`): the personal account's 3 lifetime checks
-are spent by the first full run (afterwards its phase verifies the
-out-of-checks paywall), and an abandoned in-flight check holds its slot for
-`CHECK_LIFETIME` (1 hour) before releasing it.
+The live browser scripts can consume allowances, create records and make links. Run them only with separate authorization for those actions and dedicated, privately provisioned test accounts. Never reuse historical account defaults. Retire any exposed passwords and sessions. Keep receipts outside public artifacts. The default release and hosted tests need no production sign-in.

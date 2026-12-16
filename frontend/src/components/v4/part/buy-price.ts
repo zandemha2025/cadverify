@@ -21,18 +21,18 @@ export interface BuyPrice {
 }
 
 /** Legacy records can have a rounded unit price that no longer matches the original lot. */
-function purchaseBasis({ price_usd, per, usd_each }: BuyPrice) {
+export function purchaseBasis({ price_usd, per, usd_each }: BuyPrice) {
   if (per != null && Number.isSafeInteger(per) && per > 1 && price_usd != null && price_usd > 0
     && price_usd <= 10_000_000 && Math.abs(price_usd / per - usd_each) <= Number.EPSILON * usd_each) {
-    return { amount: price_usd, per };
+    return { price: price_usd, per };
   }
-  return { amount: usd_each, per: 1 };
+  return { price: usd_each, per: 1 };
 }
 
 /** "$1,250.00 per 100 ($12.50 each) · from your parts list" / "$12.40 each · you entered it". */
 export function buyPriceText(b: BuyPrice | null | undefined): string | null {
   if (!b || !Number.isFinite(b.usd_each)) return null;
-  const { amount, per } = purchaseBasis(b);
+  const { price: amount, per } = purchaseBasis(b);
   const unit = per > 1 ? `per ${per.toLocaleString("en-US")} (${quotedDollars(b.usd_each)} each)` : "each";
   return `${quotedDollars(amount)} ${unit} · ${b.source === "you" ? "you entered it" : "from your parts list"}`;
 }
@@ -50,7 +50,7 @@ function decimal(value: number) {
 
 /** Mirror purchase_saving. Keep a matching lot intact and round only the final saving, half up. */
 function annualSaving(price: BuyPrice, makeEach: number, quantity: number): string {
-  const { amount, per } = purchaseBasis(price);
+  const { price: amount, per } = purchaseBasis(price);
   const buy = decimal(amount);
   const make = decimal(makeEach);
   const divisor = buy.scale * BigInt(per);

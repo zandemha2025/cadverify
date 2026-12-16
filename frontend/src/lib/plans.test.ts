@@ -44,3 +44,21 @@ test("the allowance tells visitors about phone verification before submitting an
     }
   }
 });
+
+test("a free check that needs disabled text delivery is disclosed before collecting an address", async t => {
+  const { freeCheckLimits, tierHint, offersFreeChecks } = await import("../components/v4/moments/email-tier.ts");
+  let required = true;
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    free: { work_checks: 15, personal_checks: 3, phone_verification_required: required, phone_verification_available: false },
+  }));
+  const limits = await getSignupLimits();
+  for (const hint of [freeCheckLimits(limits), tierHint("", limits).text, tierHint("engineer@shop.example", limits).text]) {
+    assert.match(hint, /text message/i);
+    assert.doesNotMatch(hint, /verify your phone|up to|free to start/i);
+  }
+  assert.equal(offersFreeChecks(limits), false);
+  required = false;
+  const available = await getSignupLimits();
+  assert.equal(offersFreeChecks(available), true);
+  assert.match(freeCheckLimits(available), /15 free checks/i);
+});

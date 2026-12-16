@@ -27,6 +27,7 @@ import { Frame, Column, Head } from "../home/frame";
 import { PartialAlert, Skeleton } from "../home/states";
 import { PartThumb } from "../home/thumb";
 import { useHomeDrop } from "../home/drop";
+import { priorStatus } from "../records/standing";
 import { recentRows, yoursOf, type HomeInput } from "../home/home-derive";
 import * as api from "../home/data";
 import { allowanceLines, firstSteps, homeMode, materialWord, ranOnMachines, resumeCard, type FirstStep, type HomeMode } from "./first-run";
@@ -107,12 +108,13 @@ export function FirstHome({
   const headRef = React.useRef<HTMLDivElement>(null);
   const x = useExtra(input, mode);
 
-  const newest = input.records?.[0]?.id;
-  const latest = x.latest?.id === newest ? x.latest : null;
-  const cost = latest?.result ?? null;
-  const key = latest?.mesh_hash ?? input.records?.[0]?.mesh_hash ?? null;
-  const file = latest?.filename ?? input.records?.[0]?.filename ?? null;
-  const partHref = key ? R.part(key, newest) : R.parts;
+  const newest = input.records?.[0];
+  const latest = newest && x.latest?.id === newest.id && (!newest.mesh_hash || newest.mesh_hash === x.latest.mesh_hash) ? x.latest : null;
+  const previous = (latest && priorStatus(latest)) ?? (newest && priorStatus(newest));
+  const cost = previous ? null : latest?.result ?? null;
+  const key = latest?.mesh_hash ?? newest?.mesh_hash ?? null;
+  const file = latest?.filename ?? newest?.filename ?? null;
+  const partHref = key ? R.part(key, newest?.id) : R.parts;
   const query = newest && key ? "&" : "?";
   const addHref = key ? `${partHref}${query}shop=add` : `${R.shop}?add=1`;
   const onMachines = ranOnMachines(cost);
@@ -136,7 +138,7 @@ export function FirstHome({
   const done = steps.filter((s) => s.tone === "done").length;
   const checkedAt = latest?.created_at ? Date.parse(latest.created_at) : NaN;
   const addedAfter = input.machines && Number.isFinite(checkedAt) ? input.machines.some((m) => !!m.created_at && Date.parse(m.created_at) > checkedAt) : null;
-  const resume = mode === "back" && file && key ? resumeCard({ file, partHref, cost, machines: nMachines, onMachines, addedAfter, hrefs: { addMachines: addHref, rates: R.rates, recheck: `${partHref}${query}lens=shop` } }) : null;
+  const resume = mode === "back" && file && key ? resumeCard({ file, partHref, previous: previous && newest ? { status: previous, href: R.record(newest.id) } : undefined, cost, machines: nMachines, onMachines, addedAfter, hrefs: { addMachines: addHref, rates: R.rates, recheck: `${partHref}${query}lens=shop` } }) : null;
 
   const left = usage ? (usage.unlimited ? null : usage.remaining) : null;
   const checksFact = checkBlocked || !usage ? null : usage.unlimited ? "Pilot plan · checks aren’t counted" : `${usage.remaining} ${usage.plan === "pro" ? "Pro" : "free"} ${usage.remaining === 1 ? "check" : "checks"}${mode === "back" ? " left" : ""}`;

@@ -27,15 +27,19 @@ type RequestFn = (path: string, init?: RequestInit) => Promise<Response>;
 
 // Individual operations can return 401 or 403 even for a valid session.
 // The API sends a code directly. The proxy and tenant ingress wrap it in detail.
-async function sessionRefused(response: Response, accountRead: boolean) {
-  if (accountRead && response.status === 401) return true;
+type EndReason = "session" | "company";
+async function sessionRefusal(response: Response, accountRead: boolean): Promise<EndReason | null> {
+  if (accountRead && response.status === 401) return "session";
   try {
     const body = await response.clone().json();
     const code = body?.code ?? body?.detail?.code;
-    return response.status === 403 ? code === "account_deactivated"
-      : code === "dashboard_auth_required" || code === "auth_missing" || code === "session_revoked";
+    if (response.status === 403) {
+      if (code === "oidc_mfa_required") return "company";
+      return code === "account_deactivated" ? "session" : null;
+    }
+    return code === "dashboard_auth_required" || code === "auth_missing" || code === "session_revoked" ? "session" : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -61,8 +65,8 @@ export function workspaceBinding(
   }, { status: 409, headers: { "X-ScaleCAD-Workspace-Changed": "1", "Cache-Control": "no-store" } });
   let account: number | undefined;
   let organization: string | undefined;
-  let changed: "workspace" | "session" | null = null;
-  function stop(reason: "workspace" | "session" = "workspace") {
+  let changed: "workspace" | EndReason | null = null;
+  function stop(reason: "workspace" | EndReason = "workspace") {
     if (!changed) {
       changed = reason;
       account = undefined;
@@ -104,10 +108,10 @@ export function workspaceBinding(
     init?.signal?.throwIfAborted();
     if (changed) return refuse();
     if (res.status === 401 || res.status === 403) {
-      const denied = await sessionRefused(res, accountRead);
+      const denied = await sessionRefusal(res, accountRead);
       init?.signal?.throwIfAborted();
       if (!changed && denied) {
-        stop("session");
+        stop(denied);
         return res;
       }
     }
@@ -134,7 +138,10 @@ export function workspaceBinding(
       const active = data.organizations.filter((o: { is_active?: boolean } | null) => o?.is_active === true);
       if (active.length !== 1 || active[0].org_id !== organization) return false;
       if (!["admin", "member"].includes(active[0].org_role)) return stop();
-      return !changed;
+      // A new restriction can take effect while a picker is open. A pause
+      // can lift again without a change of account or organization.
+      if (data.account_can_write === false) return stop();
+      return data.account_can_write === true && data.upload_mode === "standard" && !changed;
     } catch {
       return false;
     }
@@ -143,7 +150,11 @@ export function workspaceBinding(
     if (changed || account === undefined || organization === undefined) return null;
     return { userId: account, orgId: organization };
   }
-  return { bind, identity, stop, request, required, confirmUpload, sessionEnded: () => changed === "session" };
+  return {
+    bind, identity, stop, request, required, confirmUpload,
+    sessionEnded: () => changed === "session" || changed === "company",
+    companySignInRequired: () => changed === "company",
+  };
 }
 
 export const browserWorkspace = workspaceBinding(() => window.dispatchEvent(new Event(WORKSPACE_CHANGED)));

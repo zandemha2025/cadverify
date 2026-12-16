@@ -33,9 +33,10 @@ function storage() {
 
 function browser(t: TestContext, search = "") {
   const tab = storage();
-  const location = { search };
+  const location = { search, pathname: "/app" };
+  const document = { documentElement: { dataset: { processors: "on" } } };
   const navigator = { doNotTrack: "0" };
-  const context = { window: Object.assign(new EventTarget(), { location }), navigator, localStorage: storage(), sessionStorage: tab };
+  const context = { document, location, window: Object.assign(new EventTarget(), { location }), navigator, localStorage: storage(), sessionStorage: tab };
   for (const [name, value] of Object.entries(context)) {
     const old = Object.getOwnPropertyDescriptor(globalThis, name);
     Object.defineProperty(globalThis, name, { configurable: true, value });
@@ -107,6 +108,30 @@ test("a consent withdrawal during reset stays in effect", t => {
   track("$pageview");
   stop?.();
   assert.deepEqual(calls, []);
+});
+
+test("a fast signup sends the two consented steps before navigation and leaves ordinary events batched", t => {
+  browser(t);
+  let identity = "visit";
+  const sent: string[] = [];
+  const pending: string[] = [];
+  sdk.get_distinct_id = () => identity;
+  sdk.identify = id => { identity = id; };
+  sdk.capture = (event, _properties, options) => {
+    (options?.send_instantly ? sent : pending).push(event + " " + identity);
+  };
+  saveChoices(allow);
+  const stop = bindAccountAnalytics(undefined, "site");
+  track("$pageview");
+  track("site_create_account_clicked");
+  identifyAccount(92);
+  track("signup_completed", { auth_provider: "password" });
+  saveChoices(NONE);
+  track("site_create_account_clicked");
+  track("signup_completed");
+  stop?.();
+  assert.deepEqual(sent, ["site_create_account_clicked visit", "signup_completed scalecad-user-92"]);
+  assert.deepEqual(pending, ["$pageview visit"]);
 });
 
 test("signup links the current anonymous visit and a late signed-out listener cannot undo it", t => {
@@ -353,4 +378,53 @@ test("a fresh document ignores old campaigns it cannot remove from a read-only t
   tab.setItem = tab.removeItem = () => {};
   assert.equal(signupMetadata().utm_source, "current");
   assert.deepEqual(campaignForPage(), {});
+});
+
+test("the deployment and page override a stored analytics choice before any SDK call", async (t) => {
+  const { tab, calls, location } = browser(t, "?utm_source=private");
+  saveChoices(allow);
+  const policy = document.documentElement.dataset;
+  for (const [processors, path] of [["off", "/app"], ["", "/"], ["on", "/app/decisions"], ["on", "/s/part"]]) {
+    policy.processors = processors;
+    location.pathname = path;
+    track("saved_part_result_opened");
+    identifyAccount(77);
+    const metadata = signupMetadata(77);
+    assert.equal(metadata.analytics_consent, false);
+    assert.equal(metadata.utm_source, "");
+    assert.equal(tab.getItem(key), null);
+    assert.deepEqual(calls, []);
+  }
+  location.pathname = "/app";
+  track("saved_part_result_opened");
+  assert.deepEqual(calls, ["saved_part_result_opened"]);
+});
+
+test("a tracking-free document cannot withdraw the saved account preference", async (t) => {
+  const { tab, calls, location } = browser(t, "?utm_source=private");
+  const requests = profiles(t);
+  saveChoices(allow);
+  campaignForPage("?utm_source=public");
+  for (const [processors, path] of [["off", "/app"], ["on", "/app/decisions"], ["off", "/app/decisions"]]) {
+    document.documentElement.dataset.processors = processors;
+    location.pathname = path;
+    const stop = bindAccountAnalytics(11, "app");
+    window.dispatchEvent(new Event("scalecad-analytics-ready"));
+    window.dispatchEvent(Object.assign(new Event("storage"), { key: CHOICES_KEY }));
+    assert.deepEqual(requests, []);
+    assert.equal(tab.getItem(key), null);
+    assert.deepEqual(calls, []);
+    stop();
+  }
+
+  const stop = bindAccountAnalytics(11, "app");
+  localStorage.removeItem(CHOICES_KEY);
+  localStorage.removeItem("scalecad_analytics_consent_v2");
+  window.dispatchEvent(Object.assign(new Event("storage"), { key: CHOICES_KEY }));
+  saveChoices(NONE);
+  saveChoices(allow);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(requests, [{ id: "11", body: { analytics_consent: false } }]);
+  assert.deepEqual(calls, []);
+  stop();
 });

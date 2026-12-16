@@ -23,7 +23,16 @@ from src.analysis.process_names import process_phrase
 from src.analysis.citations import parse_citation
 from src.analysis.serialization import format_measurement
 from src.analysis.constants import STANDARD_GAUGES, SHEET_GAUGE_MIN_MM, SHEET_GAUGE_MAX_MM
-from src.analysis.context import DRAFT_TOL_DEG, GeometryContext, fitting_box_dimensions, wall_thickness_tolerance, envelope_nonfit_bound
+from src.analysis.context import (
+    DRAFT_TOL_DEG,
+    GeometryContext,
+    _fast_rays,
+    _wall_thickness_ray_batch,
+    _wall_thickness_ray_budget,
+    envelope_nonfit_bound,
+    fitting_box_dimensions,
+    wall_thickness_tolerance,
+)
 from src.analysis.features.base import (
     Feature,
     FeatureKind,
@@ -855,6 +864,27 @@ _WIRE_PROBE_MM = 0.02
 _WIRE_MAX_SECTIONS = 32
 
 
+def _enclosed_facets(
+    ctx: GeometryContext, origins: np.ndarray, u: np.ndarray, v: np.ndarray,
+) -> np.ndarray:
+    """Facet indices with hits in all four directions, in the original order."""
+    mesh = ctx.mesh
+    batch = len(origins)
+    if not _fast_rays(mesh):
+        # The portable intersector materializes every candidate ray/triangle pair.
+        batch = min(_wall_thickness_ray_batch(), max(1, _wall_thickness_ray_budget() // len(mesh.faces)))
+    remaining = np.arange(len(origins))
+    for direction in (u, -u, v, -v):
+        if not len(remaining):
+            break
+        hits = np.empty(len(remaining), dtype=bool)
+        for start in range(0, len(remaining), batch):
+            chosen = remaining[start:start + batch]
+            hits[start:start + batch] = mesh.ray.intersects_any(origins[chosen], direction[chosen])
+        remaining = remaining[hits]
+    return remaining
+
+
 def check_wire_reach(
     ctx: GeometryContext,
     process: ProcessType,
@@ -884,9 +914,8 @@ def check_wire_reach(
         probe = max(_WIRE_PROBE_MM, 4.0 * tol)
         # A face is reported when it is closed in on all four sides in the plane
         # just off it, and is not a stock face. The two tests don't depend on each
-        # other, and a ray's hit doesn't depend on the others cast with it, so the
-        # in-plane rays go first, for every facet in one batch, and only the
-        # closed-in facets are tested against every vertex. Stock-first tested all
+        # other. A single miss rules out a facet. Only facets with all four
+        # hits are tested against every vertex. Stock-first tested all
         # of them: a 9 KB tube meshed to 202,754 faces has 95,739 facets, which
         # was 95,739 passes over its 101,377 vertices (107 s). Same faces, same order.
         faces = np.fromiter((facet[np.argmax(ctx.face_areas[facet])] for facet in ctx.facet_groups),
@@ -907,12 +936,8 @@ def check_wire_reach(
             length[flat] = [np.linalg.norm(row) for row in u[flat]]
         u /= length[:, None]
         v = np.cross(normals, u)
-        origins = np.repeat(points + normals * probe, 4, axis=0)
-        directions = np.stack((u, -u, v, -v), axis=1).reshape(-1, 3)
-        hit = np.asarray(mesh.ray.intersects_any(origins, directions), dtype=bool)
-        closed_in = hit.reshape(-1, 4).all(axis=1)
         candidates = []
-        for index in np.flatnonzero(closed_in):
+        for index in _enclosed_facets(ctx, points + normals * probe, u, v):
             facet, face = ctx.facet_groups[int(tested[index])], int(faces[index])
             normal = ctx.normals[face]
             point = ctx.centroids[face]

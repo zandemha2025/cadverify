@@ -24,7 +24,7 @@ import math
 from decimal import Decimal
 from typing import Any, Iterable, Optional
 
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db.models import PartContext
@@ -204,20 +204,16 @@ def annualized_cost(
 # ---------------------------------------------------------------------------
 
 
-async def lock_part_context(session: AsyncSession, org_id: str, mesh_hash: str) -> None:
-    """Serialize edits even before the first context row exists."""
-    key = "\x1f".join(("mesh", org_id, mesh_hash.lower()))
-    await session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))").bindparams(k=key))
-
-
 async def get_context(
     session: AsyncSession, org_id: str, mesh_hash: str, *, for_edit: bool = False
 ) -> Optional[PartContext]:
-    """The single declared context for a part in an org, or ``None``."""
+    """For a read followed by an edit, also protect a context that doesn't exist yet."""
     query = select(PartContext).where(PartContext.org_id == org_id, PartContext.mesh_hash == mesh_hash)
     if for_edit:
-        await lock_part_context(session, org_id, mesh_hash)
-        # A long-running catalog worker can hold a version from before the lock.
+        from src.services.usage_access import lock_key
+
+        await lock_key(session, "mesh", org_id, mesh_hash.lower())
+        # A long-running catalog worker can already hold the version from before the lock.
         query = query.execution_options(populate_existing=True)
     return (await session.execute(query)).scalars().first()
 
@@ -254,6 +250,8 @@ async def upsert_context(
     mesh_hash: str,
     fields: dict,
     created_by: Optional[int] = None,
+    *,
+    owner_session: bool = False,
 ) -> PartContext:
     """Insert or update THE single ``(org_id, mesh_hash)`` context row.
 
@@ -267,7 +265,17 @@ async def upsert_context(
     ``null``, like every other declared field.
     ``created_by`` is stamped on insert.
     """
+    from src.services.usage_access import is_controlled, lock_key
+
     validate_context(fields)
+    # Only a full source digest can identify a controlled artifact.
+    if len(mesh_hash) == 64:
+        await lock_key(session, "mesh", org_id, mesh_hash.lower())
+        if await is_controlled(session, org_id, mesh_hash):
+            raise ValueError("Controlled part requires an explicit usage and version")
+        from src.services.usage_policy import require_change_allowed
+
+        await require_change_allowed(session, org_id, legacy=True)
     if "buy_price" in fields and not (isinstance(fields["buy_price"], dict) and fields["buy_price"].get("source")
                                       in BUY_PRICE_SOURCES and fields["buy_price"].get("updated_at")):
         # A price typed through the API is "you"; the catalog run stores its own, already normalized.
@@ -276,7 +284,12 @@ async def upsert_context(
         from src.costing.part_specs import normalize_part_specs
 
         fields = {**fields, "part_specs": normalize_part_specs(fields.get("part_specs"))}
-    row = await get_context(session, org_id, mesh_hash, for_edit=True)
+    row = await get_context(session, org_id, mesh_hash)
+    programs = set()
+    if "program" in fields and fields["program"] != (row.program if row else None):
+        from src.services.release_programs import authorize_reclassification
+
+        programs = await authorize_reclassification(session, org_id, created_by if owner_session else None)
     if row is None:
         row = PartContext(
             org_id=org_id,
@@ -298,6 +311,12 @@ async def upsert_context(
                 continue
             setattr(row, key, fields.get(key))
     await session.flush()
+    if programs:
+        from src.services.release_programs import retire_links
+        from src.services.tenant_controls import authorized_event
+
+        await retire_links(session, org_id, programs)
+        await authorized_event(session, org_id, created_by, "controls.program_reclassified", mesh_hash)
     return row
 
 

@@ -28,6 +28,7 @@ from sqlalchemy.exc import (
 
 from src.auth.require_api_key import AuthedUser
 from src.db.engine import get_session_factory
+from src.services.tenant_jobs import permitted as worker_permitted
 from src.db.models import Batch, BatchItem, DirectUpload
 from src.services import compute_budget
 from src.services.batch_service import BATCH_ITEM_MAX_ATTEMPTS
@@ -496,6 +497,12 @@ async def prepare_direct_upload_batch(ctx: dict, upload_ulid: str) -> None:
                 code="DIRECT_UPLOAD_BATCH_MISSING",
                 message="The batch attached to this direct upload no longer exists.",
             )
+            return
+        if batch.status not in _TERMINAL_BATCH_STATUSES and not await worker_permitted(
+                session, batch.org_id, batch.user_id, batch.api_key_id):
+            await session.rollback()
+            await _terminalize_direct_upload_preparation(
+                upload_ulid, code="ACCESS_WITHDRAWN", message="Access changed before preparation.")
             return
         if batch.status == "completed" and upload.status == "prepared":
             upload.status = "consumed"
@@ -1057,6 +1064,12 @@ async def _coordinator_tick(ctx: dict, batch_ulid: str) -> bool:
             )
             return False
 
+        if not await worker_permitted(session, batch.org_id, batch.user_id, batch.api_key_id):
+            batch.status = "failed"
+            batch.completed_at = datetime.now(timezone.utc)
+            await session.commit()
+            return False
+
         # First tick: pending -> processing. total_items is authoritative from the
         # router, but recompute defensively so the coordinator is self-consistent.
         if batch.status == "pending":
@@ -1490,7 +1503,12 @@ def _compute_cost_report(file_bytes: bytes, filename: str, options):
     the same params. Returns ``(DecisionReport, suffix)``."""
     from src.api.routes import _parse_mesh, _run_cost_engine
     from src.costing import estimate_decision
+    from src.services.material_choice import check_material
 
+    if not options.material_class_is_user:
+        # Scan inside the worker's memory and time budget. Record the resolved
+        # class on the same options the caller hashes for persistence.
+        options.material_class, options.material_class_from_cad = check_material(None, file_bytes, filename)
     mesh, suffix = _parse_mesh(file_bytes, filename)
     result, m, features = _run_cost_engine(mesh, filename)
     return estimate_decision(result, m, features, options), suffix
@@ -1590,17 +1608,16 @@ async def _run_cost_item(session, batch, item) -> dict:
 
     # ---- build EstimateOptions (mirror _run_cost_decision) ------------------
     # is_user is True ONLY for manifest-supplied values (parity rule); missing
-    # values fall back to the engine defaults. quantities default mirrors the
+    # materials can come from a STEP annotation. Quantity default mirrors the
     # route's Form default (50,5000). n_cavities/complexity are not manifest
     # fields, so they stay at the engine defaults (DEFAULT provenance).
     quantities = _parse_item_quantities(item_quantities)
     region = item_region                       # None => unset (DEFAULT US)
-    material_class = item_material_class or "polymer"
     shop_slug = item_shop                       # a validated slug (or None)
 
     options = EstimateOptions(
         quantities=quantities,
-        material_class=material_class,
+        material_class=item_material_class or "polymer",
         material_class_is_user=item_material_class is not None,
         region=region or "US",
         region_is_user=region is not None,
@@ -1623,9 +1640,9 @@ async def _run_cost_item(session, batch, item) -> dict:
     )
     cal_org_id = batch_org_id
     if isinstance(cal_org_id, str) and cal_org_id:
-        from src.services.groundtruth_service import load_served_calibration
+        from src.services.groundtruth_service import current_calibration
 
-        residual_model, calibration = load_served_calibration(cal_org_id)
+        residual_model, calibration = await current_calibration(session, cal_org_id)
         if residual_model is not None:
             options.residual_model = residual_model
         if calibration is not None:
@@ -1639,7 +1656,7 @@ async def _run_cost_item(session, batch, item) -> dict:
     timeout = _cost_timeout_sec()
     waited = time.time()
     async with compute_budget.hold(compute_budget.need_for_data(file_bytes, filename),
-                                   wait=_item_wait_seconds(timeout), label="batch cost item"):
+                                   wait=_item_wait_seconds(timeout), label="batch cost item", tenant=batch_org_id):
         start += time.time() - waited
         report, suffix = await compute_budget.run_within_budget(
             _compute_cost_report, file_bytes, filename, options, timeout=timeout, label="batch cost item",
@@ -1690,7 +1707,7 @@ async def _run_cost_item(session, batch, item) -> dict:
         region=region,
         cavities=1,
         complexity="moderate",
-        material_class=material_class,
+        material_class=options.material_class,
         shop=shop_slug,
         overrides={},
     )
@@ -1861,7 +1878,8 @@ async def _run_catalog_item(session, batch, item) -> dict:
                            max_bytes=max(len(file_bytes), 1)):
             async with _catalog_slot(wait_until - time.monotonic()):
                 async with compute_budget.hold(compute_budget.need_for_data(file_bytes, item_filename),
-                                               wait=max(0.0, wait_until - time.monotonic()), label="catalog part"):
+                                               wait=max(0.0, wait_until - time.monotonic()), label="catalog part",
+                                               tenant=batch_org_id):
                     return await _check_catalog_part(
                         session, batch, item, file_bytes, user,
                         batch_id=batch_id, batch_org_id=batch_org_id, batch_user_id=batch_user_id,
@@ -2101,7 +2119,7 @@ async def _check_catalog_part(
                 region=None,
                 cavities=1,
                 complexity="moderate",
-                material_class=item_material_class or "polymer",
+                material_class=item_material_class,
                 owned_processes=owned or None,
                 user=user,
                 session=session,
@@ -2360,6 +2378,13 @@ async def _run_batch_item(ctx: dict, item_ulid: str) -> None:
                 batch.status,
             )
             return
+        if not await worker_permitted(session, batch_org_id, batch_user_id, batch_api_key_id):
+            item.status = "skipped"
+            item.completed_at = datetime.now(timezone.utc)
+            item.lease_started_at = None
+            item.error_message = "Access changed before processing."
+            await session.commit()
+            return
         # Claim one bounded delivery attempt. Coordinator publication normally
         # sets this first; max(..., 1) supports legacy/test rows already queued.
         attempts = min(
@@ -2434,7 +2459,7 @@ async def _run_batch_item(ctx: dict, item_ulid: str) -> None:
                 # wait isn't part of its time; past the job's wait it goes back).
                 async with compute_budget.hold(
                     compute_budget.need_for_data(file_bytes, item_filename),
-                    wait=_item_wait_seconds(2 * _cost_timeout_sec()), label="batch analysis item",
+                    wait=_item_wait_seconds(2 * _cost_timeout_sec()), label="batch analysis item", tenant=batch_org_id,
                 ):
                     start = time.time()
                     analysis_run = await analysis_service.run_analysis(

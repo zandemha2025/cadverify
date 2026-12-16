@@ -118,6 +118,7 @@ class MockIdP:
         aud: str | list[str] | None = None,
         exp_delta: int = 300,
         iat_delta: int = 0,
+        nbf_delta: int | None = None,
         omit_claims: set[str] | None = None,
     ) -> str:
         now = int(time.time())
@@ -129,6 +130,9 @@ class MockIdP:
             "iat": now + iat_delta,
             "exp": now + exp_delta,
         }
+        # Anchor all relative times to minting. Collection may be hours earlier.
+        if nbf_delta is not None:
+            payload["nbf"] = now + nbf_delta
         payload.update(claims)
         for claim in omit_claims or set():
             payload.pop(claim, None)
@@ -660,7 +664,7 @@ def test_oidc_rejects_missing_required_claim(
     "mint_kwargs",
     [
         {"claims": OKTA_CLAIMS, "iat_delta": 3600},
-        {"claims": {**OKTA_CLAIMS, "nbf": int(time.time()) + 3600}},
+        {"claims": OKTA_CLAIMS, "nbf_delta": 3600},
     ],
 )
 def test_oidc_rejects_not_yet_valid_token(

@@ -7,7 +7,7 @@
 import type { Bucket, FitGap, Makeability, PartRow } from "./model.ts";
 import { money, wallWords, wayName } from "./words.ts";
 import { rangeBasis, symmetricPercent, usableInterval, type CostInterval } from "../../../lib/cost-range.ts";
-import { isOutsideTwin, recommendedEstimate, supportsPick, type RoutePrice } from "../part/operation-coverage.ts";
+import { hasFinishedPrice, isOutsideTwin, recommendedEstimate, supportsPick, type RoutePrice } from "../part/operation-coverage.ts";
 
 /** The verdict groups the Machines filter offers. */
 export type VerdictKey = "in" | "design" | "machine" | "out" | "outside" | "unknown" | "invalid";
@@ -300,6 +300,11 @@ export function peekFigs(row: PartRow, v: Verdict, d: DecisionLite | null): Peek
   const route = row.recommended_route?.process ?? null;
   const material = row.recommended_route?.material;
   const result = d?.id && d.id !== row.cost_decision?.id ? null : d?.result;
+  const estimates = result?.estimates ?? [];
+  const matching = estimates.filter((e) =>
+    e.process === route && e.quantity === uc?.qty && (!material || !e.material || e.material === material));
+  const priced = matching.find(hasFinishedPrice);
+  const blocked = matching.length > 0 && !priced;
   const pick = uc?.qty != null ? result?.decision?.recommendation?.[String(uc.qty)] : undefined;
   const matches = pick === undefined || (pick && result && uc?.qty != null && pick.process === route &&
     pick.material === material && pick.unit_cost_usd === uc.usd && supportsPick(result, uc.qty, pick));
@@ -307,11 +312,12 @@ export function peekFigs(row: PartRow, v: Verdict, d: DecisionLite | null): Peek
   const jobShop = matches && isOutsideTwin(pick);
   const maker = jobShop ? "Job shop" : fit && (fit.verdict === "makeable_in_house" || fit.verdict === "makeable_with_secondary_op") && fit.best_machine ? `${fit.best_machine}, yours` : fit ? "Outside" : route ? wayName(route) : "";
   if (uc?.withheld) figs.push({ k: "Price", v: "Withheld", c: "warn", s: "Process needs a design change" });
+  else if (blocked) figs.push({ k: "Price", v: "Withheld", c: "warn", s: "No finished price for this route" });
   else if (uc && uc.usd != null) figs.push({ k: uc.qty != null ? `Each, at ${uc.qty.toLocaleString("en-US")}` : "Each", v: money(uc.usd), s: maker });
   else figs.push({ k: "Price", v: "Not priced", s: row.lifecycle_state === "Drafted" ? "Checked, not costed" : "No price for this way" });
-  if (jobShop && pick && !uc?.withheld && pick.lead_low_days != null && pick.lead_high_days != null) {
+  if (!blocked && jobShop && pick && !uc?.withheld && pick.lead_low_days != null && pick.lead_high_days != null) {
     figs.push({ k: "Job shop lead time", v: `${Math.round(pick.lead_low_days)}–${Math.round(pick.lead_high_days)} days` });
-  } else if (matches && uc && !uc.withheld && uc.usd != null && uc.qty != null && route && material && result?.estimates) {
+  } else if (!blocked && matches && uc && !uc.withheld && uc.usd != null && uc.qty != null && route && material && result?.estimates) {
     const range = estimateRange(result.estimates, uc.qty, pick ?? { process: route, material, unit_cost_usd: uc.usd });
     if (range) figs.push({ k: "Range", v: range.text, s: range.basis });
   }
@@ -323,8 +329,9 @@ export function peekFigs(row: PartRow, v: Verdict, d: DecisionLite | null): Peek
     : undefined;
   if (alt) {
     const [proc, r] = alt;
-    const e = (result?.estimates ?? []).filter((x) => x.process === proc && x.quantity === uc?.qty).sort((a, b) => a.unit_cost_usd - b.unit_cost_usd)[0];
-    figs.push({ k: "In-house", v: e ? money(e.unit_cost_usd) : "Can make", s: `${wayName(proc)} on your ${r.best_machine}; outside is the pick${v.stale ? " · out of date" : ""}` });
+    const e = estimates.filter((x) => x.process === proc && x.quantity === uc?.qty && hasFinishedPrice(x)).sort((a, b) => a.unit_cost_usd - b.unit_cost_usd)[0];
+    const outside = blocked || uc?.withheld ? "" : "; outside is the pick";
+    figs.push({ k: "In-house", v: e ? money(e.unit_cost_usd) : "Not priced", s: `${wayName(proc)} on your ${r.best_machine}${outside}${v.stale ? " · out of date" : ""}` });
     return figs;
   }
   figs.push({ k: "Machines", v: v.label, c: v.tone === "ok" ? "ok" : v.tone === "bad" ? "bad" : v.tone === "warn" ? "warn" : undefined, s: v.stale ? `${v.where} · out of date` : v.where });

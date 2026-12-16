@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import text
@@ -54,12 +55,20 @@ def _act_as(app, user_id):
         user_id=user_id, api_key_id=0, key_prefix="session", role="analyst")
 
 
-async def _scim_org(eng, org_id):
-    """The SCIM gate for an admin key issued in ``org_id``."""
+async def _mk_key(s, org_id, owner, *, scope, expires_at):
+    """Store only the key metadata used by the SCIM gate, with no usable secret."""
+    return await s.scalar(text(
+        "INSERT INTO api_keys (user_id, org_id, prefix, hmac_index, secret_hash, scope, expires_at) "
+        "VALUES (:u, :o, 'test', :h, 'unused', :scope, :expiry) RETURNING id"),
+        {"u": owner, "o": org_id, "h": uuid.uuid4().hex, "scope": scope, "expiry": expires_at})
+
+
+async def _scim_org(eng, org_id, owner, key_id):
+    """Check the stored administrator key against the current organization state."""
     from src.api.scim import _org_id
     from src.auth.rbac import OrgAuthContext
 
-    ctx = OrgAuthContext(user_id=0, api_key_id=0, key_prefix="k", role="analyst", is_superadmin=False,
+    ctx = OrgAuthContext(user_id=owner, api_key_id=key_id, key_prefix="test", role="analyst", is_superadmin=False,
                          org_id=org_id, org_role="admin")
     async with eng.get_session_factory()() as s:
         return await _org_id(ctx, s)
@@ -91,13 +100,19 @@ async def test_a_second_member_joining_by_invite_makes_the_org_shared_and_it_is_
         sam = await _mk_user(s, tag, "sam")
         team = await _mk_personal_org(s, tag, "Northfield", dana)
         sams_own = await _mk_personal_org(s, tag, "Sam", sam)
+        now = datetime.now(timezone.utc)
+        tomorrow = now + timedelta(days=1)
+        admin_key = await _mk_key(s, team, dana, scope="read_write", expires_at=tomorrow)
+        unscoped = await _mk_key(s, team, dana, scope=None, expires_at=tomorrow)
+        permanent = await _mk_key(s, team, dana, scope="read_write", expires_at=None)
+        expired = await _mk_key(s, team, dana, scope="read_write", expires_at=now - timedelta(days=1))
         await s.commit()
     monkeypatch.setenv("SSO_ORG_ID", team)
     try:
         # Solo: SCIM and SSO group mapping are refused for a personal org.
         with pytest.raises(HTTPException) as e:
-            await _scim_org(eng, team)
-        assert e.value.detail["code"] == "scim_org_required"
+            await _scim_org(eng, team, dana, admin_key)
+        assert (e.value.status_code, e.value.detail["code"]) == (403, "scim_org_required")
         with pytest.raises(HTTPException) as e:
             await _map_group(eng, team, dana)
         assert e.value.detail["code"] == "sso_org_required"
@@ -129,12 +144,16 @@ async def test_a_second_member_joining_by_invite_makes_the_org_shared_and_it_is_
         assert (user_id, rtype, rid) == (sam, "org", team)
         assert detail["members"] == 2 and detail["via"] == "invite" and detail["org_id"] == team
 
-        # Shared now: SCIM and SSO group mapping are allowed for it.
-        assert await _scim_org(eng, team) == team
+        # Sharing enables SCIM with the same key. It never waives the key requirements.
+        assert await _scim_org(eng, team, dana, admin_key) == team
+        for key_id in (0, unscoped, permanent, expired):
+            with pytest.raises(HTTPException) as e:
+                await _scim_org(eng, team, dana, key_id)
+            assert (e.value.status_code, e.value.detail["code"]) == (403, "scim_key_required")
         assert (await _map_group(eng, team, dana)).org_id == team
     finally:
         async with eng.get_session_factory()() as s:
-            for tbl in ("org_invites", "saml_group_mappings"):
+            for tbl in ("org_invites", "saml_group_mappings", "api_keys"):
                 await s.execute(text(f"DELETE FROM {tbl} WHERE org_id IN (:a, :b)"), {"a": team, "b": sams_own})
             await s.execute(text("DELETE FROM audit_log WHERE user_id IN (:a, :b) OR org_id IN (:o, :p)"),
                             {"a": dana, "b": sam, "o": team, "p": sams_own})

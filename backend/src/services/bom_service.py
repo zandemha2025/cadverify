@@ -491,7 +491,12 @@ async def _replace_tree(
 ) -> int:
     """Idempotent per ``(org_id, assembly_key)``: delete the org's existing edges
     for this key, then insert the given rows. Org-scoped; does NOT commit."""
+    from src.services.usage_legacy import controlled_terms, hidden_tree
+
     _checked_graph(edge_rows)
+    terms = {assembly_key} | {e[k] for e in edge_rows for k in ("parent_ref", "child_ref") if e.get(k)}
+    if await controlled_terms(session, org_id, terms) or await session.scalar(select(hidden_tree(org_id, assembly_key))):
+        raise ValueError("A controlled assembly cannot be replaced through this importer.")
     await session.execute(
         delete(BomEdge).where(
             BomEdge.org_id == org_id,

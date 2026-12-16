@@ -15,11 +15,13 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from scalecad_client import (  # noqa: E402
-    DIRECT_STEP_LIMIT_BYTES, ScaleCadError, check_part, multipart_body,
+import view_model as vm
+from scalecad_client import (
+    DIRECT_STEP_LIMIT_BYTES,
+    ScaleCadError,
+    check_part,
+    multipart_body,
 )
-import view_model as vm  # noqa: E402
-
 
 # ---------------------------------------------------------------------------
 # multipart
@@ -45,7 +47,7 @@ class TestMultipart:
 
 class _StubAPI(BaseHTTPRequestHandler):
     server_version = "stub"
-    log_message = lambda *a, **k: None  # noqa: E731
+    log_message = lambda *a, **k: None
 
     def _json(self, doc, status=200, headers=None):
         payload = json.dumps(doc).encode()
@@ -168,7 +170,8 @@ class TestClientContract:
     def test_friction_log_records_the_gate_events(self, stub, tmp_path):
         log = str(tmp_path / "friction.jsonl")
         check_part(_origin(stub), "cv_live_test", b"ISO;", "p.step", friction_log=log)
-        events = [json.loads(l) for l in open(log)]
+        with open(log) as stream:
+            events = [json.loads(line) for line in stream]
         kinds = {e["event"] for e in events}
         assert "check_ok" in kinds
         assert all({"t", "event"} <= set(e) for e in events)
@@ -194,10 +197,10 @@ _VALIDATION = {
 
 
 class TestViewModel:
-    def test_verdict_in_plain_words_with_best_route(self):
+    def test_whole_part_failure_is_never_a_route_recommendation(self):
         line = vm.verdict_line(_VALIDATION)
         assert line.startswith("Issues to fix")
-        assert "best route: cnc turning" in line
+        assert "whole part" in line and "best route" not in line
 
     def test_issues_sort_severity_first_and_carry_scope(self):
         rows = vm.top_issues(_VALIDATION)
@@ -217,16 +220,18 @@ class TestViewModel:
         assert rows[0]["validated"] is False
         assert rows[1]["validated"] is True
 
-    def test_deep_link_uses_saved_id_else_history(self):
-        assert vm.deep_link("https://api.example", {"saved": {"id": "01J"}}) == \
-            "https://api.example/analyses/01J"
-        assert vm.deep_link("https://api.example", {}) == "https://api.example/history"
+    def test_deep_link_requires_a_saved_record_at_the_browser_origin(self):
+        record = "01J123456789ABCDEF12345678"
+        assert vm.deep_link("http://127.0.0.1:3000", {"saved": {"id": record}}) == (
+            "http://127.0.0.1:3000/app/parts/records/" + record)
+        assert vm.deep_link("http://127.0.0.1:3000", {}) is None
 
     def test_build_never_loses_the_band(self):
-        model = vm.build("https://api.example", _VALIDATION,
-                         {"estimates": _COST["estimates"]})
+        checked = {**_VALIDATION, "universal_issues": []}
+        estimate = dict(_COST["estimates"][0], dfm_ready=True, dfm_verdict="issues", route_complete=True)
+        model = vm.build("https://api.example", checked, {"estimates": [estimate]})
         assert model["costs"][0]["band_low"] is not None
-        assert model["deep_link"].startswith("https://")
+        assert model["deep_link"] is None
 
 
 _COST = {"estimates": [

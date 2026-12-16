@@ -3,14 +3,11 @@
  * data. A step whose source didn't load is "Unknown", never "To do"; steps that
  * need a checked part stay Locked until one exists.
  */
+import { MIN_REAL_RECORDS, MIN_HELD_OUT } from "../calibration-limits.ts";
 import { R } from "../routes.ts";
 import type { MachineRow, Posture, RateSource } from "./model.ts";
 import { machineCount, rateCardName, yoursOf } from "./home-derive.ts";
 import { plural } from "./words.ts";
-
-/** Backend floors (groundtruth_service.MIN_REAL_RECORDS, confidence.MIN_RESIDUALS). */
-export const RECALIBRATE_MIN = 8;
-export const HELD_OUT_MIN = 3;
 
 export type Tone = "done" | "part" | "warn" | "unk" | "lock" | "bad";
 
@@ -87,10 +84,10 @@ export function setupChecklist(i: SetupInput): Step[] {
     steps.push({
       key: "actuals",
       title: "Actual costs",
-      detail: `${n} logged · recalibration needs ${RECALIBRATE_MIN} · measured range needs ${HELD_OUT_MIN} held out per method`,
-      sub: "Logging works on every plan. Recalibration is pilot only.",
-      chip: n >= RECALIBRATE_MIN ? "Done" : n > 0 ? "Partly" : "Optional",
-      tone: n >= RECALIBRATE_MIN ? "done" : n > 0 ? "part" : "unk",
+      detail: `${plural(n, "eligible cost")} · recalibration needs ${MIN_REAL_RECORDS} · measured range needs ${MIN_HELD_OUT} held out per method`,
+      sub: "Recalibration also needs a matching estimate for each job. Available on the pilot plan.",
+      chip: n >= MIN_REAL_RECORDS ? "Done" : n > 0 ? "Partly" : "Optional",
+      tone: n >= MIN_REAL_RECORDS ? "done" : n > 0 ? "part" : "unk",
       go: { label: "Add actual costs", href: R.actuals },
     });
   }

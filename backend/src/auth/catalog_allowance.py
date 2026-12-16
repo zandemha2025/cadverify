@@ -158,9 +158,11 @@ async def _used(session: AsyncSession, user_id: int) -> tuple[int, int]:
 
 def _usage_dict(access: CatalogAccess, counted: int, reserved: int) -> dict:
     if access.cap is None:
-        return {"eligible": True, "unlimited": True, "cap": None, "used": None, "reserved": None, "remaining": None}
+        return {"eligible": True, "unlimited": True, "phone_verification_required": False,
+                "cap": None, "used": None, "reserved": None, "remaining": None}
     return {
         "eligible": access.tier == "work",
+        "phone_verification_required": access.tier == "work" and access.phone_required,
         "unlimited": False,
         "cap": access.cap,
         "used": counted,

@@ -5,7 +5,7 @@ import { gzipSync } from "node:zlib";
 import { expectedUnit } from "./first-cost.mjs";
 import { disposable } from "./workspace-privacy.mjs";
 
-export async function checkWorkerAnswer({ page, base, proof, frame, fits, select, unobstructed, file }) {
+export async function checkWorkerAnswer({ page, base, proof, frame, fits, select, unobstructed, waitForPriceAccess, file }) {
   if (base !== "http://localhost:3000" || !disposable(process.env)) throw new Error("Requires isolated conversion job");
   const jobPath = base + "/api/proxy/checks";
   async function waitForPart() {
@@ -25,28 +25,43 @@ export async function checkWorkerAnswer({ page, base, proof, frame, fits, select
   const drop = page.getByRole("group", { name: "Drop a CAD file here" });
   const compressed = { name: file.name + ".gz", mimeType: "application/gzip", buffer: gzipSync(file.buffer) };
   await select(compressed, drop.getByRole("button", { name: "Choose a file", exact: true }));
-  const [started] = await Promise.all([
-    page.waitForResponse(r => r.url() === jobPath && r.request().method() === "POST", { timeout: 45_000 }),
-    drop.getByRole("button", { name: "Check it", exact: true }).click(),
-  ]);
+  const key = createHash("sha256").update(file.buffer).digest("hex");
+  const { recordId, value: [started] } = await waitForPriceAccess(
+    url => url.searchParams.get("mesh_hash") === key,
+    () => Promise.all([
+      page.waitForResponse(r => r.url() === jobPath && r.request().method() === "POST", { timeout: 45_000 }),
+      drop.getByRole("button", { name: "Check it", exact: true }).click(),
+    ]),
+    "worker-access-390",
+  );
   assert.equal(started.status(), 202);
   const job = await started.json();
+  const upload = started.request().postDataJSON();
+  assert(upload.direct_upload_id);
+  assert.equal(job.upload_id, upload.direct_upload_id);
+  assert(!Object.hasOwn(upload, "material_class"));
+  assert.equal(job.material_class, null);
   assert.match(job.check_id, /^[A-Za-z0-9_-]+$/);
   const endpoint = jobPath + "/" + job.check_id;
-  const key = createHash("sha256").update(file.buffer).digest("hex");
   const part = "/app/part/" + key;
   await page.waitForURL(url => url.pathname === part && !!url.searchParams.get("record"), { timeout: 120_000 });
   const answer = await get(endpoint);
   assert.equal(answer.status, "done");
+  assert.equal(answer.upload_id, job.upload_id);
+  assert.equal(answer.material_class, null);
   assert.equal(answer.check_id, job.check_id);
   assert.equal(answer.mesh_hash, key);
   assert.equal(answer.cost_error, null);
   assert(answer.cost_decision_id && answer.analysis_id);
+  assert.equal(recordId, answer.cost_decision_id);
   assert.equal(answer.part_url, part + "?record=" + answer.cost_decision_id);
-  assert.equal(new URL(page.url()).searchParams.get("record"), answer.cost_decision_id);
+  assert.deepEqual(new URL(page.url()).searchParams.getAll("record"), [answer.cost_decision_id]);
   const record = await get(base + "/api/proxy/cost-decisions/" + answer.cost_decision_id);
   assert.equal(record.mesh_hash, key);
   assert.equal(record.is_public, false);
+  assert.equal(record.id, answer.cost_decision_id);
+  assert.equal(record.result.material_class, "polymer");
+  assert.equal(record.result.assumptions.find(item => item.name === "material_class")?.provenance, "DEFAULT");
   await page.getByRole("heading", { name: record.filename, exact: true }).waitFor();
   await fits();
   await waitForPart();
@@ -56,7 +71,7 @@ export async function checkWorkerAnswer({ page, base, proof, frame, fits, select
   await frame("worker-saved-390");
   assert(await sheet.evaluate(el => el === document.activeElement), "The worker should focus the confirmed answer");
   assert(await unobstructed(methods), "The worker's answer should appear without scrolling past the model");
-  proof.checks.push({ name: proof.current, compressed: true, matchingHash: true, matchingRecord: true, focusedAnswer: true });
+  proof.checks.push({ name: proof.current, compressed: true, matchingHash: true, matchingRecord: true, focusedAnswer: true, accessBeforeAnswer: true, material: "default plastic" });
 
   const packages = base + "/api/proxy/rfq-packages";
   const transfers = [];
@@ -133,13 +148,18 @@ export async function checkWorkerAnswer({ page, base, proof, frame, fits, select
     again.click(),
   ]);
   assert.equal(priced.status(), 200);
+  assert.equal(new URL(priced.url()).searchParams.get("material_class"), "auto");
   const cost = await priced.json();
+  assert.equal(cost.recheck.basis.material_class, "automatic");
   assert.equal(cost.recheck.mesh_hash, key);
   assert.equal(cost.recheck.checks_used, 0);
   assert(cost.saved?.id);
   await page.waitForURL(url => url.pathname === part && url.searchParams.get("record") === cost.saved.id);
+  assert.deepEqual(new URL(page.url()).searchParams.getAll("record"), [cost.saved.id]);
   const saved = await get(base + "/api/proxy/cost-decisions/" + cost.saved.id);
+  assert.equal(saved.id, cost.saved.id);
   assert.equal(saved.mesh_hash, key);
+  assert.equal(saved.result.assumptions.find(item => item.name === "material_class")?.provenance, "DEFAULT");
   assert.equal(saved.is_public, false);
   await page.getByRole("heading", { name: saved.filename, exact: true }).waitFor();
   await waitForPart();

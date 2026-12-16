@@ -34,9 +34,11 @@ export default async function PilotPage({ searchParams }: { searchParams: Promis
         {
           id: "inputs",
           title: "Choose parts for the review.",
-          body: "Use the form below to describe your question. Agree with us on how to handle your files before sharing any CAD. For the review, bring what you have from this list. You can leave supplier prices and rates unknown.",
+          body: "Agree on data handling before sharing CAD. After approval, choose up to 25 representative STL, STEP or IGES parts. Bring the details you have. Leave missing supplier prices and rates unknown. Compare machine hours and material first.",
+          href: "/security#review",
+          link: "Review restricted files before upload",
           bullets: [
-            "Up to 25 STL, STEP or IGES files, with materials and the allowed variation in each critical dimension.",
+            "Materials and the allowed variation in each critical dimension.",
             "Your equipment list, machine rates and labor rates.",
             "Quantities, supplier quotes or purchase costs, and recorded time and costs for completed work.",
           ],

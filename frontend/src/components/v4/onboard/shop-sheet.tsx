@@ -20,6 +20,7 @@ import { CAD_ACCEPT } from "../pending-file";
 import { R } from "../routes";
 import { cx } from "../ui";
 import { usePart } from "../part/ctx";
+import { declaredMaterial } from "../part/material-choice";
 import { rateSource } from "../home/data";
 import { MATERIALS, catKind, catWhat, catalogGroups, draftFrom, draftMaterials, envText, machineBody, materialWord, missingFor, ownedRate, parseNum, provenanceOf, typicalRate, weightNeeded, type Draft } from "./first-run";
 import "./onboard.css";
@@ -170,12 +171,12 @@ export function ShopSheet({ onClose, onSkip }: { onClose: () => void; onSkip: ()
     }
   };
 
-  /** Keep the saved machine IDs and original estimate together through re-checks and retries. */
+  /** Re-check the same file: from this browser's copy, or the file chosen again (its fingerprint must match). */
   const recheckWith = (saved: OwnedMachine[], file?: File) => {
     const before = p.data.cost;
     if (!p.data.key || !before) return;
     const machines = [...new Map([...p.data.machines, ...saved].map(m => [m.id, m])).values()];
-    p.recheck({ materialClass: before.material_class ?? p.session?.materialClass ?? "polymer", shop: { before, machines, file } });
+    p.recheck({ materialClass: declaredMaterial(before) ?? null, shop: { before, machines, file } });
   };
 
   const save = async () => {

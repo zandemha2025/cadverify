@@ -247,7 +247,9 @@ async def requiring_orgs(session: AsyncSession, user_id: int) -> list[dict]:
         await session.execute(
             text(
                 "SELECT o.id, o.name FROM memberships m JOIN organizations o ON o.id = m.org_id "
-                "WHERE m.user_id = :u AND o.require_two_step ORDER BY o.name"
+                "LEFT JOIN tenant_policies p ON p.org_id = m.org_id "
+                "WHERE m.user_id = :u AND (o.require_two_step OR (p.profile->>'identity' = 'oidc_mfa' "
+                "AND (p.profile->>'recovery_admin_id')::bigint = m.user_id)) ORDER BY o.name"
             ),
             {"u": int(user_id)},
         )

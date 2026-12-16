@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { assemblyAnalysis, assemblyGlb, type PostAssembly } from "./assembly-calls.ts";
+import { assemblyAnalysis, assemblyGlb, assemblyQuery, type PostAssembly } from "./assembly-calls.ts";
 import { assemblyViews, busyMeta, busyTitle, serverMeta, stillBusyMeta } from "./busy-state.ts";
 import { BUSY_BOUND_MS, type BusyWait } from "../../../lib/verify/busy.ts";
 
@@ -49,6 +49,29 @@ test("the assembly analysis is asked again on 429 busy, after Retry-After, then 
   assert.deepEqual(out.analysis, analysis);
   assert.equal(out.error, null);
   assert.equal(out.stillBusy, null);
+});
+
+test("a repeated pricing request accepts only the inputs and lot sizes we sent", async () => {
+  const quote = { material_class: "steel", region: "SA", assemblies_per_year: 9 };
+  const correct = {
+    cost_context: { ...quote, quantity_basis: "annual" },
+    per_part: [{ id: "P", quantity: 2, should_cost: { status: "OK", cost_quantity: 18 } }],
+  };
+  const send = async (analysis: unknown) => assemblyAnalysis(async () => Response.json({ analysis }), {}, quote);
+  assert.deepEqual((await send(correct)).analysis, correct);
+  for (const wrong of [
+    null,
+    { ...correct, cost_context: { ...quote, material_class: "aluminum" } },
+    { ...correct, cost_context: { ...quote, region: "US" } },
+    { ...correct, cost_context: { ...quote, region_source: "default" } },
+    { ...correct, cost_context: { ...quote, material_source: "default" } },
+    { ...correct, cost_context: { ...quote, assemblies_per_year: null } },
+    { ...correct, per_part: [{ id: "P", quantity: 2, should_cost: { status: "OK", cost_quantity: 2 } }] },
+  ]) {
+    const result = await send(wrong);
+    assert.equal(result.analysis, null);
+    assert.match(result.error ?? "", /pricing inputs/i);
+  }
 });
 
 test("both stop asking at the same bound as a part's calls, and say still busy", async () => {
@@ -108,4 +131,12 @@ test("the assembly page shows these as the same busy state: countdown, still bus
   assert.equal(assemblyViews({}, { analysisError: "No solid bodies", analysisStatus: 422 }).sheet, null);
   assert.equal(assemblyViews({}, { glbUrl: "blob:x", glbServer: 504 }).stage, null);
   assert.equal(assemblyViews({}, { analysis: { ok: 1 }, analysisBusy: { kind: "server", waitedMs: 1 } }).sheet, null);
+});
+
+test("selecting a material during upload does not declare a region", () => {
+  const steel = { material_class: "steel", region: "US", assemblies_per_year: null };
+  assert.equal(assemblyQuery("analysis", { ...steel, region_source: "default" }), "format=analysis&material_class=steel");
+  assert.equal(assemblyQuery("analysis", steel), "format=analysis&material_class=steel&region=US");
+  assert.equal(assemblyQuery("analysis", { ...steel, material_source: "default" }), "format=analysis&region=US");
+  assert.equal(assemblyQuery("glb", steel), "format=glb");
 });

@@ -24,7 +24,7 @@ import { useCatalogAccess } from "./catalog-access";
 import { CapabilitySheet, type Ranking } from "./capability-sheet";
 import { ToolingSheet } from "./tooling-sheet";
 import { fetchBucket, fetchMachines, fetchRollup, type Rollup } from "./many-api";
-import { bucketDef, cheaperToBuy, cheaperToBuyText, costLabel, countOf, isStale, orderedBuckets, reasonOf, wallTooThin, type Machine, type MakeRow } from "./makeability";
+import { bucketDef, buyFlag, costLabel, countOf, isStale, orderedBuckets, reasonOf, wallTooThin, type Machine, type MakeRow } from "./makeability";
 import { listBatches } from "@/lib/api/batch";
 import { NEW_RUN_HREF } from "./catalog-routes";
 
@@ -450,6 +450,7 @@ export function TriageScreen() {
                   {rows.map((r) => {
                     const name = r.filename ?? r.part_key.slice(0, 12);
                     const on = tool?.part_key === r.part_key;
+                    const buying = buyFlag(r);
                     return (
                       <div role="listitem" className="trow" key={r.part_key}>
                         <Link className={cx("lrow", on && "on")} href={R.part(r.part_key)}>
@@ -459,7 +460,7 @@ export function TriageScreen() {
                             <small>{reasonOf(r, machines)}</small>
                           </span>
                           <span className="flags">
-                            {cheaperToBuy(r) ? <span className="flag f-stale">{cheaperToBuyText(r)}</span> : null}
+                            {buying ? <span className="flag f-stale">{buying}</span> : null}
                             {wallTooThin(r) ? <span className="flag f-wall">Wall too thin</span> : null}
                             {isStale(r) ? <span className="flag f-stale">Out of date</span> : null}
                           </span>

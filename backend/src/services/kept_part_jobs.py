@@ -183,7 +183,8 @@ async def start_job(
             "mesh_hash": mesh_hash,
             "filename": filename,
             "size_bytes": info.size,
-            "material_class": opts.get("material_class"),
+            # Keep the reset in options for the worker, never report it as a material.
+            "material_class": None if opts.get("material_class") == "auto" else opts.get("material_class"),
             "options": opts,
         },
         result_json={"stage": "queued", "progress": None},

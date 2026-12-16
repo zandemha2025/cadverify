@@ -112,6 +112,7 @@ jobs:
           build-args: |
             NEXT_PUBLIC_SENTRY_DSN=
             NEXT_PUBLIC_SENTRY_RELEASE=${{ github.sha }}
+            NEXT_PUBLIC_BUILD_SHA=${{ github.sha }}
           provenance: mode=max
           sbom: true
 

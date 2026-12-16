@@ -82,10 +82,14 @@ export function AuthProvider({
     </main>
   );
   // A newer sign-in can own the cookie. Never log that person out from a stale tab.
+  const company = ended && browserWorkspace.companySignInRequired();
   if (ended) return (
     <main data-private className="ph-no-capture mx-auto max-w-lg px-6 py-16 text-base [overflow-wrap:anywhere]">
-      <h1 className="mb-3 text-xl font-semibold">Your session ended</h1>
-      <p role="alert">Sign in again to open your workspace. If you no longer have access, contact your team’s admin.</p>
+      <h1 className="mb-3 text-xl font-semibold">{company ? "Sign in with your organization" : "Your session ended"}</h1>
+      <p role="alert">
+        {company ? "Your organization now requires multi-factor authentication. Use your company sign-in. If that option is missing, contact your administrator."
+          : "Sign in again to open your workspace. If you no longer have access, contact your team’s admin."}
+      </p>
       <button type="button" className="mt-5 min-h-11 underline" onClick={() => window.location.replace("/login")}>
         Sign in again
       </button>

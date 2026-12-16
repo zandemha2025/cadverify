@@ -244,7 +244,7 @@ async def test_catalog_import_preserves_the_buyers_newer_price_and_volume(monkey
     from src.db.engine import get_session_factory
     from src.db.models import Organization
     from src.jobs.batch_tasks import _declare_list_facts
-    from src.services import part_context_service as svc
+    from src.services import part_context_service as svc, usage_access
     from src.services.analysis_service import compute_mesh_hash
 
     org = str(ULID())
@@ -264,18 +264,18 @@ async def test_catalog_import_preserves_the_buyers_newer_price_and_volume(monkey
                 await worker.commit()
                 assert old.annual_volume is None
 
-            lock = svc.lock_part_context
+            lock = usage_access.lock_key
             edited = False
 
-            async def buyer_first(session, org_id, mesh_hash):
+            async def buyer_first(session, *parts):
                 nonlocal edited
-                if session is worker and not edited:
+                if session is worker and parts == ("mesh", org, key) and not edited:
                     async with factory.begin() as buyer:
                         await svc.upsert_context(buyer, org, key, {"annual_volume": 25, "buy_price": {"usd_each": 0.004}})
                     edited = True
-                await lock(session, org_id, mesh_hash)
+                await lock(session, *parts)
 
-            monkeypatch.setattr(svc, "lock_part_context", buyer_first)
+            monkeypatch.setattr(usage_access, "lock_key", buyer_first)
             await _declare_list_facts(worker, org, 1, "synthetic-run", data, {"current_price_usd": 0.05, "quantity": 100})
             assert edited
             if cached:

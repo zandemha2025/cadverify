@@ -22,8 +22,9 @@ export function liveData(s: CheckSession, saved: SavedPart | null): PartData {
     cost,
     costError: r?.costError ?? null,
     machines: r?.machines ?? saved?.machines ?? [],
-    context: r?.partContext ?? saved?.context ?? null,
-    contextError: r?.partContext ? null : saved?.contextError,
+    // On return the latest read owns the current supplier price, even if it was cleared.
+    context: saved ? saved.context : r?.partContext ?? null,
+    contextError: saved ? saved.contextError : r?.partContextError ?? null,
     runEnvironment: r ? r.serviceEnvironment ?? storedServiceEnvironment(r.partContext) : null,
     decisionId: cost?.saved?.id ?? null,
     decision: saved?.latest && cost?.saved?.id === saved.latest.id ? saved.latest : null,

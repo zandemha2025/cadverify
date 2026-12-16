@@ -2,7 +2,42 @@ import { resolvedAnnualVolume } from "../../../lib/verify/program-rollup.ts";
 import { browserWorkspace } from "../../../lib/workspace-binding.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buyCompareText, buyPriceText, isTie, keepBuyingWhy, makeOrBuy, readTypedPrice, saveBuyPrice } from "./buy-price.ts";
+import { buyCompareText, buyPriceText, purchaseBasis, isTie, keepBuyingWhy, makeOrBuy, readTypedPrice, saveBuyPrice } from "./buy-price.ts";
+
+test("annual savings need the price at the annual volume and round once per order", () => {
+  const price = { usd_each: 150, source: "you" as const };
+  const one = buyCompareText(price, { usd: 100, machine: "Mill", quantity: 1 }, 100)!;
+  assert.match(one, /saves \$50\.00 each/);
+  assert.doesNotMatch(one, /year/);
+  const recurring = { usd_each: 1.005 / 7, price_usd: 1.005, per: 7, source: "you" as const };
+  assert.match(buyCompareText(recurring, { usd: 0.01, machine: "Mill", quantity: 7 }, 7)!, /\$0\.94 a year/);
+  const older = { ...recurring, usd_each: 0.143571 };
+  assert.equal(buyPriceText(older), "$0.143571 each · you entered it");
+  assert.match(buyCompareText(older, { usd: 0.01, machine: "Mill", quantity: 7 }, 7)!, /\$0\.93 a year/);
+  const yearly = buyCompareText(price, { usd: 70, machine: "Mill", quantity: 100 }, 100)!;
+  assert.match(yearly, /\$8,000\.00 a year/);
+
+  for (const [usd, paid, qty, total] of [
+    [0.01, 0.025, 3, "$0.05"],
+    [0.01, 1 / 3, 3000000, "$970,000.00"],
+    [0.01, 1.0000001, 10000000, "$9,900,001.00"],
+    [0.004, 0.025, 100000, "$2,100.00"],
+    [1.001, 1.115, 500, "$57.00"],
+    [2.500001, 12.765432, 10001, "$102,664.58"],
+    [0.01, 10000000, 10000000, "$99,999,999,900,000.00"],
+  ] as const) {
+    const text = buyCompareText({ usd_each: paid, source: "you" }, { usd, machine: "Mill", quantity: qty }, qty)!;
+    assert.ok(text.includes(`${total} a year`), text);
+  }
+});
+
+test("editing a saved price starts from its declared lot and never a rounded label", () => {
+  const lot = { price_usd: 1.005, per: 7, usd_each: 1.005 / 7, source: "parts_list" as const };
+  const { price, per } = purchaseBasis(lot);
+  assert.deepEqual(readTypedPrice(String(price), String(per)), { price_usd: 1.005, per: 7 });
+  assert.deepEqual(purchaseBasis({ ...lot, usd_each: 0.143571 }), { price: 0.143571, per: 1 });
+  assert.deepEqual(purchaseBasis({ usd_each: 0.004, source: "you" }), { price: 0.004, per: 1 });
+});
 
 test("what you pay today reads with where it came from (oo-21)", () => {
   assert.equal(buyPriceText({ usd_each: 12.4, source: "you" }), "$12.40 each · you entered it");

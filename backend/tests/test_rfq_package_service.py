@@ -502,6 +502,40 @@ async def test_package_preview_and_quick_build_use_the_signed_order_before_annua
 
 
 @pytest.mark.asyncio
+async def test_supplier_order_and_enterprise_release_rules_must_both_still_match(monkeypatch):
+    from src.services import release_programs, tenant_controls, usage_access
+
+    session, _, d = _signed_supplier_order(monkeypatch)
+    price = {"usd_each": .004, "source": "you"}
+    session.execute.return_value = _Result(rows=[
+        (d.ulid, d.approved_at, d.mesh_hash, None, "supplier", d.disposition_basis, price),
+    ])
+    blocked = AsyncMock(return_value=False)
+    controlled = AsyncMock(return_value=set())
+    allowed = AsyncMock(return_value={d.mesh_hash: "pilot"})
+    monkeypatch.setattr(tenant_controls, "external_blocked", blocked)
+    monkeypatch.setattr(usage_access, "is_controlled_many", controlled)
+    monkeypatch.setattr(release_programs, "rules_for", AsyncMock(return_value={"restricted"}))
+    monkeypatch.setattr(release_programs, "public_programs", allowed)
+    line = {"decision": {"id": d.ulid, "approval_status": "approved", "is_stale": False},
+            "part_context": {"program": "Pilot"}, "request": {"quantity": 100}}
+    package = RfqPackage(ulid="pkg", org_id=d.org_id, created_at=d.approved_at, items_json=[line], item_count=1)
+    assert await svc.releasable(session, [package]) == {"pkg"}
+    price["source"] = "parts_list"
+    assert await svc.releasable(session, [package]) == set()
+    price["source"] = "you"
+    line["request"]["quantity"] = 500
+    assert await svc.releasable(session, [package]) == set()
+    line["request"]["quantity"] = 100
+    for policy, denied in ((controlled, {d.mesh_hash}), (allowed, {d.mesh_hash: "other"}), (blocked, True)):
+        initial = policy.return_value
+        policy.return_value = denied
+        assert await svc.releasable(session, [package]) == set()
+        policy.return_value = initial
+        assert await svc.releasable(session, [package]) == {"pkg"}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("change", [
     {"approval_status": "unreviewed"},
     {"approved_at": None},

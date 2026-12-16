@@ -9,9 +9,11 @@
  * and the screen says so. Pure, so it runs under `node --test` (facts.test.ts).
  */
 import type { CostDecisionDetail, CostDecisionSummary, CostEstimate, CostRecommendation, CostReport } from "@/lib/api";
-import { jobShopComparison, type CostRoute } from "../part/cost-selection.ts";
-import { finishedRows, rowKey, hasFinishedPrice, isOutsideTwin, makeForComparison, recommendedEstimate, supportsPick, toolingCrossover } from "../part/operation-coverage.ts";
-import { OUTCOMES, VERDICT, materialClass, money, num, way, wayLower, type OutcomeKey, type Tone } from "./words.ts";
+import { recordedSupplierPrice } from "../../../lib/cost-disposition.ts";
+import { jobShopComparison, machinePrice, type CostRoute } from "../part/cost-selection.ts";
+import { finishedRows, hasFinishedPrice, isOutsideTwin, makeForComparison, recommendedEstimate, rowKey, supportsPick, toolingCrossover } from "../part/operation-coverage.ts";
+import { approvalWarning, currentlyApproved, priceHeld, type Standing } from "./standing.ts";
+import { OUTCOMES, VERDICT, materialClass, money, num, parts, way, wayLower, type OutcomeKey, type Tone } from "./words.ts";
 import { ROUNDING_KEY, foldedTooling, footLines, lineDriver, roundingWords } from "../../../lib/cost-lines.ts";
 import { estimateInterval } from "../../../lib/cost-range.ts";
 
@@ -57,7 +59,7 @@ export function dfmOk(e: CostEstimate | null | undefined): boolean {
   return !!e && e.dfm_ready === true && e.dfm_verdict !== "fail" && !(e.dfm_blockers && e.dfm_blockers.length);
 }
 
-/** A job shop can win on delivery. Its price comes from the recommendation. */
+/** A job shop can win on delivery. Its offer is separate from the machine's cost lines. */
 export interface Cheapest {
   process: string;
   material: string;
@@ -83,9 +85,18 @@ export function cheapestAt(r: CostReport | null | undefined, q: number): Cheapes
   };
 }
 
-function workableJobShop(r: CostReport, q: number) {
-  const p = recAt(r, q);
-  return p && isOutsideTwin(p) && p.dfm_ready !== false && p.dfm_verdict !== "fail" ? cheapestAt(r, q) : null;
+/** Compare every supported offer. Only use the saved pick to break an exact tie. */
+function winningJobShop(r: CostReport, q: number, workable: CostEstimate[]): Cheapest | null {
+  const shop = jobShopComparison(r, q);
+  if (!shop?.price) return null;
+  const price = shop.price;
+  if (price.dfm_verdict === "fail" || ("dfm_ready" in price && !price.dfm_ready)) return null;
+  if (!workable.some(shop.matches)) return null;
+  const selected = isOutsideTwin(recAt(r, q));
+  const usd = price.unit_cost_usd;
+  if (workable.some(e => e.unit_cost_usd < usd || (!selected && e.unit_cost_usd === usd))) return null;
+  return { process: price.process, material: price.material, usd, jobShop: true, est: null,
+    leadLo: price.lead_low_days ?? null, leadHi: price.lead_high_days ?? null };
 }
 
 /**
@@ -98,8 +109,8 @@ function workableJobShop(r: CostReport, q: number) {
 export function cheapestWorkableAt(r: CostReport | null | undefined, q: number): Cheapest | null {
   if (!r) return null;
   const ok = r.estimates.filter((e) => e.quantity === q && hasFinishedPrice(e) && dfmOk(e));
-  const outside = workableJobShop(r, q);
-  if (outside && ok.every((e) => outside.usd <= e.unit_cost_usd)) return outside;
+  const outside = winningJobShop(r, q, ok);
+  if (outside) return outside;
   if (!ok.length) return null;
   const best = ok.reduce((a, b) => (b.unit_cost_usd < a.unit_cost_usd ? b : a));
   return {
@@ -214,22 +225,18 @@ export function answerLine(r: CostReport | null | undefined, q: number | null): 
 
 /* ── the record list (summary fields only) ──────────────────────────────── */
 
+type RecordStanding = Standing & Picked<CostDecisionSummary, "user_disposition">;
 export type RecordStatus = { label: string; tone: Tone };
 
-type ReviewStatus = Picked<CostDecisionSummary, "approval_status" | "user_disposition" | "is_stale" | "supplier_basis_changed" | "rates">;
+export { priceHeld };
 
-export interface ReviewFreshness {
-  is_stale?: boolean;
-  supplier_basis_changed?: boolean;
-  rates?: { out_of_date: boolean } | null;
+export function outOfDate(record: Standing): boolean {
+  return !!approvalWarning(record);
 }
 
-export function outOfDate(record: ReviewFreshness): boolean {
-  return !!(record.is_stale || record.rates?.out_of_date || record.supplier_basis_changed);
-}
-
-export function statusOf(r: ReviewStatus): RecordStatus {
-  if (outOfDate(r)) return { label: "Out of date", tone: "warn" };
+export function statusOf(r: RecordStanding): RecordStatus {
+  const prior = approvalWarning(r);
+  if (prior) return { label: prior, tone: "warn" };
   if (r.approval_status === "approved") return { label: "Approved", tone: "ok" };
   if (r.user_disposition) return { label: "Decided", tone: "ok" };
   return { label: "Not reviewed", tone: "unk" };
@@ -237,11 +244,17 @@ export function statusOf(r: ReviewStatus): RecordStatus {
 
 export type RecordFilter = "all" | "review" | "decided" | "stale";
 
-export function keepRecord(r: ReviewStatus, f: RecordFilter): boolean {
-  if (f === "review") return r.approval_status !== "approved" || outOfDate(r);
+export function keepRecord(r: RecordStanding, f: RecordFilter): boolean {
+  if (f === "review") return !currentlyApproved(r);
   if (f === "decided") return !!r.user_disposition;
-  if (f === "stale") return outOfDate(r);
+  if (f === "stale") return !!approvalWarning(r);
   return true;
+}
+
+export function supplierTerms(basis: CostDecisionSummary["disposition_basis"]): string {
+  if (!basis?.supplier) return "terms not recorded";
+  const qty = basis.quantity > 0 ? parts(basis.quantity) : "quantity not recorded";
+  return `${qty} · ${recordedSupplierPrice(basis)}`;
 }
 
 export interface RecordChoice {
@@ -255,7 +268,7 @@ export interface RecordChoice {
 export function recordChoice(r: RecordChoice): string {
   function atSize(method: string, q?: number) {
     if (q == null || !Number.isSafeInteger(q) || q <= 0) return method;
-    const size = `${num(q)} ${q === 1 ? "part" : "parts"}`;
+    const size = parts(q);
     return method ? `${method} for ${size}` : size;
   }
 
@@ -271,11 +284,16 @@ export function recordChoice(r: RecordChoice): string {
 
 /** A list row's two lines from the summary alone (the list endpoint carries no material or verdict). */
 export function summaryLines(r: CostDecisionSummary): { what: string; answer: string } {
+  if (priceHeld(r)) return { what: "Historical result only", answer: "Recheck this part before using the price." };
   const qs = [...(r.quantities ?? [])].sort((a, b) => a - b);
   const qText = qs.length ? (qs.length === 1 ? `priced at ${num(qs[0])}` : `priced at ${num(qs[0])} to ${num(qs[qs.length - 1])}`) : "no priced quantity";
-  const what = r.user_disposition_label
-    ? recordChoice(r)
-    : r.make_now_process ? `ScaleCAD’s pick · ${recordChoice(r)}` : "No process priced";
+  let what = r.make_now_process ? `ScaleCAD’s pick · ${recordChoice(r)}` : "No process priced";
+  if (r.user_disposition === "supplier") {
+    const label = r.user_disposition_label ?? "Keep buying from our supplier";
+    what = `${r.supplier_basis_changed ? "Out of date · " : ""}${label} · ${supplierTerms(r.disposition_basis)}`;
+  } else if (r.user_disposition_label) {
+    what = recordChoice(r);
+  }
   const cross = r.crossover_qty != null ? ` · tooling pays off near ${num(Math.round(r.crossover_qty))}` : "";
   return { what, answer: `${qText}${cross} · #${r.id.slice(-6)}` };
 }
@@ -312,7 +330,7 @@ export function routeValue(process: string, material: string): string {
 }
 
 /** An outside comparison needs its own selection even when the method and grade match. */
-export function routeOptions(r: CostReport | null | undefined, q: number | null, recorded?: CostRoute | null, outcome: OutcomeKey | null = "outside"): RouteOption[] {
+export function routeOptions(r: CostReport | null | undefined, q: number | null, recorded?: CostRoute | null, outcome?: OutcomeKey | null): RouteOption[] {
   if (!r || q == null) return [];
   const out: RouteOption[] = [];
   for (const m of inHouseAt(r, q)) {
@@ -328,28 +346,27 @@ export function routeOptions(r: CostReport | null | undefined, q: number | null,
   const ch = cheapestAt(r, q);
   const savedOutside = outcome === "outside" ? recorded : null;
   const comparison = savedOutside ? jobShopComparison(r, q) : null;
-  const saved = savedOutside && comparison?.matches(savedOutside) ? savedOutside : null;
+  const saved = savedOutside && machinePrice(r, q, savedOutside) ? savedOutside : null;
   const shop = saved ?? (ch?.jobShop ? ch : null);
   if (shop) {
-    const price = saved ? comparison?.price ?? null : recAt(r, q);
+    const price = saved ? (comparison?.matches(saved) ? comparison.price : null) : recAt(r, q);
     out.unshift({
       value: `job-shop:${routeValue(shop.process, shop.material)}`,
       label: `Job shop · ${way(shop.process)} · ${shop.material} · ${price ? money(price.unit_cost_usd) : "No finished price"}`,
       process: shop.process, material: shop.material, mine: false, jobShop: { price }, est: null,
     });
   }
-  if (ch?.est && !out.some((o) => !o.jobShop && o.process === ch.process && o.material === ch.material)) {
+  if (ch?.est && !machinePrice(r, q, ch) && !out.some((o) => !o.jobShop && o.process === ch.process && o.material === ch.material)) {
     out.push({ value: routeValue(ch.process, ch.material), label: `Cheapest: ${way(ch.process)} · ${ch.material} · ${money(ch.usd)}`, process: ch.process, material: ch.material, mine: false, est: ch.est });
   }
   if (recorded && !saved && !out.some(o => !o.jobShop && o.process === recorded.process && o.material === recorded.material)) {
     const est = finishedRows(r).get(rowKey(recorded, q));
     if (est) {
       const { process, material } = est;
-      const mine = out.some(o => o.mine && o.process === process);
       out.push({
         value: routeValue(process, material),
         label: `Saved · ${way(process)} · ${material} · ${money(est.unit_cost_usd)}`,
-        process, material, mine, est,
+        process, material, mine: machinePrice(r, q, recorded), est,
       });
     }
   }
@@ -497,10 +514,6 @@ export interface WayCell {
 export function wayCell(r: CostReport | null | undefined, process: string, q: number): WayCell | null {
   if (!r) return null;
   const pool = r.estimates.filter((e) => e.process === process && e.quantity === q);
-  const outside = workableJobShop(r, q);
-  if (outside?.process === process && pool.every((e) => !hasFinishedPrice(e) || !dfmOk(e) || outside.usd <= e.unit_cost_usd)) {
-    return { usd: outside.usd, band: null, state: "ok", material: outside.material, jobShop: true };
-  }
   if (!pool.length) return null;
   const alive = pool.filter(hasFinishedPrice);
   if (!alive.length) {
@@ -508,6 +521,8 @@ export function wayCell(r: CostReport | null | undefined, process: string, q: nu
     return { usd: null, band: null, state: ruledOut ? "out" : "incomplete", material: null };
   }
   const ok = alive.filter(dfmOk);
+  const outside = winningJobShop(r, q, ok);
+  if (outside) return { usd: outside.usd, band: null, state: "ok", material: outside.material, jobShop: true };
   const from = ok.length ? ok : alive;
   const best = from.reduce((a, b) => (b.unit_cost_usd < a.unit_cost_usd ? b : a));
   const range = rangeOf(best);

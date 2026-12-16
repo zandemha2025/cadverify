@@ -36,6 +36,10 @@ class _Result:
 
 
 class _Session:
+    async def scalar(self, _stmt, args):
+        # The queued identity still has access to the job's original organization.
+        return args["org"] == JOB_ORG and args["user"] == 7
+
     async def execute(self, *_a, **_k):
         return _Result()
 

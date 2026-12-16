@@ -414,3 +414,27 @@ def test_comparison_label_uses_the_method_and_grade_at_this_quantity():
     }
     assert result["unit_costs_by_process"]["b"]["binder_jetting"]["10000"] == 8.121
     assert result["b"]["make_now_process"] == "cnc_3axis"
+
+
+@pytest.mark.parametrize(("unit", "machine", "after"), [
+    (28.8837, 10.0123, 11.2138),
+    (.004, .001, .0012),
+])
+def test_supplier_copy_replays_the_original_price_without_the_shop_adjustment(unit, machine, after):
+    from src.services.outbound import cost_record
+
+    material = round(unit - machine, 4)
+    adjusted = round(unit + after - machine + .03, 4)
+    e = row("sla", adjusted, variable_cost_usd=round(unit + after - machine, 4),
+            calibration={"id": "workshop", "before": {"unit_cost_usd": unit, "machine_cost_usd": machine}},
+            drivers=[{"name": "machine_cost", "unit": "$", "value": after}],
+            line_items={"machine": after, "material": material, "your_actuals": .03})
+    record = {"estimates": [e], "decision": {"recommendation": {"10000": pick(e)}}}
+    original = deepcopy(record)
+    result = cost_record(record)
+    saved, = result["estimates"]
+    assert saved["unit_cost_usd"] == result["decision"]["recommendation"]["10000"]["unit_cost_usd"] == unit
+    assert saved["variable_cost_usd"] == unit
+    assert saved["line_items"] == {"machine": machine, "material": material}
+    assert "workshop" not in str(result) and "calibration" not in saved
+    assert record == original

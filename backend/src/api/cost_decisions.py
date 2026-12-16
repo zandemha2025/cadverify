@@ -225,6 +225,8 @@ async def compare_cost_decisions(
         )
     a = await svc.get_owned(session, parts[0], user.user_id)
     b = await svc.get_owned(session, parts[1], user.user_id)
+    svc.require_usable_price(a)
+    svc.require_usable_price(b)
     return svc.build_comparison(a, b)
 
 
@@ -274,6 +276,11 @@ async def _signoff_fields(session: AsyncSession, d) -> dict:
     return {**gov, "signoff": so.signoff_view(gov, names)}
 
 
+async def _review_patch(session: AsyncSession, d: CostDecision) -> dict:
+    """A review can retire a link. Return both changes to the buyer together."""
+    return {"id": d.ulid, **(await _signoff_fields(session, d)), **share_links.state_fields(d)}
+
+
 async def _require_signoff_role(session: AsyncSession, d, user: AuthedUser) -> None:
     """403 unless the caller's org role clears the org's sign-off rule."""
     from src.services import signoff_service as so
@@ -312,7 +319,7 @@ async def set_cost_decision_disposition(
         expected_review=_review_stamp(request, user, body),
         expected_supplier=body.expected_supplier.model_dump() if body.expected_supplier is not None else None,
     )
-    return {"id": d.ulid, **(await _signoff_fields(session, d))}
+    return await _review_patch(session, d)
 
 
 @router.post("/{decision_id}/approve")
@@ -335,10 +342,7 @@ async def approve_cost_decision(
     d = await svc.approve_owned(
         session, decision_id, user.user_id, note=body.note, expected_review=_review_stamp(request, user, body)
     )
-    return {
-        "id": d.ulid,
-        **(await _signoff_fields(session, d)),
-    }
+    return await _review_patch(session, d)
 
 
 @router.delete("/{decision_id}/approve")
@@ -355,10 +359,7 @@ async def reopen_cost_decision_approval(
     d = await svc.get_owned(session, decision_id, user.user_id)
     await _require_signoff_role(session, d, user)
     d = await svc.reopen_owned(session, decision_id, user.user_id, expected_review=_review_stamp(request, user, body))
-    return {
-        "id": d.ulid,
-        **(await _signoff_fields(session, d)),
-    }
+    return await _review_patch(session, d)
 
 
 @router.post("/{decision_id}/use-as-price")
@@ -408,6 +409,7 @@ async def export_cost_json(
 ):
     """Export the glass-box decision JSON plus its governance state."""
     d = await svc.get_owned(session, decision_id, user.user_id)
+    svc.require_usable_price(d)
     from src.services.rate_card_basis import basis_for
 
     payload = {
@@ -440,6 +442,7 @@ async def export_cost_csv(
     $/kg behind it, the record id, when it was checked and exported, the rate card it was
     priced at and whether it's out of date. Lines retain the precision of the unit cost."""
     d = await svc.get_owned(session, decision_id, user.user_id)
+    svc.require_usable_price(d)
     from src.services.rate_card_basis import basis_for
 
     rates = (await basis_for(session, d.org_id, [d])).get(d.ulid)

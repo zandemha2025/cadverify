@@ -156,7 +156,7 @@ export async function grantLocalPaidAccess(email) {
   const app = process.env.APP_URL || "http://localhost:3000";
   const db = process.env.DATABASE_URL || "";
   if (!isLoopbackOrigin(app) || !isLoopbackOrigin(db) || !/@example\.(com|test)$/.test(email)) return false;
-  const python = fileURLToPath(new URL("../../backend/.venv/bin/python", import.meta.url));
+  const python = process.env.PYTHON || fileURLToPath(new URL("../../backend/.venv/bin/python", import.meta.url));
   await promisify(execFile)(python, ["-c", `
 import asyncio, os, sys
 import asyncpg

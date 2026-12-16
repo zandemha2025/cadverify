@@ -64,7 +64,10 @@ def file_case(monkeypatch):
     result.first.return_value = row
     result.scalar_one_or_none.return_value = d
     result.scalars.return_value.all.return_value = [d]
-    session = SimpleNamespace(execute=AsyncMock(return_value=result))
+    session = SimpleNamespace(
+        execute=AsyncMock(return_value=result), scalar=AsyncMock(return_value=None),
+        scalars=AsyncMock(return_value=[]),
+    )
     monkeypatch.setattr(sources, "_store", lambda: kept)
     monkeypatch.setattr(batch_service, "_batch_store", lambda: batch)
     monkeypatch.setattr(rfq, "_cad_max_bytes", lambda: len(CAD))

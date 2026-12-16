@@ -44,6 +44,7 @@ export interface AtQuantity {
   machine?: string | null;
   dfm_ready?: boolean;
   /** What you pay today, when the part has a price: it decides make or buy, as on a catalog run. */
+  tie?: boolean;
   buy_price?: { usd_each: number; source: string | null } | null;
 }
 
@@ -223,16 +224,15 @@ export function reasonOf(row: MakeRow, machines?: readonly Machine[] | null): st
   }
 }
 
-/** True when a machine of yours makes it, but the engine's own comparison buys it at the part's quantity. */
-export function cheaperToBuy(row: MakeRow): boolean {
+/** A tie with the buyer's price stays bought without claiming that either side is cheaper. */
+export function buyFlag(row: MakeRow): string | null {
   const a = row.at_quantity;
-  return !!a && !!a.owned?.process && a.in_house === false && (row.makeability?.verdict === "makeable_in_house" || row.makeability?.verdict === "makeable_with_secondary_op");
-}
-
-/** "Cheaper to buy at 200", saying when it's against your own price. */
-export function cheaperToBuyText(row: MakeRow): string {
-  const a = row.at_quantity!;
-  return `Cheaper to buy at ${a.qty.toLocaleString("en-US")}${a.buy_price ? " (your price)" : ""}`;
+  if (!a?.owned?.process || a.in_house !== false) return null;
+  const verdict = row.makeability?.verdict;
+  if (verdict !== "makeable_in_house" && verdict !== "makeable_with_secondary_op") return null;
+  const qty = a.qty.toLocaleString("en-US");
+  if (a.tie) return `Tie at ${qty} · no saving`;
+  return `Cheaper to buy at ${qty}${a.buy_price ? " (your price)" : ""}`;
 }
 
 /** "$19.54 at 10", "Withheld", or "—". At the part's own quantity when the row carries it. Never invents a figure. */

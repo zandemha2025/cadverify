@@ -9,9 +9,10 @@
  */
 import type { CostDecisionGovernance, CostDecisionSummary, CostEstimate, CostOptionPair, CostOptionSide, CostPickBasis, CostReport } from "@/lib/api";
 import { supplierTermsSeen, type DispositionInput } from "../../../lib/decision-review.ts";
+import { supplierBasisMatches } from "../records/standing.ts";
 import { unitDollars } from "../measurements.ts";
 import { days, methodName, qtyWord, type DecideOption } from "./model.ts";
-import { tieMargin } from "./buy-price.ts";
+import { isTie, tieMargin } from "./buy-price.ts";
 import { isOutsideTwin, supportsPick, supportsProcessLabel } from "./operation-coverage.ts";
 
 /** In-house and the cheapest outside route at one quantity, when a machine you own clears a route. */
@@ -69,23 +70,22 @@ export function isRecordedOption(gov: CostDecisionGovernance | null | undefined,
   const b = gov?.disposition_basis;
   if (!option || option.kind !== gov?.user_disposition || !b || !Number.isInteger(b.quantity) || b.quantity <= 0 || b.quantity !== q) return false;
   if (option.kind === "supplier") {
-    return !option.off && !gov?.supplier_basis_changed && b.supplier === true && (b.usd_each ?? null) === option.cost
-      && (b.price_source ?? null) === (option.priceSource ?? null);
+    return !option.off && !gov?.supplier_basis_changed && supplierBasisMatches(b, option.cost, option.priceSource);
   }
   const r = option.route;
   return !!r && !!b.process && !!b.material && !b.supplier && r.process === b.process && r.material === b.material && r.quantity === b.quantity;
 }
 
-// Note edits retain the recorded price and route even if inputs change during review.
-export function decisionBody(gov: CostDecisionGovernance | null, option: DecideOption, quantity: number, note: string): DispositionInput {
+/** A note edit must not re-record a newer price while the part is open. */
+export function decisionBody(gov: CostDecisionGovernance | null | undefined, option: DecideOption, q: number, note: string): DispositionInput {
   const outcome = { disposition: option.kind, note };
-  if (isRecordedOption(gov, option, quantity)) return outcome;
+  if (isRecordedOption(gov, option, q)) return outcome;
   if (option.kind === "supplier") {
     if (option.off) throw new Error("Check the current supplier price before recording this choice.");
     const price = option.cost == null && option.priceSource == null ? null : { usd_each: option.cost, source: option.priceSource ?? null };
-    return { ...outcome, quantity, expected_supplier: supplierTermsSeen(price) };
+    return { ...outcome, quantity: q, expected_supplier: supplierTermsSeen(price) };
   }
-  return { ...outcome, quantity, process: option.route?.process, material: option.route?.material };
+  return { ...outcome, quantity: q, ...(option.route && { process: option.route.process, material: option.route.material }) };
 }
 
 /** The process the page follows at q: yours when you chose one, else ScaleCAD's pick. */
@@ -116,12 +116,23 @@ export function pickWhy(pair: CostOptionPair, q: number): string {
   const range = `${unitDollars(i.low_usd)}–${unitDollars(i.high_usd)}`;
   if (!o) return `Made on ${mine}. No outside process is priced for it.`;
   const oName = methodName(o.process);
+  // A shop calibration changes the prices after the engine has picked a route.
+  // Check the saved reason against prefer_in_house, including its delivery override.
+  const sooner = o.lead_high_days != null && i.lead_low_days != null && o.lead_high_days < i.lead_low_days;
+  const cheaperOutside = o.unit_cost_usd < i.unit_cost_usd;
+  const basis = cheaperOutside && sooner ? "outside_sooner"
+    : isTie(i.unit_cost_usd, o.unit_cost_usd) ? "tie"
+    : cheaperOutside ? "outside_cheaper" : "in_house_cheapest";
+  const pick = basis === "tie" || basis === "in_house_cheapest" ? "in_house" : "outside";
+  if (pair.basis !== basis || pair.pick !== pick) {
+    return `Review the saved pick. Compare ${unitDollars(i.unit_cost_usd)} each on ${mine} with ${oName.toLowerCase()} outside at ${unitDollars(o.unit_cost_usd)} each.`;
+  }
   const diff = Math.abs(i.unit_cost_usd - o.unit_cost_usd);
   const pct = i.unit_cost_usd > 0 ? Math.round((diff / i.unit_cost_usd) * 100) : 0;
   switch (pair.basis) {
     case "in_house_cheapest":
       return `Made on ${mine}: ${unitDollars(i.unit_cost_usd)} each, ${unitDollars(diff)} less than ${oName.toLowerCase()} outside.${
-        o.lead_high_days != null && i.lead_low_days != null && o.lead_high_days < i.lead_low_days ? ` Outside arrives sooner: ${leadText(o)} against ${leadText(i)}.` : ""
+        sooner ? ` Outside arrives sooner: ${leadText(o)} against ${leadText(i)}.` : ""
       }`;
     case "tie":
       return `Either: no saving. Made on ${mine} at ${unitDollars(i.unit_cost_usd)} each, within ${tieMargin(o.unit_cost_usd)} of ${oName.toLowerCase()} outside at ${unitDollars(o.unit_cost_usd)}; your machine stays the pick.`;

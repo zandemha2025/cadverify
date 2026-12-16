@@ -11,7 +11,7 @@ surface part (~30s) ``/validate/preview-mesh`` blows ANALYSIS_TIMEOUT_SEC and
     share a mutable object;
   * BEFORE (MESH_PARSE_CACHE_DISABLED=1) => N parses; AFTER (default) => 1 parse;
   * a shared parse FAILURE propagates identically to every awaiter (no hang);
-  * DISTINCT content is NOT deduped (still parses in parallel).
+  * distinct content runs separately, in parallel only when it fits.
 
 These use a monkeypatched pool dispatch (a counting fake) so they run fast
 without gmsh. Real wall-clock numbers on the NIST periodic part live in the
@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import numpy as np
 import pytest
@@ -30,6 +31,7 @@ from fastapi import HTTPException
 from src.api import routes
 from src.api.routes import _parse_mesh_async
 from src.parsers import mesh_cache, parse_pool
+from src.services import compute_budget as cb
 
 
 def _fake_step_bytes(tag: bytes = b"") -> bytes:
@@ -75,6 +77,21 @@ def _counting_submit(calls: dict, hold: float, mesh: trimesh.Trimesh):
             calls["live"] -= 1
 
     return _submit
+
+
+@pytest.fixture
+def simulated_pool(monkeypatch):
+    """No native workers. Isolate memory admission from the simulated pool slots."""
+    monkeypatch.setattr(parse_pool, "_warm_shared_pool", AsyncMock())
+    monkeypatch.setattr(cb, "_machine_memory_bytes", lambda: None)
+    monkeypatch.setenv("PARSE_POOL_WORKERS", "3")
+    monkeypatch.setenv("COMPUTE_SLOTS", "3")
+    monkeypatch.setenv("COMPUTE_MEMORY_BUDGET_MB", "4096")
+    cb.reset_for_tests()
+    yield
+    state = cb.budget().snapshot()
+    cb.reset_for_tests()
+    assert state["running"] == state["waiting"] == state["used_bytes"] == 0
 
 
 # ──────────────────────────────────────────────────────────────
@@ -150,9 +167,11 @@ async def test_waiters_get_independent_mutable_copies(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_shared_failure_propagates_to_all_awaiters(monkeypatch):
+@pytest.mark.parametrize("capacity", [1434, 4096])
+async def test_shared_failure_propagates_to_all_awaiters(monkeypatch, simulated_pool, capacity):
     """A parse that FAILS must fail every concurrent caller with the same mapped
     error — a waiter sees the exception, it never hangs."""
+    monkeypatch.setenv("COMPUTE_MEMORY_BUDGET_MB", str(capacity))
     calls = {"n": 0}
 
     async def _failing_submit(data, suffix):
@@ -174,9 +193,11 @@ async def test_shared_failure_propagates_to_all_awaiters(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_timeout_504_shared_across_concurrent_callers(monkeypatch):
+@pytest.mark.parametrize("capacity", [1434, 4096])
+async def test_timeout_504_shared_across_concurrent_callers(monkeypatch, simulated_pool, capacity):
     """The 504-on-timeout contract survives single-flight: if the shared parse
     exceeds ANALYSIS_TIMEOUT_SEC, every concurrent caller gets the 504."""
+    monkeypatch.setenv("COMPUTE_MEMORY_BUDGET_MB", str(capacity))
     monkeypatch.setenv("ANALYSIS_TIMEOUT_SEC", "0.3")
     calls = {"n": 0}
 
@@ -198,9 +219,10 @@ async def test_timeout_504_shared_across_concurrent_callers(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_distinct_content_not_deduped(monkeypatch):
-    """Single-flight keys on content: DISTINCT parts must each parse (in parallel),
-    never collapsed into one."""
+@pytest.mark.parametrize("capacity,peak", [(1434, 1), (2048, 2), (4096, 3)])
+async def test_distinct_content_not_deduped(monkeypatch, simulated_pool, capacity, peak):
+    """Three distinct files each parse once, with only the admitted work in flight."""
+    monkeypatch.setenv("COMPUTE_MEMORY_BUDGET_MB", str(capacity))
     calls: dict = {}
     stub = trimesh.creation.box(extents=(8, 8, 8))
     monkeypatch.setattr(parse_pool, "submit_async", _counting_submit(calls, 0.20, stub))
@@ -208,16 +230,18 @@ async def test_distinct_content_not_deduped(monkeypatch):
     datas = [_fake_step_bytes(f"d{i}".encode()) for i in range(3)]
     await asyncio.gather(*[_parse_mesh_async(d, "p.step") for d in datas])
     assert calls["n"] == 3, "distinct content must not be deduped"
-    assert calls["peak"] == 3, "distinct parts must still run concurrently (not serialized)"
+    assert calls["peak"] == peak
 
 
 @pytest.mark.asyncio
-async def test_single_flight_prevents_contention_timeout(monkeypatch):
+async def test_single_flight_prevents_contention_timeout(monkeypatch, simulated_pool):
     """The reported bug, faithfully reproduced: with parses SERIALIZED on a
     scarce pool (modelled by a 1-permit lock), 3 concurrent same-content requests
     would run back-to-back and the later ones (preview-mesh) blow
     ANALYSIS_TIMEOUT_SEC -> 504. Single-flight collapses them to ONE parse that
     finishes within budget, so EVERY caller (incl. preview-mesh) gets a 200."""
+    # Admit all three before the simulated worker lock. Time spent waiting
+    # for memory or pool admission is excluded from the parser timeout.
     monkeypatch.setenv("ANALYSIS_TIMEOUT_SEC", "0.8")
     monkeypatch.setattr(parse_pool, "recycle_pool", lambda *a, **k: None)
     stub = trimesh.creation.box(extents=(18, 18, 18))
@@ -253,6 +277,142 @@ async def test_single_flight_prevents_contention_timeout(monkeypatch):
     assert all(isinstance(o, tuple) for o in after), (
         f"every caller (incl. preview-mesh) must succeed, no 504: {after}"
     )
+
+
+@pytest.mark.asyncio
+async def test_disconnected_leader_leaves_one_reservation_for_the_other_caller(monkeypatch, simulated_pool):
+    monkeypatch.setenv("COMPUTE_MEMORY_BUDGET_MB", "1434")
+    started, finish = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def dispatch(data, suffix):
+        nonlocal calls
+        calls += 1
+        started.set()
+        await finish.wait()
+        return trimesh.creation.box()
+
+    monkeypatch.setattr(parse_pool, "submit_async", dispatch)
+    data = _fake_step_bytes(b"disconnect")
+    first = asyncio.create_task(_parse_mesh_async(data, "a.step"))
+    second = asyncio.create_task(_parse_mesh_async(data, "b.step"))
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        # Synchronize on both requests reaching the cold path before disconnecting.
+        async with asyncio.timeout(2):
+            while sum(job.waiters for job in routes._inflight_parses().values()) < 2:
+                if cb.budget().snapshot()["waiting"]:
+                    pytest.fail("the second caller queued another reservation")
+                await asyncio.sleep(0)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        state = cb.budget().snapshot()
+        assert state["running"] == 1 and state["waiting"] == 0
+        assert state["used_bytes"] == cb.need_for_data(data, "a.step")
+    finally:
+        finish.set()
+        await asyncio.gather(first, second, return_exceptions=True)
+    mesh, suffix = second.result()
+    assert calls == 1 and len(mesh.faces) == 12 and suffix == ".step"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("capacity", [1434, 4096])
+async def test_retry_does_not_inherit_cancelled_parser_cleanup(monkeypatch, simulated_pool, capacity):
+    monkeypatch.setenv("COMPUTE_MEMORY_BUDGET_MB", str(capacity))
+    started, cancelling, finish = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def dispatch(data, suffix):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelling.set()
+                await finish.wait()
+        return trimesh.creation.box()
+
+    monkeypatch.setattr(parse_pool, "submit_async", dispatch)
+    data = _fake_step_bytes(b"cancel")
+    first = asyncio.create_task(_parse_mesh_async(data, "a.step"))
+    await asyncio.wait_for(started.wait(), 2)
+    first.cancel()
+    await asyncio.wait_for(cancelling.wait(), 2)
+    retry = asyncio.create_task(_parse_mesh_async(data, "a.step"))
+    try:
+        if capacity == 1434:
+            async with asyncio.timeout(2):
+                while not cb.budget().snapshot()["waiting"]:
+                    await asyncio.sleep(0)
+            assert calls == 1  # The retiring parser still owns its reservation.
+        else:
+            await asyncio.wait_for(asyncio.shield(retry), 2)
+            assert calls == 2  # Room for a fresh parse, independent of cleanup.
+    finally:
+        finish.set()
+        await asyncio.gather(first, retry, return_exceptions=True)
+    assert first.cancelled() and calls == 2
+    assert len(retry.result()[0].faces) == 12
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("held_first", [False, True])
+async def test_existing_work_serves_callers_with_and_without_a_hold(monkeypatch, simulated_pool, held_first):
+    started = asyncio.Event()
+    calls = 0
+    data = _fake_step_bytes(b"already running")
+
+    async def dispatch(data, suffix):
+        nonlocal calls
+        calls += 1
+        started.set()
+        await asyncio.sleep(0.1)
+        return trimesh.creation.box()
+
+    async def request(held):
+        if held:
+            async with cb.hold_for_data(data, "x.step", label="preview mesh"):
+                return await _parse_mesh_async(data, "x.step")
+        return await _parse_mesh_async(data, "x.step")
+
+    monkeypatch.setattr(parse_pool, "submit_async", dispatch)
+    first = asyncio.create_task(request(held_first))
+    await asyncio.wait_for(started.wait(), 2)
+    one, two = await asyncio.gather(first, request(not held_first))
+    assert one[0] is not two[0] and calls == 1
+
+
+@pytest.mark.asyncio
+async def test_outer_hold_never_waits_for_its_own_capacity(monkeypatch, simulated_pool):
+    monkeypatch.setenv("COMPUTE_MEMORY_BUDGET_MB", "1434")
+    monkeypatch.setenv("COMPUTE_WAIT_SECONDS", "1")
+    data = _fake_step_bytes(b"held")
+    calls: dict = {}
+    monkeypatch.setattr(parse_pool, "submit_async", _counting_submit(calls, 0.01, trimesh.creation.box()))
+    # Both callers must finish while the enclosing operation holds the room.
+    # Waiting until its release can deadlock an enclosing gather().
+    start = asyncio.Event()
+
+    async def request():
+        await start.wait()
+        return await _parse_mesh_async(data, "x.step")
+
+    queued = asyncio.create_task(request())
+    try:
+        async with cb.hold_for_data(data, "x.step", label="preview mesh"):
+            start.set()
+            async with asyncio.timeout(2):
+                while not cb.budget().snapshot()["waiting"]:
+                    await asyncio.sleep(0)
+            mesh, _ = await _parse_mesh_async(data, "x.step")
+            await asyncio.wait_for(asyncio.shield(queued), 0.5)
+    finally:
+        await asyncio.gather(queued, return_exceptions=True)
+    assert len(mesh.faces) == len(queued.result()[0].faces) == 12 and calls["n"] == 1
 
 
 @pytest.mark.asyncio

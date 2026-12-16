@@ -112,6 +112,14 @@ export type ApiKey = {
 };
 /** A key in the org admin's list: who owns it and their role in the org (null once they left). */
 export type OrgApiKey = ApiKey & { owner_user_id: number; owner_email: string | null; owner_role: OrgRole | null; yours: boolean };
+export type KeyPolicy = {
+  org_id: string;
+  org_name: string;
+  org_role: OrgRole;
+  max_key_days: number | null;
+  expiry_days: (number | null)[];
+};
+export const getKeyPolicy = () => call<KeyPolicy>("/keys/policy");
 export const getKeys = () => call<ApiKey[]>("/keys");
 /** Every key in the active org; org admins only (403 otherwise). */
 export const getOrgKeys = () => call<{ org_id: string; org_name: string | null; keys: OrgApiKey[] }>("/keys/org");

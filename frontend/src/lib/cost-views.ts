@@ -129,7 +129,7 @@ export function costOverrideError(name: string, raw: string): string | null {
 export function driverOverrideKey(
   driverName: string,
   process: string,
-  materialClass: string
+  materialClass: string | null
 ): string | null {
   switch (driverName) {
     case "machine_cost":
@@ -138,7 +138,7 @@ export function driverOverrideKey(
     case "setup_cost":
       return "labor_rate";
     case "material_cost":
-      return `material_price.@${materialClass}`;
+      return materialClass ? `material_price.@${materialClass}` : null;
     default:
       return null;
   }

@@ -63,9 +63,7 @@ def _analysis_core(mesh, target_processes, pack, orientation, suffix, filename,
     Module-level and argument-only so the bounded runner can execute the whole
     pass inside a capped child process; it owns no caches, DB or loop state.
 
-    ``pressure_in`` (``analysis.pressure_screen.PressureScreenInput``) runs the
-    clause-anchored UG-27 wall screen when the caller declared a rated
-    pressure; None skips it entirely (the default, unchanged behavior).
+    An optional pressure trial is separate from scoring, issues and cost reuse.
     """
     sync_timings: dict[str, float] = {}
     sync_started = time.perf_counter()
@@ -87,27 +85,6 @@ def _analysis_core(mesh, target_processes, pack, orientation, suffix, filename,
     dec_issue = decimation_issue(ctx)
     if dec_issue is not None:
         universal_issues.append(dec_issue)
-    # The clause-anchored pressure screen runs only when the caller declared a
-    # rated pressure; it declines loudly (WARNING) rather than silently when
-    # geometry or material data cannot support it.
-    if pressure_in is not None:
-        sync_started = time.perf_counter()
-        try:
-            from src.analysis.pressure_screen import run_pressure_screen
-
-            universal_issues.extend(run_pressure_screen(ctx, pressure_in))
-        except Exception:
-            logger.exception("pressure screen failed — reported as unavailable")
-            from src.analysis.models import Issue, Severity
-
-            universal_issues.append(Issue(
-                code="PRESSURE_SCREEN_UNAVAILABLE",
-                severity=Severity.WARNING,
-                message="Pressure screen could not run: an internal error occurred. "
-                        "This is a screen, not a certification.",
-                process=None,
-            ))
-        sync_timings["pressure_screen"] = _elapsed_ms(sync_started)
     # What the file holds (one solid, or several bodies and what kind of set),
     # on the analysis mesh so body faces line up with the 3D view.
     sync_started = time.perf_counter()
@@ -166,6 +143,12 @@ def _analysis_core(mesh, target_processes, pack, orientation, suffix, filename,
             )
         except Exception:
             logger.warning("analysed-part reuse skipped", exc_info=True)
+    if pressure_in is not None:
+        from src.analysis.pressure_screen import pressure_trial
+
+        sync_started = time.perf_counter()
+        ctx.metadata["pressure_trial"] = pressure_trial(ctx, pressure_in)
+        sync_timings["pressure_screen"] = _elapsed_ms(sync_started)
     return (
         geometry, ctx, features, universal_issues, process_scores,
         signature_vec, sync_timings, cost_entry, part_type,
@@ -527,7 +510,7 @@ def _pressure_fingerprint(screen) -> str:
     import json
 
     values = [screen.rated_pressure_bar, screen.material_grade, screen.yield_mpa, screen.tensile_mpa]
-    return "pressure-v2=" + hashlib.sha256(json.dumps(values).encode()).hexdigest()
+    return "pressure-referral-v3=" + hashlib.sha256(json.dumps(values).encode()).hexdigest()
 
 
 def _resolve_pressure_material(rated_pressure_bar: float, grade: str):
@@ -710,9 +693,7 @@ async def _run_analysis(
     if orientation is not None:
         # A turned check answers a different question about the same bytes.
         process_fingerprint.append(f"orientation={orientation.key}")
-    # The pressure screen's verdict depends on the declared pressure and
-    # material, not just the bytes: keep both in the cache identity so a
-    # 40-bar answer can never be served for a 150-bar question.
+    # Trials have a separate cache identity from old threshold comparisons.
     pressure_in = None
     if rated_pressure_bar is not None:
         pressure_in = _resolve_pressure_material(rated_pressure_bar, material_grade or "")
@@ -820,7 +801,7 @@ async def _run_analysis(
     from src.services import part_geometry_cache
 
     cost_cache_key = (
-        part_geometry_cache.key(user.user_id, file_bytes, filename, effective_units,
+        part_geometry_cache.key(user.user_id, file_bytes, filename, effective_units, org_id=org_id,
                                 orientation=orientation.key if orientation is not None else None)
         if not processes and pack is None and getattr(user, "user_id", None) is not None
         else None
@@ -898,6 +879,8 @@ async def _run_analysis(
 
     stage_started = time.perf_counter()
     result_dict = to_response_fn(result, features, pack)
+    if pressure_in is not None:
+        result_dict["pressure_trial"] = ctx.metadata["pressure_trial"]
     result_dict["analysis_mesh_hash"] = analysis_mesh_hash(ctx.mesh)
     if part_type is not None:
         result_dict["part_type"] = part_type

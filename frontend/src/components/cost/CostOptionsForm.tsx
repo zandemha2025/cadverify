@@ -1,6 +1,7 @@
 "use client";
 
 import type { CostOptions } from "@/lib/api";
+import { materialFromSelect } from "@/lib/cost-options";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
@@ -26,16 +27,7 @@ export const MATERIAL_CLASSES = [
   "titanium",
 ];
 
-export const DEFAULT_COST_OPTIONS: CostOptions = {
-  qty: "50,5000",
-  region: "auto",
-  cavities: 1,
-  complexity: "moderate",
-  material_class: "polymer",
-  units: "mm",
-  shop: null,
-  overrides: {},
-};
+export { DEFAULT_COST_OPTIONS } from "@/lib/cost-options";
 
 /**
  * Client-side mirror of the backend qty validation so the user never
@@ -95,14 +87,15 @@ export function CostOptionsForm({
 
       <Field label="Material class">
         <Select
-          value={opts.material_class}
+          value={opts.material_class ?? "auto"}
           disabled={disabled}
-          onValueChange={(v) => setOpt("material_class", v)}
+          onValueChange={(v) => setOpt("material_class", materialFromSelect(v))}
         >
           <SelectTrigger>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
+            <SelectItem value="auto">Automatic</SelectItem>
             {MATERIAL_CLASSES.map((m) => (
               <SelectItem key={m} value={m}>
                 {m}

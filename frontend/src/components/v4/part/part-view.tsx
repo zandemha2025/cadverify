@@ -10,6 +10,7 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { downloadCostPdf } from "@/lib/api";
+import { afterSupplierPrice } from "../records/standing";
 import { partFacts, shareRecord } from "../records/api";
 import { ShareDialog } from "../share/share-dialog";
 import { CAD_ACCEPT } from "../pending-file";
@@ -18,7 +19,7 @@ import { cx } from "../ui";
 import { useRegisterPaletteItems, usePalette, type PaletteItem } from "../palette";
 import { LENSES, PartProvider, initialPick, useMethods, type Lens, type PartCtxValue, type PartData, type Toast } from "./ctx";
 import { toolingCrossover } from "./operation-coverage";
-import { KIND_COLOR, cheapestAt, dimsText, machineViews, methodName, money, nearestComputed, openingQty, priceAt, qtyWord, shortId } from "./model";
+import { KIND_COLOR, cheapestAt, dimsText, machineViews, methodName, money, nearestComputed, openingQty, qtyWord, shortId } from "./model";
 import type { ViewerController, ViewerHighlight, ViewerState } from "./viewer";
 import { no3dTitle } from "./mesh-url";
 import { revisionLine, type Revisions } from "./revision-link";
@@ -34,7 +35,9 @@ import { PreviewFailed, RatesChip } from "../moments";
 import { useShell } from "../shell";
 import { FixProvider, useFixController } from "../fix/ctx";
 import { problemForIssue } from "../fix/problems";
-import { wbHref } from "../workbench/chrome";
+import { wbHref } from "../workbench/cost-url";
+import { partViewHref, type PartDestination } from "./url-state";
+import { costSelection } from "./cost-selection";
 import { FixStage, fixHint } from "../fix/stage";
 import { ProblemSheet } from "../fix/problem-sheet";
 import { AllProblemsSheet } from "../fix/all-sheet";
@@ -55,6 +58,19 @@ import { decisionNote, savedDecisionNote, type DecisionNoteDraft } from "./decis
 
 const PartViewer = dynamic(() => import("./viewer"), { ssr: false });
 
+// A keyboard return can leave the entire field inside the viewport but behind the fixed bar.
+function revealField({ currentTarget, target }: React.FocusEvent<HTMLElement>) {
+  if (!target.matches(":focus-visible")) return;
+  const bar = currentTarget.parentElement?.querySelector<HTMLElement>("nav.dial");
+  if (!bar || getComputedStyle(bar).position !== "fixed") return;
+  requestAnimationFrame(() => {
+    if (document.activeElement !== target) return;
+    if (target.getBoundingClientRect().bottom > bar.getBoundingClientRect().top - 8) {
+      target.scrollIntoView({ block: "center", behavior: "instant" });
+    }
+  });
+}
+
 export interface MeshSource {
   url: string | null;
   faceHash: string | null;
@@ -73,7 +89,7 @@ export interface MeshSource {
 /** The answer follows the model on phones. Move there only on a deliberate action. */
 export function showPartAnswer(onFocus?: () => void, stillCurrent?: () => boolean) {
   const answer = document.querySelector<HTMLElement>(".pv > .sheet");
-  requestAnimationFrame(() => {
+  const frame = requestAnimationFrame(() => {
     if (!answer?.isConnected || document.visibilityState === "hidden" || (stillCurrent && !stillCurrent())) return;
     answer.focus({ preventScroll: true });
     if (document.activeElement === answer) onFocus?.();
@@ -81,15 +97,14 @@ export function showPartAnswer(onFocus?: () => void, stillCurrent?: () => boolea
       answer.scrollIntoView({ block: "start", behavior: "instant" });
     }
   });
+  return () => cancelAnimationFrame(frame);
 }
 
 export function PartView({
   data: initial,
   session,
   mesh,
-  initialLens = "make",
-  onLensChange,
-  initialQty = null,
+  destination,
   canRecheck,
   onRecheck,
   onRetryPrices,
@@ -104,10 +119,7 @@ export function PartView({
   data: PartData;
   session: CheckSession | null;
   mesh: MeshSource;
-  initialLens?: Lens;
-  onLensChange?: (lens: Lens) => void;
-  /** A quantity from the link (?qty=N): shown at that quantity, or the nearest one the check priced. */
-  initialQty?: number | null;
+  destination?: PartDestination;
   canRecheck: boolean;
   onRecheck: PartCtxValue["recheck"];
   onRetryPrices: () => void;
@@ -127,7 +139,7 @@ export function PartView({
   const [data, setData] = React.useState<PartData>(initial);
   React.useEffect(() => setData(initial), [initial]);
   const { methods, rows, qs } = useMethods(data);
-  const [asked, setAsked] = React.useState<number | null>(initialQty);
+  const [asked, setAsked] = React.useState<number | null>(destination?.qty ?? null);
   // A part opens at its yearly quantity (its parts list), the one the run answered at (op-08).
   const yearly = data.context?.resolved_annual_volume ?? data.context?.annual_volume ?? null;
   const startQty = (list: number[]) => (asked != null ? nearestComputed(list, asked, openingQty(list, yearly)) : openingQty(list, yearly));
@@ -138,15 +150,9 @@ export function PartView({
   const [chosen, setChosen] = React.useState(false);
   // A quantity asked for (a link's ?qty=, or one just priced from Other quantity) is shown once priced.
   React.useEffect(() => {
-    if (initialQty != null) setAsked(initialQty);
-  }, [initialQty]);
-  React.useEffect(() => {
-    if (asked != null && qs.includes(asked) && q !== asked) {
-      setQState(asked);
-      return;
-    }
-    if (!qs.length) return;
-    if (!qs.includes(q) || (!chosen && asked == null && q !== startQty(qs))) setQState(startQty(qs));
+    if (!qs.length || (chosen && qs.includes(q))) return;
+    const next = startQty(qs);
+    if (q !== next) setQState(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [qs, q, asked, chosen, yearly]);
   const setQ = React.useCallback((n: number) => {
@@ -155,9 +161,17 @@ export function PartView({
     setQState(n);
   }, []);
   const [oq, setOq] = React.useState("");
-  const [lens, setLensState] = React.useState<Lens>(initialLens);
+  const [lens, setLensState] = React.useState<Lens>(destination?.lens ?? "make");
   const [selCode, setSelCode] = React.useState<string | null>(null);
-  const [costPick, setCostPick] = React.useState<PartCtxValue["costPick"]>(null);
+  const [costPick, setCostPick] = React.useState<PartCtxValue["costPick"]>(destination?.grade ?? null);
+  React.useEffect(() => {
+    if (!destination) return;
+    setLensState(destination.lens);
+    setAsked(destination.qty);
+    setChosen(false);
+    setOq("");
+    setCostPick(destination.grade);
+  }, [destination]);
   const [machinePick, setMachinePick] = React.useState<string | null>(null);
   const [decidePick, setDecidePick] = React.useState<PartCtxValue["decidePick"]>(null);
   const [decisionDraft, setDecisionDraft] = React.useState<DecisionNoteDraft | null>(null);
@@ -218,7 +232,6 @@ export function PartView({
 
   const setLens = React.useCallback((l: Lens) => {
     setLensState(l);
-    onLensChange?.(l);
     try {
       const u = new URL(window.location.href);
       u.searchParams.set("lens", l);
@@ -226,7 +239,7 @@ export function PartView({
     } catch {
       /* the lens still changes */
     }
-  }, [onLensChange]);
+  }, []);
 
   // Find and fix: one problem on the part (K1), all of them (K4), asking (K2), before and after (K3).
   const fx = useFixController({ data, methods, qs, q, selCode: sel?.code ?? null, has3d, faceAligned, controller, xray, setXray, onOpen: () => setLens("make"), toast, sourceKept });
@@ -299,6 +312,10 @@ export function PartView({
     canTurn: has3d && !!highlight,
     patchData: (patch) => setData((d) => {
       if (d.decisionId !== data.decisionId && ("decision" in patch || "decisionError" in patch)) return d;
+      if ("context" in patch && (data.key !== d.key || data.decisionId !== d.decisionId)) return d;
+      if ((patch.context?.buy_price !== undefined || patch.contextError === null) && d.decision && d.key && !("decision" in patch)) {
+        return { ...d, ...patch, decision: afterSupplierPrice(d.decision, d.key, patch.context?.buy_price ?? null) };
+      }
       return { ...d, ...patch };
     }),
     recheck: onRecheck,
@@ -310,12 +327,20 @@ export function PartView({
 
   // Answers for the search palette, computed from this part's own results.
   const { setCurrentPart } = usePalette();
+  const pricedQty = qs.includes(q) ? q : null;
   React.useEffect(() => {
-    if (!data.key) return;
-    setCurrentPart({ label: data.fileName, href: R.part(data.key, data.decisionId) });
-  }, [data.key, data.fileName, data.decisionId, setCurrentPart]);
+    if (!data.key) {
+      setCurrentPart(null);
+      return;
+    }
+    setCurrentPart({
+      label: data.fileName,
+      href: R.part(data.key, data.decisionId),
+      specsHref: partViewHref(data.key, data.decisionId, "use", pricedQty, costPick),
+    });
+  }, [data.key, data.fileName, data.decisionId, pricedQty, costPick, setCurrentPart]);
   const views = React.useMemo(
-    () => machineViews(data.machines, methods, data.cost, q, data.validation?.geometry.bounding_box_mm ?? data.cost?.geometry.bbox_mm ?? null),
+    () => machineViews(data.machines, methods, data.cost, q, data.validation?.geometry.bounding_box_mm ?? data.cost?.geometry?.bbox_mm ?? null),
     [data.machines, methods, data.cost, data.validation, q],
   );
   const paletteItems = React.useMemo<PaletteItem[]>(() => {
@@ -329,37 +354,50 @@ export function PartView({
     }
     for (const qq of qs) {
       const c = cheapestAt(methods, qq);
-      if (c) items.push({ id: `cheap-${qq}`, group: "This part", label: `Cheapest at ${qtyWord(qq)}`, words: `cost price quantity ${qq}`, answer: { text: `${c.name} · ${c.short} ${c.prices.get(qq)!.material}: ${money(priceAt(c, qq))} each`, source: `cost model, ${src}` }, href: R.part(data.key, data.decisionId, { lens: "cost" }) });
+      const price = c?.prices.get(qq);
+      if (!c || !price) continue;
+      items.push({
+        id: `cheap-${qq}`, group: "This part", label: `Cheapest at ${qtyWord(qq)}`, words: `cost price quantity ${qq} cheapest at ${qq}`,
+        answer: { text: `${c.name} · ${c.short} ${price.material}: ${money(price.unit_cost_usd)} each`, source: `cost model, ${src}` },
+        href: partViewHref(data.key, data.decisionId, "cost", qq, price),
+      });
     }
     if (views.length) {
       const can = views.filter((v) => v.tone === "ok");
-      items.push({ id: "machines", group: "This part", label: "Which of my machines can make it?", words: "machine printer shop in-house", answer: { text: can.length ? can.map((v) => `${v.name}${v.cost != null ? ` (${money(v.cost)} at ${qtyWord(q)})` : ""}`).join(", ") : `None of your ${views.length} machines clears every check.`, source: `machine fit, ${src}` }, href: R.part(data.key, data.decisionId, { lens: "shop" }) });
+      items.push({ id: "machines", group: "This part", label: "Which of my machines can make it?", words: "machine printer shop in-house", answer: { text: can.length ? can.map((v) => `${v.name}${v.cost != null ? ` (${money(v.cost)} at ${qtyWord(q)})` : ""}`).join(", ") : `None of your ${views.length} machines clears every check.`, source: `machine fit, ${src}` }, href: partViewHref(data.key, data.decisionId, "shop", qs.includes(q) ? q : null, costPick) });
     }
     const d = data.cost?.decision;
     const crossover = data.cost ? toolingCrossover(data.cost) : null;
     if (d?.tooling_process && crossover) {
-      items.push({ id: "crossover", group: "This part", label: `When does ${methodName(d.tooling_process).toLowerCase()} get cheaper?`, words: "crossover tooling mold molding payback", answer: { text: `From about ${qtyWord(Math.round(crossover))} parts${d.tooling_dfm_ready ? "" : ", once the design passes its DFM"}.`, source: `cost model, ${src}` }, href: R.part(data.key, data.decisionId, { lens: "cost" }) });
+      items.push({ id: "crossover", group: "This part", label: `When does ${methodName(d.tooling_process).toLowerCase()} get cheaper?`, words: "crossover tooling mold molding payback", answer: { text: `From about ${qtyWord(Math.round(crossover))} parts${d.tooling_dfm_ready ? "" : ", once the design passes its DFM"}.`, source: `cost model, ${src}` }, href: partViewHref(data.key, data.decisionId, "cost", qs.includes(q) ? q : null, costPick) });
     }
     if (problemCount) items.push({ id: "problems", group: "This part", label: "All problems on this part", sub: `${problemCount} ranked by what fixing each makes possible, for every process or one`, words: "problems findings fix issues dfm wrong filter process fdm fff", run: () => openAllRef.current() });
-    if (data.decisionId) items.push({ id: "breakdown", group: "This part", label: "Cost breakdown", sub: "Every line of the price, its source and rate", words: "workbench glass box should-cost drivers rates lines", href: wbHref("glass", data.key, { decision: data.decisionId }) });
+    if (data.decisionId) {
+      const { estimate } = costSelection(methods, data.cost, q, costPick, recordedChoice(data.decision));
+      if (estimate) items.push({
+        id: "breakdown", group: "This part", label: "Cost breakdown",
+        sub: "Every line of the price, its source and rate", words: "workbench glass box should-cost drivers rates lines",
+        href: wbHref("glass", data.key, { decision: data.decisionId, proc: estimate.process, material: estimate.material, q }),
+      });
+    }
     return items;
-  }, [data.key, data.decisionId, data.cost, checking, methods, qs, views, q, problemCount, fixSet]);
+  }, [data.key, data.decisionId, data.cost, data.decision, checking, methods, qs, views, q, costPick, problemCount, fixSet]);
   useRegisterPaletteItems("part", paletteItems);
 
   // HUD facts
   const v = data.validation;
   const g = v?.geometry;
-  const bbox = g?.bounding_box_mm ?? data.cost?.geometry.bbox_mm ?? null;
+  const bbox = g?.bounding_box_mm ?? data.cost?.geometry?.bbox_mm ?? null;
   const { unit } = useUnits();
   const dims = bbox && bbox.length ? unitDims(bbox, unit) : dimsText(bbox);
-  const faces = g?.faces ?? data.cost?.geometry.face_count ?? null;
+  const faces = g?.faces ?? data.cost?.geometry?.face_count ?? null;
   const cadFaces = g?.cad_faces ?? null;
   // Several closed bodies: their volume, and "4 closed bodies" rather than "not watertight".
   const bodiesClosed = !!bodies && bodies.pt.all_closed === true && !bodies.pt.provisional;
   const volume = bodiesClosed
     ? bodies!.pt.bodies.reduce((n, x) => n + x.volume_mm3, 0) / 1000
-    : g ? g.volume_mm3 / 1000 : data.cost?.geometry.volume_cm3 ?? null;
-  const watertight = g?.is_watertight ?? data.cost?.geometry.watertight ?? null;
+    : g ? g.volume_mm3 / 1000 : data.cost?.geometry?.volume_cm3 ?? null;
+  const watertight = g?.is_watertight ?? data.cost?.geometry?.watertight ?? null;
   const tightWord = bodiesClosed ? `${bodies!.pt.body_count} closed bodies` : watertight == null ? null : watertight ? "watertight" : "not watertight";
   // While the picture is still on its way the header says so, not "unavailable".
   const pictureComing = !has3d && (mesh.loading || (!!mesh.url && viewer === "loading"));
@@ -470,6 +508,7 @@ export function PartView({
             ) : null}
             {bodies ? <BodiesChip b={bodies} /> : null}
             <span className="chips">
+              {data.key && sourceKept ? <Link className="src s-file" href={R.uses(data.key)}>Review uses</Link> : null}
               {data.key ? (
                 <span
                   className="src s-file"
@@ -642,7 +681,7 @@ export function PartView({
             </button>
           ))}
         </nav>
-        <aside className="sheet" aria-label="The answer" tabIndex={-1}>
+        <aside className="sheet" aria-label="The answer" tabIndex={-1} onFocusCapture={revealField}>
           {/* Switching questions about this part must not discard its unsaved requirements. */}
           <div key={data.key ?? data.fileName} style={{ display: lens === "use" && !fixOn && !bodiesOn ? "contents" : "none" }}>
             <UseSheet />

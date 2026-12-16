@@ -246,7 +246,7 @@ export function previewAt(e: EstimateRow, baseRate: number, rate: number, opts: 
     return { ...l, value: v };
   });
   const floor = e.drivers.some((d) => d.name === "min_charge_floor" && /\(applied\)/.test(d.source));
-  const plain = !floor && !(opts.margin ?? 0) && !(opts.overhead ?? 0);
+  const plain = hasFinishedPrice(e) && !floor && !(opts.margin ?? 0) && !(opts.overhead ?? 0);
   return { lines: out, delta, total: plain ? e.unit_cost_usd + delta : null, scaling: lines.filter((l) => l.scales).length };
 }
 

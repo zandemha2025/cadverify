@@ -303,3 +303,9 @@
 .ob .btn,.ob .btn.sm,.ob .pl,.ob .find,.ob .subnav a,.ob .seg button{min-height:44px}
 .ob .btn.av,.ob .btn.bell,.ob .btn.bell.sm{min-width:44px}
 }
+/* Keep the account control beside notifications on a narrow phone. */
+@media (max-width:359px) {
+  .ob .bar { padding-inline: 8px; column-gap: 4px; }
+  .ob .bar .brand { gap: 5px; font-size: 15px; }
+  .ob .bar .btn.go { padding-inline: 9px; }
+}

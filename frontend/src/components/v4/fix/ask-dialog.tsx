@@ -18,6 +18,7 @@ import { money, qtyWord, trimNum } from "../part/model";
 import { toolingCrossover } from "../part/operation-coverage";
 import { computeMeshHash } from "@/lib/verify/part-context";
 import { useSession } from "../part/store";
+import { declaredMaterial } from "../part/material-choice";
 import { defaultMethod, useFix } from "./ctx";
 import { draftRules, fixText, ruleOf, type Problem, type ProblemMethod } from "./problems";
 import { blockersByMethod, unlockOf, unlockQty } from "./rank";
@@ -172,7 +173,7 @@ function RepairBody({ P, file, close }: { P: Problem; file: File | null; close: 
   const needFile = !file && !picked && rr?.s === "error" && !!rr.notKept;
   const kept = fx.origin.server != null;
   const canGo = !!key && !needFile;
-  const faces = p.data.validation?.geometry.faces ?? p.data.cost?.geometry.face_count ?? null;
+  const faces = p.data.validation?.geometry.faces ?? p.data.cost?.geometry?.face_count ?? null;
   const edges = P.where.match(/^([\d,]+) open edges/)?.[1] ?? null;
   const name = p.data.fileName;
   const brep = /^(step|stp|iges|igs)$/i.test(p.data.fileType) || /\.(step|stp|iges|igs)$/i.test(name);
@@ -180,7 +181,7 @@ function RepairBody({ P, file, close }: { P: Problem; file: File | null; close: 
   const canHeal = !!heal?.can && heal.fix === "heal_brep";
   const go = () => {
     if (!canGo) return;
-    startRepair(key, P.id, src, { name, qty: p.qs.length ? p.qs : undefined, materialClass: p.data.cost?.material_class ?? null });
+    startRepair(key, P.id, src, { name, qty: p.qs.length ? p.qs : undefined, materialClass: declaredMaterial(p.data.cost) });
   };
   const choose = async (f: File) => {
     setPickErr(null);
@@ -625,7 +626,7 @@ function StudioBody({ P, close }: { P: Problem; close: () => void }) {
               key,
               origin,
               picked.map((c) => ({ problem: c.problem.id, param: c.param, value: val(c.param.key) })),
-              p.data.cost?.material_class ?? "polymer",
+              declaredMaterial(p.data.cost),
             );
           }}
           style={err ? { opacity: 0.45, cursor: "default" } : undefined}
@@ -675,7 +676,7 @@ function ServerBody({ P, close }: { P: Problem; close: () => void }) {
   const qty = p.qs.length ? p.qs : undefined;
   const go = () => {
     if (err || !key) return;
-    startServerFix(key, P.id, fix, fix.param ? v : null, { qty, materialClass: p.data.cost?.material_class ?? null });
+    startServerFix(key, P.id, fix, fix.param ? v : null, { qty, materialClass: declaredMaterial(p.data.cost) });
   };
   const alts = (
     <>

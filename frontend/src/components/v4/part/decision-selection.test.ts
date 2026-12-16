@@ -1,9 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { CostEstimate, CostReport } from "@/lib/api";
+import { chooseBody } from "./choice.ts";
+import { choiceMethod, choiceTarget, choiceFigure } from "./choice-method.ts";
 import { costSelection } from "./cost-selection.ts";
 import { decisionEstimate, matchDecision, pricedDecisions } from "./decision-selection.ts";
-import { buildMethods, type DecideOption } from "./model.ts";
+import { buildMethods, priceAt, priceMeta, type DecideOption } from "./model.ts";
 
 function row(process: string, material: string, quantity: number, unit_cost_usd: number) {
   return { process, material, quantity, unit_cost_usd, dfm_ready: true, dfm_verdict: "pass" } as CostEstimate;
@@ -165,4 +167,95 @@ test("The Cost sheet identifies the in-house price separately from a recommended
     assert.equal(selected.reason, "in-house estimate");
     assert.equal(selected.jobShop?.unit_cost_usd, 19.73);
   }
+});
+
+test("Make keeps the saved job shop price and lead apart from the owner's machine", () => {
+  for (const unit of [19.7301, 27.84, 0.004]) {
+    const { cost, methods, pick, mill } = buyOrMake(unit);
+    const choice = { ...pick.route, kind: pick.kind, quantity: 10000, at: null };
+    const shop = choiceMethod(methods[0], choice, cost, 10000);
+    assert.equal(priceAt(shop, 10000), unit);
+    assert.match(priceMeta(shop, 10000)!, /7–10 days/);
+    assert.doesNotMatch(priceMeta(shop, 10000)!, /25\.02|30\.11|2–3 days/);
+    assert.equal(shop.prices.has(10000), false);
+    assert.equal(shop.inHouse, null);
+    const target = choiceTarget(shop, 10000);
+    assert.ok(target);
+    assert.equal(target.unit_cost_usd, unit);
+    assert.deepEqual(chooseBody(target, !!shop.inHouse), { ...pick.route, quantity: 10000, disposition: "outside" });
+    assert.equal(choiceTarget(shop, 10), null);
+    assert.equal(priceAt(shop, 10), null);
+    const own = choiceMethod(methods[0], { ...choice, kind: "inhouse" }, cost, 10000);
+    assert.equal(own.prices.get(10000), mill);
+    assert.match(priceMeta(own, 10000)!, /2–3 days/);
+    assert.equal(methods[0].prices.get(10000), mill);
+  }
+});
+
+test("Make will not silently replace a disputed or missing shop quote with an owned price", () => {
+  const { cost, methods, pick } = buyOrMake();
+  const choice = { ...pick.route, kind: pick.kind, quantity: 10000, at: null };
+  const pair = cost.decision!.options!["10000"];
+  pair.outside!.unit_cost_usd = 12;
+  for (const offer of [pair.outside, null]) {
+    pair.outside = offer;
+    const shop = choiceMethod(methods[0], choice, cost, 10000);
+    assert.equal(priceAt(shop, 10000), null);
+    assert.equal(priceMeta(shop, 10000), null);
+    assert.equal(choiceTarget(shop, 10000), null);
+  }
+});
+
+test("An owned-only price cannot become the earlier outside choice when the shop stops quoting", () => {
+  const { methods, cost, pick, mill, compare } = buyOrMake();
+  const pair = cost.decision!.options!["10000"];
+  pair.pick = "in_house";
+  pair.basis = "in_house_only";
+  pair.outside = null;
+  cost.decision!.recommendation["10000"] = {
+    ...pair.in_house, dfm_ready: true, dfm_verdict: "pass", in_house: true,
+  };
+  const choice = { ...pick.route, kind: pick.kind, quantity: 100, at: null };
+  const make = choiceMethod(methods[0], choice, cost, 10000);
+  assert.equal(choiceTarget(make, 10000), null);
+  assert.equal(priceAt(make, 10000), null);
+  assert.equal(compare().job, null);
+  assert.equal(compare().own?.cost, mill.unit_cost_usd);
+  const selection = costSelection(methods, cost, 10000, null, choice);
+  assert.equal(selection.estimate, mill);
+  assert.equal(selection.recorded, null);
+  assert.equal(selection.reason, "in-house estimate");
+});
+
+test("The second owned machine is never listed as a copy of a job shop", () => {
+  const first = row("cnc_3axis", "6061", 100, 8);
+  const second = row("cnc_5axis", "6061", 100, 12);
+  const cost = { estimates: [first, second], quantities: [100], verification: {
+    verdict: "makeable_in_house",
+    per_route: Object.fromEntries([first, second].map(e =>
+      [e.process, { verdict: "makeable_in_house", best_machine: e.process }])),
+  } } as CostReport;
+  const methods = buildMethods({ cost, validation: null, machines: [] });
+  const outside = { kind: "outside" as const, route: second };
+  const inside = { kind: "inhouse" as const, route: second };
+  const options = pricedDecisions(methods, cost, 100, 2, [outside, inside]);
+  assert.equal(matchDecision(options, outside), null);
+  assert.equal(matchDecision(options, inside)?.cost, second.unit_cost_usd);
+  assert.ok(options.some(o => o.kind === "outside" && o.off));
+});
+
+test("Make names the user's choice and says when it is unavailable at this order size", () => {
+  const { cost, pick, methods } = buyOrMake(19.7301);
+  const choice = { ...pick.route, kind: pick.kind, at: null, quantity: 100 };
+  const figure = (q: number) => choiceFigure(choiceMethod(methods[0], choice, cost, q), choice, q);
+  assert.equal(figure(10000).k, "Your choice at 10,000");
+  assert.equal(figure(10000).v, "$19.7301");
+  assert.match(figure(10000).s, /Aluminum · outside · 7–10 days/);
+  assert.equal(figure(200).v, "Not priced");
+  assert.match(figure(200).s, /outside/);
+  const owned = { ...choice, kind: "inhouse" as const };
+  const missing = choiceFigure(null, owned, 200);
+  assert.equal(missing.v, "Not priced");
+  assert.match(missing.s, /in-house/);
+  assert.doesNotMatch(missing.s, /outside/);
 });

@@ -1,4 +1,4 @@
-import { grantLocalPaidAccess } from "./local-admin-api-key.mjs";
+import { grantLocalPaidAccess, isLoopbackOrigin } from "./local-admin-api-key.mjs";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import { captureBuildIdentity, makeReleaseEvidence } from "./human-sim-release-evidence.mjs";
 import { assertApprovalDraftGuard, assertApprovalQuantity } from "./cost-governance-draft-validation.mjs";
 import { assertHistoryLinks, openHistoryRecordWithKeyboard } from "./history-link-validation.mjs";
+import { liveRecordLink, recordLinkMask, redactRecordLinks, retiredRecordLink } from "./record-link-validation.mjs";
 
 const require = createRequire(new URL("../../frontend/package.json", import.meta.url));
 const pw = require("playwright-core");
@@ -305,10 +306,10 @@ class P7RoleFailureQA {
       ) {
         return;
       }
-      this.consoleErrors.push({ url: page.url(), text });
+      this.consoleErrors.push({ url: page.url(), text: redactRecordLinks(text) });
     });
     page.on("pageerror", (err) => {
-      this.consoleErrors.push({ url: page.url(), text: err.message });
+      this.consoleErrors.push({ url: page.url(), text: redactRecordLinks(err.message) });
     });
     page.on("requestfailed", (request) => {
       const url = request.url();
@@ -319,7 +320,7 @@ class P7RoleFailureQA {
       ) {
         return;
       }
-      this.requestFailures.push({ url, method: request.method(), error: failure });
+      this.requestFailures.push({ url: redactRecordLinks(url), method: request.method(), error: redactRecordLinks(failure) });
     });
   }
 
@@ -355,7 +356,7 @@ class P7RoleFailureQA {
       screenshotDir,
       `${String(this.steps.length + 1).padStart(2, "0")}-${slug(name)}.png`
     );
-    await page.screenshot({ path: file, fullPage, animations: "disabled", caret: "initial" });
+    await page.screenshot({ path: file, fullPage, animations: "disabled", caret: "initial", mask: [recordLinkMask(page)] });
     return file;
   }
 
@@ -387,7 +388,7 @@ class P7RoleFailureQA {
       try {
         screenshot = await this.shot(`${name}-failure`, true);
       } catch {}
-      const detail = error instanceof Error ? error.message : String(error);
+      const detail = redactRecordLinks(error instanceof Error ? error.message : String(error));
       const url = this.page?.url?.() || "";
       this.steps.push({
         name,
@@ -1028,6 +1029,46 @@ asyncio.run(main())
     await this.goto(`/cost-decisions/${approved.id}`, "classic-original-approval", { page, settleMs: 0 });
   }
 
+  async checkClassicLinkReopen(page, id, reload) {
+    const button = name => page.getByRole("button", { name, exact: true });
+    const modal = page.getByRole("dialog", { name: "Share this should-cost decision" });
+    const response = (method, action) => page.waitForResponse(r =>
+      r.request().method() === method && r.url() === targetUrl(`/api/proxy/cost-decisions/${id}/${action}`));
+    const [created] = await Promise.all([response("POST", "share"), button("Share").click()]);
+    assert(created.ok(), "Classic could not create the disposable record link");
+    const link = await created.json();
+    const closeModal = async () => {
+      const visible = await modal.getByRole("textbox").inputValue();
+      assert(liveRecordLink(link, visible, new URL(baseUrl).origin), "Classic must show the new link with CAD and prices off");
+      await modal.getByRole("button", { name: "Done" }).click();
+      await modal.waitFor({ state: "hidden" });
+    };
+    await closeModal();
+    if (reload) {
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await button("Copy link").click();
+      await closeModal();
+    }
+    const shared = page.getByText("Shared", { exact: true });
+    await shared.waitFor();
+    await button("Copy link").waitFor();
+    await button("Revoke").waitFor();
+    const label = reload ? "loaded" : "new";
+    await this.shot("classic " + label + " link", false, page);
+    const opened = await page.evaluate(() => performance.timeOrigin);
+    const [reopened] = await Promise.all([response("DELETE", "approve"), button("Reopen").click()]);
+    assert(reopened.ok(), "Classic could not reopen the shared record");
+    await button("Share").waitFor();
+    assert((await page.evaluate(() => performance.timeOrigin)) === opened &&
+      !(await modal.count()) && !(await shared.count()) && !(await button("Copy link").count()) &&
+      !(await button("Revoke").count()) && !(await recordLinkMask(page).count()),
+      "Reopening must remove the previous Classic link and its controls before reload");
+    assert(retiredRecordLink(id, link, await reopened.json(), await this.fetchGovernanceDecision(id)),
+      "Classic reopen and the stored record disagree about the retired link");
+    await button("Share").scrollIntoViewIfNeeded();
+    await this.shot("classic " + label + " link closed", false, page);
+  }
+
   async runCostDecisionGovernance() {
     if (!this.primary) {
       this.recordSkip("cost-decision governance journey", "no authenticated primary session was available");
@@ -1135,7 +1176,19 @@ asyncio.run(main())
       assert(approved.approval_note === governanceApprovalNote, "approval note did not round-trip");
 
       await this.checkClassicApprovalWarnings(page, approved);
-      await page.getByRole("button", { name: /^Reopen$/i }).click();
+      const disposable = isLoopbackOrigin(baseUrl) && isLoopbackOrigin(process.env.DATABASE_URL) &&
+        this.evidence.governanceFixture.id === id;
+      if (disposable) {
+        await this.checkClassicLinkReopen(page, id, false);
+        await page.getByPlaceholder("Optional approval note").fill(governanceApprovalNote);
+        await page.getByRole("button", { name: "Approve", exact: true }).click();
+        await page.getByRole("button", { name: "Reopen", exact: true }).waitFor();
+        await this.checkClassicLinkReopen(page, id, true);
+        this.evidence.classicLinkRetirement = { createdHere: true, loadedOnEntry: true };
+      } else {
+        assert(process.env.GITHUB_ACTIONS !== "true", "Classic link checks require the disposable fixture and loopback stack");
+        await page.getByRole("button", { name: /^Reopen$/i }).click();
+      }
       await page.waitForFunction(
         () => /Unreviewed|Awaiting analyst signoff/i.test(document.body.innerText),
         null,

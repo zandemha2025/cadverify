@@ -35,6 +35,7 @@ def supplier_price(result, include=True):
     {"environment_excluded": True},
     {"route_complete": False},
     {"missing_operations": ["tooling"]},
+    {"operation_scope": {"required": ["tooling"]}, "line_items": {"machine": 8.25}},
 ])
 def test_excluded_pick_is_unavailable_at_the_asked_and_default_lot(restriction):
     rejected = estimate("forging", 8.25, **restriction)

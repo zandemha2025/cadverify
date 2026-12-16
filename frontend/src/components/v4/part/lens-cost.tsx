@@ -13,6 +13,7 @@ import { R } from "../routes";
 import { Empty, cx } from "../ui";
 import { usePart } from "./ctx";
 import { decisionNote, toolingCrossover } from "./operation-coverage";
+import { CostCoverage } from "./cost-coverage";
 import {
   VERDICT_LABEL,
   biggestTypicalNote,
@@ -68,7 +69,7 @@ export function CostLayer() {
     return () => resize.disconnect();
   }, [on]);
   const d = p.data.cost?.decision ?? null;
-  const crossover = d?.tooling_process && p.data.cost ? toolingCrossover(p.data.cost) : null;
+  const crossover = p.data.cost ? toolingCrossover(p.data.cost) : null;
   const chart = React.useMemo(
     () => chartModel(curves, p.qs, p.q, sel?.key ?? null, crossover, size),
     [curves, p.qs, p.q, sel, crossover, size],
@@ -349,7 +350,6 @@ export function CostSheet() {
   const crossover = cost ? toolingCrossover(cost) : null;
   const note = decisionNote(cost);
   const tooling = d?.tooling_process ? p.methods.find(m => m.code === d.tooling_process && isPriced(m) && m.prices.has(p.q)) ?? null : null;
-  const hasBlanks = cost?.estimates.some((e) => e.quantity === p.q && e.finish_machining_excluded);
   const qMax = p.qs[p.qs.length - 1];
   const tMax = tooling?.prices.get(qMax) ?? null;
   const ctx = p.data.context;
@@ -394,9 +394,10 @@ export function CostSheet() {
           </Empty>
         ) : (
           <div className="swap">
+            <CostCoverage rows={cost.estimates} selected={selEst} quantity={p.q} />
             <div className="gh">
-              <span>At {qtyWord(p.q)}, cheapest first</span>
-              <span>price each</span>
+              <span>{ranked.length ? `At ${qtyWord(p.q)}, cheapest first` : "No finished prices at this quantity"}</span>
+              {ranked.length ? <span>price each</span> : null}
             </div>
             <div className="rank">
               {/* me-20: the rows are in price order on the page itself (read aloud, copied, tabbed through), not only drawn in it. */}
@@ -414,7 +415,7 @@ export function CostSheet() {
                   }}
                 >
                   <span>
-                    <b>{m.name}</b>
+                    <b dir="auto">{m.name}</b>
                     <small className="num" title={line}>
                       {line}
                     </small>
@@ -428,7 +429,6 @@ export function CostSheet() {
                 );
               })}
             </div>
-            {hasBlanks ? <p className="note">Blank prices exclude finish machining. They’re left out of the finished-part comparison.</p> : null}
             {pf.length ? (
               <>
                 <div className="gh" style={{ marginTop: 4 }}>
@@ -440,7 +440,7 @@ export function CostSheet() {
                     <React.Fragment key={f.k}>
                       <span>
                         {f.k}
-                        {f.s ? <small style={{ display: "block", fontSize: 12 }}>{f.s}</small> : null}
+                        {f.s ? <small dir="auto" style={{ display: "block", fontSize: 12 }}>{f.s}</small> : null}
                       </span>
                       <b className="num">{f.v}</b>
                     </React.Fragment>
@@ -575,7 +575,7 @@ export function CostSheet() {
             {p.data.key && p.data.decisionId && selEst ? (
               <div className="note">
                 <b>Cost breakdown</b>
-                <span>Every line of this price, its source and rate; change a rate, compare processes and quantities, save scenarios.</span>
+                <span>Inspect each line and its source. Change a rate, compare quantities or save a scenario.</span>
                 <span>
                   <Link className="btn sm" href={wbHref("glass", p.data.key, { decision: p.data.decisionId, proc: selEst.process, material: selEst.material, q: p.q })}>
                     Open the cost breakdown

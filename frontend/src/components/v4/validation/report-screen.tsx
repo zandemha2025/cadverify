@@ -5,20 +5,28 @@
  * many parts, sorted into make in-house / buy outside / needs a new machine /
  * can't be made; the machine hours (by machine) and material (by grade) the
  * in-house parts need, and the machines you don't have; the
- * biggest wins; decisions recorded and who recorded them; and how close
+ * cost differences, recorded decisions, authors and how close
  * ScaleCAD came to your actuals, with the caveats. Print from the browser, or
  * download the PDF the server renders from the same figures.
  */
 import * as React from "react";
 import Link from "next/link";
+import { partViewHref } from "../part/url-state";
 import { R } from "../routes";
 import { Empty, Loading } from "../ui";
 import { WorkspaceDownload } from "../make/workspace-download";
 import { getReport, reportPdfUrl, type Report } from "./api";
 import { reportHref } from "./routes";
-import { absPct, dateWord, factorWord, hoursWord, methodWord, moneyWord, pctWord, statsLine, summaryLine } from "./words";
+import { absPct, boughtLine, dateWord, factorWord, hoursWord, methodWord, moneyWord, pctWord, statsLine, summaryLine } from "./words";
 import "./validation.css";
 import { outOfDateText } from "../part/signoff";
+
+/** A report without a record ID cannot safely point at a later revision of the part. */
+function ReportPart({ row }: { row: Report["wins"][number] | Report["decisions"][number] }) {
+  const name = row.file_name || "Part";
+  if (!row.part_key || !row.cost_decision_id) return name;
+  return <Link href={partViewHref(row.part_key, row.cost_decision_id, "decide", row.quantity ?? null, null)}>{name}</Link>;
+}
 
 function kg(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v)) return "—";
@@ -53,7 +61,7 @@ export function ReportScreen({ run }: { run: string | null }) {
     return (
       <div className="val-paper">
         <Empty
-          title={err.status === 404 ? "This run isn’t available" : "The report didn’t load"}
+          title={err.status === 404 ? "This run isn’t available" : err.status === 409 ? "Run report on hold" : "The report didn’t load"}
           actions={
             <>
               <Link className="btn sm" href={back}>
@@ -367,7 +375,7 @@ export function ReportScreen({ run }: { run: string | null }) {
         </>
       ) : null}
 
-      <h2>Biggest wins</h2>
+      <h2>Estimated cost differences</h2>
       {rep.wins.length ? (
         <>
           <div className="val-wide">
@@ -383,18 +391,18 @@ export function ReportScreen({ run }: { run: string | null }) {
                     In-house each
                   </th>
                   <th scope="col" className="r">
-                    Buy each
+                    Outside each
                   </th>
                   <th scope="col" className="r">
-                    Saving at quantity
+                    Difference at quantity
                   </th>
                 </tr>
               </thead>
               <tbody>
                 {rep.wins.map((w) => (
-                  <tr key={`${w.part_key}-${w.quantity}`}>
+                  <tr key={`${w.cost_decision_id ?? w.part_key}-${w.quantity}-${w.part_number ?? ""}`}>
                     <td>
-                      {w.part_key ? <Link href={R.part(w.part_key)}>{w.file_name}</Link> : w.file_name}
+                      <ReportPart row={w} />
                       {w.part_number ? <small>{w.part_number}</small> : null}
                     </td>
                     <td>{w.machine ?? methodWord(w.process)}</td>
@@ -402,7 +410,10 @@ export function ReportScreen({ run }: { run: string | null }) {
                     <td className="r num">{moneyWord(w.in_house_each)}</td>
                     <td className="r num">
                       {moneyWord(w.outside_each)}
-                      <small>{w.vs === "model" || !w.vs ? `ScaleCAD estimate, ${methodWord(w.outside_process)}` : "what you pay"}</small>
+                      <small>
+                        {w.vs === "model" ? `ScaleCAD estimate, ${methodWord(w.outside_process)}`
+                          : w.vs === "parts_list" ? "Parts list" : w.vs === "you" ? "Entered manually" : "Source unavailable"}
+                      </small>
                     </td>
                     <td className="r num">{moneyWord(w.saving_total)}</td>
                   </tr>
@@ -410,16 +421,21 @@ export function ReportScreen({ run }: { run: string | null }) {
               </tbody>
             </table>
           </div>
-          <p className="foot">Your machine at its running rate against what you pay today where you gave a price, else against ScaleCAD’s estimate of the cheapest outside route at the same quantity.</p>
+          <p className="foot">We show up to five parts that cost less to make in-house. Only prices you provide count toward the savings total. ScaleCAD’s outside estimates are for comparison.</p>
         </>
       ) : (
-        <p className="rp muted">No in-house part has both an in-house and an outside price to compare.</p>
+        <p className="rp muted">No lower in-house cost to show. A comparison needs both prices at the same quantity.</p>
       )}
 
       <h2>Decisions recorded</h2>
       {rep.signoffs && rep.signoffs.recorded ? (
         <p className="rp">
-          {rep.signoffs.signed_off} of {rep.signoffs.recorded} signed off{rep.signoffs.out_of_date ? `, ${rep.signoffs.out_of_date} of them now out of date: what they were signed off on has changed` : ""}.
+          {rep.signoffs.signed_off} of {rep.signoffs.recorded} signed off.{rep.signoffs.out_of_date ? ` ${rep.signoffs.out_of_date} out of date.` : ""}
+        </p>
+      ) : null}
+      {rep.signoffs && rep.signoffs.recorded > rep.decisions.length ? (
+        <p className="rp muted">
+          Showing {rep.decisions.length} of {rep.signoffs.recorded} decisions, {rep.signoffs.out_of_date ? "with out-of-date sign-offs first" : "newest first"}.
         </p>
       ) : null}
       {rep.decisions.length ? (
@@ -437,9 +453,9 @@ export function ReportScreen({ run }: { run: string | null }) {
             </thead>
             <tbody>
               {rep.decisions.map((d) => (
-                <tr key={d.part_key}>
+                <tr key={d.cost_decision_id ?? d.part_key}>
                   <td>
-                    <Link href={R.part(d.part_key)}>{d.file_name}</Link>
+                    <ReportPart row={d} />
                     {d.part_number ? <small>{d.part_number}</small> : null}
                   </td>
                   <td>
@@ -472,9 +488,10 @@ export function ReportScreen({ run }: { run: string | null }) {
       <h2>Checked against your actuals</h2>
       <p className="rp">
         {a.parts && rep.accuracy_shown === false
-          ? `${a.parts} ${a.parts === 1 ? "part has" : "parts have"} actuals: not enough to say how accurate ScaleCAD is for you (${a.min_parts} or more give a fair picture), so no accuracy figure is given yet.`
+          ? `${a.parts} ${a.parts === 1 ? "part has" : "parts have"} actuals. Descriptive comparisons require ${a.min_parts} parts.`
           : summaryLine(a)}
       </p>
+      {boughtLine(a) && <p className="rp">{boughtLine(a)}</p>}
       {a.parts && rep.accuracy_shown !== false ? (
         <div className="val-wide">
           <table>
@@ -514,7 +531,7 @@ export function ReportScreen({ run }: { run: string | null }) {
       ) : null}
       {rep.calibration ? (
         <p className="rp">
-          Calibration in effect since {dateWord(rep.calibration.applied_at)}
+          Current shop adjustment for new estimates, applied {dateWord(rep.calibration.applied_at)}
           {rep.calibration.applied_by ? `, applied by ${rep.calibration.applied_by}` : ""}:{" "}
           {Object.entries(rep.calibration.factors)
             .map(([p, f]) => `${methodWord(p)}${f.hours ? `, machine time ${factorWord(f.hours)}` : ""}${f.cost ? `, cost ${factorWord(f.cost)}` : ""}`)

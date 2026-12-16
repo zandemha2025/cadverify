@@ -22,7 +22,9 @@ def test_selected_checks_include_worker_result_and_repaired_destination_only_in_
     # supports the same ->> extraction for these JSON strings and nulls.
     part = "a" * 64
     sibling = "b" * 64
-    rows = deletion.PartRows("A", part, [part], [], analyses=[SimpleNamespace(id=12)])
+    rows = deletion.PartRows(
+        "A", part, [part], [], kept_copies=[], lineage_steps=[], analyses=[SimpleNamespace(id=12)]
+    )
     stmt = select(Job.id).where(deletion._stored_checks_stmt(rows).whereclause).order_by(Job.id)
     query = str(stmt.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
     with sqlite3.connect(":memory:") as db:
@@ -47,7 +49,7 @@ def test_only_live_checks_hold_the_delete():
     now = datetime.now(timezone.utc)
     old = now - timedelta(hours=1)
     row = Job(user_id=1, status="running", started_at=old, result_json={"heartbeat_at": now.isoformat()})
-    rows = deletion.PartRows("A", "a" * 64, ["a" * 64], [], checks=[row])
+    rows = deletion.PartRows("A", "a" * 64, ["a" * 64], [], kept_copies=[], lineage_steps=[], checks=[row])
     assert rows.has_records()
     assert not deletion._deletable_by(rows, 2, "member")[0]
     assert deletion._has_running_check(rows)
@@ -62,7 +64,7 @@ def test_only_live_checks_hold_the_delete():
 
 @pytest.mark.asyncio
 async def test_retirement_requires_the_exact_org_upload_and_purpose_after_attachment():
-    rows = deletion.PartRows("A", "a" * 64, ["a" * 64], [])
+    rows = deletion.PartRows("A", "a" * 64, ["a" * 64], [], kept_copies=[], lineage_steps=[])
     rows.checks = [
         SimpleNamespace(upload_id="file", source=None), SimpleNamespace(upload_id="link", source="link"),
         SimpleNamespace(upload_id="wrong", source="kept"), SimpleNamespace(upload_id="batch", source="upload"),

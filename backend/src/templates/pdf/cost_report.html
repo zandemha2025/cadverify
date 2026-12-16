@@ -286,6 +286,13 @@
     Rounding accounts for small differences caused by displaying each line separately.
     Check any amount marked “Not in the lines” before using the price.
   </p>
+  {% for e in estimates if e.get('operation_scope') %}
+  {% set scope = e.operation_scope %}
+  <p class="muted">{{ e.process | process_name }} at {{ e.quantity }}.
+    Grade {{ scope.grade }}. Tolerance {{ scope.tolerance_class }}.
+    Machine envelope {{ scope.machine_envelope }}. Included operations {{ scope.included | join(', ') }}.
+    Rate card SHA-256 {{ scope.rate_sha256 }}.</p>
+  {% endfor %}
   {% set li_keys = estimates | line_keys %}
   <table class="line-items">
     <thead><tr>

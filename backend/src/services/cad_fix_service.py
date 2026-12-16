@@ -486,7 +486,46 @@ def _cheapest(report: dict | None) -> list[dict] | None:
     return out
 
 
-async def _price(data: bytes, filename: str, quantities: list[int], material_class: str) -> dict | None:
+@dataclass(frozen=True)
+class _PriceInputs:
+    quantities: list[int]
+    basis: str
+    material_class: str
+    material_basis: str
+
+    def options(self) -> dict:
+        return {
+            "quantities": self.quantities,
+            "material_class": self.material_class,
+            "material_class_is_user": self.material_basis in ("request", "saved_cost_check"),
+            "material_class_from_cad": self.material_basis == "cad",
+        }
+
+    def summary(self, report: dict | None) -> dict:
+        return {
+            "quantities": self.quantities,
+            "basis": self.basis,
+            "material_class": (report or {}).get("material_class") or self.material_class,
+            "material_basis": self.material_basis,
+        }
+
+
+async def _price_inputs(session, org_id, mesh_hash, quantities, material_class, data, suffix) -> _PriceInputs:
+    """Keep the original file's evidence when a repair exports a new mesh without metadata."""
+    from src.services.material_choice import check_material
+
+    basis = material_basis = "request"
+    if quantities is None or material_class is None:
+        saved_q, saved_m, saved_basis = await _saved_cost_inputs(session, org_id, mesh_hash)
+        if quantities is None:
+            quantities, basis = saved_q, saved_basis
+        if material_class is None:
+            material_class, material_basis = saved_m, "saved_cost_check" if saved_m else "default"
+    material_class, from_cad = await asyncio.to_thread(check_material, material_class, data, suffix)
+    return _PriceInputs(quantities, basis, material_class, "cad" if from_cad else material_basis)
+
+
+async def _price(data: bytes, filename: str, inputs: _PriceInputs) -> dict | None:
     """Model prices for one file, in-process (no persistence, no check).
 
     Same engine pass as ``POST /validate/cost`` with default options; the
@@ -506,9 +545,7 @@ async def _price(data: bytes, filename: str, quantities: list[int], material_cla
 
         def run():
             result, m, ctx = _run_cost_engine_ctx(mesh, filename)
-            rep = estimate_decision(result, m, ctx.features, EstimateOptions(
-                quantities=quantities, material_class=material_class,
-                material_class_is_user=material_class != "polymer"))
+            rep = estimate_decision(result, m, ctx.features, EstimateOptions(**inputs.options()))
             return report_to_dict(rep)
 
         try:
@@ -517,8 +554,8 @@ async def _price(data: bytes, filename: str, quantities: list[int], material_cla
             return None
 
 
-async def _saved_cost_inputs(session, org_id: str, mesh_hash: str) -> tuple[list[int], str, str]:
-    """Quantities and material class of the part's latest saved cost check."""
+async def _saved_cost_inputs(session, org_id: str, mesh_hash: str) -> tuple[list[int], str | None, str]:
+    """Reuse quantities independently. Only a recorded user choice is a material declaration."""
     from sqlalchemy import desc, select
 
     from src.db.models import CostDecision
@@ -533,10 +570,15 @@ async def _saved_cost_inputs(session, org_id: str, mesh_hash: str) -> tuple[list
         row = None
     if isinstance(row, dict):
         qs = [int(q) for q in row.get("quantities") or [] if isinstance(q, (int, float)) and q > 0]
-        material = row.get("material_class")
+        material = None
+        assumption = next((a for a in row.get("assumptions") or []
+                           if isinstance(a, dict) and a.get("name") == "material_class"), None)
+        if assumption and assumption.get("provenance") == "USER" and isinstance(row.get("material_class"), str):
+            material = row["material_class"] or None
         if qs:
-            return qs[:6], material if isinstance(material, str) else "polymer", "saved_cost_check"
-    return list(DEFAULT_QUANTITIES), "polymer", "default_ladder"
+            return qs[:6], material, "saved_cost_check"
+        return list(DEFAULT_QUANTITIES), material, "default_ladder"
+    return list(DEFAULT_QUANTITIES), None, "default_ladder"
 
 
 async def latest_analysis(session, org_id: str, mesh_hash: str):
@@ -824,18 +866,13 @@ async def _apply_fix(
 
     prices = None
     if with_cost:
-        basis = "request"
-        if quantities is None or material_class is None:
-            saved_q, saved_m, saved_basis = await _saved_cost_inputs(session, org_id, mesh_hash)
-            if quantities is None:
-                quantities, basis = saved_q, saved_basis
-            material_class = material_class or saved_m
+        inputs = await _price_inputs(session, org_id, mesh_hash, quantities, material_class, data, suffix)
         before_cost, after_cost = await asyncio.gather(
-            _price(data, original_name, quantities, material_class),
-            _price(fixed_bytes, fixed_name, quantities, material_class),
+            _price(data, original_name, inputs),
+            _price(fixed_bytes, fixed_name, inputs),
         )
         prices = {
-            "quantities": quantities, "material_class": material_class, "basis": basis,
+            **inputs.summary(after_cost or before_cost),
             "before": _cheapest(before_cost), "after": _cheapest(after_cost),
             "note": "Model prices, not quotes. Cheapest method the check doesn't block, per quantity.",
         }

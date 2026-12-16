@@ -12,7 +12,8 @@ import * as React from "react";
 import { Dialog } from "../shop/common";
 import { PROCS } from "../shop/shop-derive";
 import { cx } from "../ui";
-import { importActuals, previewActuals, type FieldKey, type ImportResult, type Mapping, type PartPick, type Preview, type PreviewRow } from "./api";
+import { ActualsApiError, importActuals, previewActuals, type FieldKey, type ImportResult, type Mapping, type PartPick, type Preview, type PreviewRow } from "./api";
+import { bases, mappedColumns, setCol, timeUnits } from "./import-columns";
 import { basisWord, hoursWord, methodWord, moneyWord } from "./words";
 import "./validation.css";
 
@@ -28,7 +29,7 @@ const DETAILS: { key: FieldKey; label: string }[] = [
   { key: "date", label: "Date" },
   { key: "reference", label: "Job, PO or invoice no." },
   { key: "notes", label: "Notes" },
-  { key: "kind", label: "Kind (actual, quote, test)" },
+  { key: "kind", label: "Kind (actual, invoice, quote or test)" },
 ];
 
 const letter = (i: number) => {
@@ -44,18 +45,6 @@ const letter = (i: number) => {
 
 type Filter = "all" | "matched" | "ambiguous" | "unmatched" | "error";
 
-function setCol(m: Mapping, key: FieldKey, v: string): Mapping {
-  const columns = { ...m.columns };
-  if (v === "") delete columns[key];
-  else {
-    const i = Number(v);
-    // One column feeds one field.
-    for (const k of Object.keys(columns) as FieldKey[]) if (columns[k] === i) delete columns[k];
-    columns[key] = i;
-  }
-  return { ...m, columns };
-}
-
 function partName(p: PartPick): string {
   const pn = p.part_numbers.length ? ` · ${p.part_numbers.slice(0, 2).join(", ")}` : "";
   const when = p.checked_at ? ` · checked ${p.checked_at.slice(0, 10)}` : "";
@@ -68,6 +57,8 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
   const [mapping, setMapping] = React.useState<Mapping | null>(null);
   const [choices, setChoices] = React.useState<Record<string, string>>({});
   const [loading, setLoading] = React.useState(true);
+  const [refresh, setRefresh] = React.useState(0);
+  const [stale, setStale] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [importing, setImporting] = React.useState(false);
   const [filter, setFilter] = React.useState<Filter>("all");
@@ -88,7 +79,8 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
           (p) => {
             if (my !== seq.current) return;
             setPreview(p);
-            setError(null);
+            setStale(!p.preview_sha256);
+            setError(p.preview_sha256 ? null : "The preview could not be confirmed. Refresh before importing.");
             setLoading(false);
             if (!mapping) {
               fromServer.current = true;
@@ -97,6 +89,7 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
           },
           (e) => {
             if (my !== seq.current) return;
+            setStale(true);
             setError(e instanceof Error ? e.message : "The file couldn’t be read.");
             setLoading(false);
           }
@@ -105,7 +98,7 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
       mapping ? 250 : 0
     );
     return () => clearTimeout(t);
-  }, [file, mapping, choices]);
+  }, [file, mapping, choices, refresh]);
 
   const m = mapping;
   const s = preview?.summary;
@@ -124,22 +117,51 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
     </label>
   );
 
-  const hoursKey: FieldKey | null = m ? (m.columns.machine_hours != null ? "machine_hours" : m.columns.machine_hours_total != null ? "machine_hours_total" : null) : null;
-  const costKey: FieldKey | null = m ? (m.columns.cost_each != null ? "cost_each" : m.columns.cost_total != null ? "cost_total" : null) : null;
-  const moveCol = (from: FieldKey | null, to: FieldKey) => {
-    if (!m || !from || from === to) return;
-    const columns = { ...m.columns };
-    columns[to] = columns[from];
-    delete columns[from];
-    setMapping({ ...m, columns });
-  };
-  const pickCol = (pair: [FieldKey, FieldKey], current: FieldKey | null, v: string) => {
-    if (!m) return;
-    let next = { ...m, columns: { ...m.columns } };
-    delete next.columns[pair[0]];
-    delete next.columns[pair[1]];
-    if (v !== "") next = setCol(next, current ?? pair[0], v);
-    setMapping(next);
+  const numberField = (kind: keyof typeof bases) => {
+    if (!m) return null;
+    const options = bases[kind];
+    const [current, ...others] = mappedColumns(m, kind);
+    const id = `${ids}-${kind}`;
+    const name = kind === "time" ? "Machine time" : "Cost";
+    return (
+      <div className="field">
+        <label htmlFor={id}>{kind === "time" ? name : "Cost (US dollars)"}</label>
+        <select id={id} value={current?.column ?? ""} onChange={(e) => setMapping(setCol(m, current?.key ?? options[0].key, e.target.value))}>
+          <option value="">Not in this file</option>
+          {headers.map((h, i) => <option key={i} value={i}>{letter(i)}: {h || "(no name)"}</option>)}
+        </select>
+        {current && (
+          <span className="opts">
+            <span className="seg" role="group" aria-label={`${name} is`}>
+              {options.map(({ key, label }) => (
+                <button key={key} type="button" className={cx(current.key === key && "on")} aria-pressed={current.key === key}
+                  onClick={() => key !== current.key && setMapping(setCol(m, key, current.column))}>
+                  {label}
+                </button>
+              ))}
+            </span>
+            {kind === "time" && (
+              <span className="seg" role="group" aria-label="Machine time unit">
+                {timeUnits.map(({ unit, label }) => (
+                  <button key={unit} type="button" className={cx(m.hours_unit === unit && "on")} aria-pressed={m.hours_unit === unit}
+                    onClick={() => setMapping({ ...m, hours_unit: unit })}>
+                    {label}
+                  </button>
+                ))}
+              </span>
+            )}
+          </span>
+        )}
+        {current && others.length > 0 && (
+          <div className="fh val-column-check">
+            Checking this {kind} against {others.map(({ column }) => `${letter(column)} (${headers[column]})`).join(" and ")}.
+            <button type="button" className="btn sm" onClick={() => setMapping(setCol(m, current.key, current.column))}>
+              Use only column {letter(current.column)}
+            </button>
+          </div>
+        )}
+      </div>
+    );
   };
 
   const rows = (preview?.rows ?? []).filter((r) => filter === "all" || r.status === filter);
@@ -147,14 +169,19 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
   const unresolved = (preview?.rows ?? []).filter((r) => r.status === "ambiguous").length;
 
   const doImport = async () => {
-    if (!m) return;
+    if (!m || !preview?.preview_sha256 || loading || stale || importing) return;
     setImporting(true);
     setError(null);
     try {
-      const r = await importActuals(file, m, choices);
+      const r = await importActuals(file, m, choices, preview.preview_sha256);
       onImported(r);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "The import didn’t finish. Nothing was saved.");
+      if (e instanceof ActualsApiError && e.status > 0 && e.status < 500) {
+        setStale(true);
+        setError(e.message);
+      } else {
+        setError("The import result is unknown. Retry the same rows to check which entries are already present.");
+      }
     } finally {
       setImporting(false);
     }
@@ -163,19 +190,19 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
   const footer =
     step === "columns" ? (
       <>
-        <button className="btn ink sm" type="button" onClick={() => setStep("rows")} disabled={!preview || loading}>
+        <button className="btn ink sm" type="button" onClick={() => setStep("rows")} disabled={!preview || loading || stale}>
           {preview ? `Check ${preview.summary.rows} ${preview.summary.rows === 1 ? "row" : "rows"}` : "Reading…"}
         </button>
         <button className="btn sm" type="button" onClick={onClose}>
           Cancel
         </button>
-        <span className="fh" style={{ marginLeft: "auto" }} aria-live="polite">
+        <span className="fh" dir="ltr" style={{ marginLeft: "auto" }} aria-live="polite">
           {loading ? "Matching…" : s ? `${s.matched} matched · ${s.ambiguous} to choose · ${s.unmatched} not matched · ${s.error} with a problem` : ""}
         </span>
       </>
     ) : (
       <>
-        <button className="btn ink sm" type="button" onClick={() => void doImport()} disabled={!ready || importing || loading}>
+        <button className="btn ink sm" type="button" onClick={() => void doImport()} disabled={!ready || importing || loading || stale || !preview?.preview_sha256}>
           {importing ? "Importing…" : `Import ${ready} ${ready === 1 ? "row" : "rows"}`}
         </button>
         <button className="btn sm" type="button" onClick={() => setStep("columns")} disabled={importing}>
@@ -184,7 +211,7 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
         <button className="btn sm" type="button" onClick={onClose} disabled={importing}>
           Cancel
         </button>
-        <span className="fh" style={{ marginLeft: "auto" }} aria-live="polite">
+        <span className="fh" dir="ltr" style={{ marginLeft: "auto" }} aria-live="polite">
           {loading ? "Matching…" : unresolved ? `${unresolved} ${unresolved === 1 ? "row fits" : "rows fit"} more than one part: choose or skip ${unresolved === 1 ? "it" : "them"}.` : "Rows not matched stay out; nothing else changes."}
         </span>
       </>
@@ -193,13 +220,13 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
   return (
     <div className="val-dlg-host">
       <Dialog title="Import actuals" onDismiss={onClose} onClose={onClose} footer={footer}>
-        <p className="val-steps" aria-label="Steps">
+        <p className="val-steps" dir="ltr" aria-label="Steps">
           <span>{step === "columns" ? <b>1 Columns</b> : "1 Columns"}</span>
           <span aria-hidden="true">›</span>
           <span>{step === "rows" ? <b>2 Rows</b> : "2 Rows"}</span>
         </p>
-        <p className="fh" style={{ margin: 0 }}>
-          <b style={{ color: "var(--ink)" }}>{file.name}</b>
+        <p className="fh" dir="ltr" style={{ margin: 0 }}>
+          <b dir="auto" style={{ color: "var(--ink)", overflowWrap: "anywhere" }}>{file.name}</b>
           {preview ? ` · ${preview.file.rows} ${preview.file.rows === 1 ? "row" : "rows"} · ${preview.file.kind === "xlsx" ? "first sheet of the workbook" : "CSV"} · ${preview.parts_checked} checked ${preview.parts_checked === 1 ? "part" : "parts"} to match against` : ""}
         </p>
         {preview?.file.notes.map((n) => (
@@ -210,7 +237,8 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
         {error ? (
           <div className="banner bad" role="alert">
             <span>
-              <b>{preview ? "Couldn’t update." : "This file can’t be read."}</b> {error}
+              <b>{preview ? "Couldn’t confirm." : "This file can’t be read."}</b> {error}
+              {stale && <button className="btn sm" type="button" disabled={loading} onClick={() => setRefresh((n) => n + 1)}>Refresh preview</button>}
             </span>
           </div>
         ) : null}
@@ -244,83 +272,29 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
             <div className="val-map">
               <p className="val-grp">What these numbers are</p>
               <div className="field" style={{ gridColumn: "1 / -1" }}>
-                <span className="seg" role="radiogroup" aria-label="What these numbers are" style={{ width: "fit-content", maxWidth: "100%", whiteSpace: "nowrap" }}>
-                  {(
-                    [
-                      ["bought", "What we paid a supplier"],
-                      ["made", "What it cost us to make"],
-                    ] as const
-                  ).map(([k, l]) => (
-                    <button key={k} type="button" role="radio" className={cx((m.source ?? "made") === k && "on")} aria-checked={(m.source ?? "made") === k} onClick={() => setMapping({ ...m, source: k, source_guess: null })}>
-                      {l}
-                    </button>
-                  ))}
-                </span>
+                <label htmlFor={`${ids}-source`}>Source for rows without a kind</label>
+                <select
+                  id={`${ids}-source`}
+                  value={m.source ?? "made"}
+                  onChange={(event) => setMapping({ ...m, source: event.target.value as Mapping["source"], source_guess: null })}
+                >
+                  <option value="made">In-house job</option>
+                  <option value="bought">Supplier invoice or PO receipt</option>
+                  <option value="quoted">Supplier quote</option>
+                </select>
                 <span className="fh">
-                  {(m.source ?? "made") === "bought"
-                    ? "We compare invoices and receipts with the outside price for the same quantity. They don’t change your shop’s estimates."
-                    : "We compare shop costs with the estimate for the same method and quantity. These costs can improve future estimates."}
-                  {m.source_guess ? ` We suggested this because ${m.source_guess}.` : ""} A Kind column can override this choice for individual rows.
+                  {m.source === "made" || !m.source
+                    ? "Eligible shop jobs can adjust future estimates."
+                    : "Supplier amounts stay out of machine calibration."}
+                  {m.source_guess ? ` We suggested this because ${m.source_guess}.` : ""} A Kind column takes precedence. Unrecognized values require review. Practice rows stay excluded.
                 </span>
               </div>
               <p className="val-grp">Which part (one is enough; more narrow it down)</p>
               {IDENTITY.map((f) => colSelect(f.key, f.label))}
               <p className="val-grp">Numbers</p>
               {colSelect("quantity", "Quantity")}
-              <div className="field">
-                <label htmlFor={`${ids}-h`}>Machine hours</label>
-                <select id={`${ids}-h`} value={hoursKey ? m.columns[hoursKey] ?? "" : ""} onChange={(e) => pickCol(["machine_hours", "machine_hours_total"], hoursKey, e.target.value)}>
-                  <option value="">Not in this file</option>
-                  {headers.map((h, i) => (
-                    <option key={i} value={i}>
-                      {letter(i)}: {h || "(no name)"}
-                    </option>
-                  ))}
-                </select>
-                {hoursKey ? (
-                  <span className="opts">
-                    <span className="seg" role="group" aria-label="Machine hours are">
-                      <button type="button" className={cx(hoursKey === "machine_hours" && "on")} aria-pressed={hoursKey === "machine_hours"} onClick={() => moveCol(hoursKey, "machine_hours")}>
-                        Per part
-                      </button>
-                      <button type="button" className={cx(hoursKey === "machine_hours_total" && "on")} aria-pressed={hoursKey === "machine_hours_total"} onClick={() => moveCol(hoursKey, "machine_hours_total")}>
-                        Whole quantity
-                      </button>
-                    </span>
-                    <span className="seg" role="group" aria-label="Machine time unit">
-                      <button type="button" className={cx(m.hours_unit === "h" && "on")} aria-pressed={m.hours_unit === "h"} onClick={() => setMapping({ ...m, hours_unit: "h" })}>
-                        Hours
-                      </button>
-                      <button type="button" className={cx(m.hours_unit === "min" && "on")} aria-pressed={m.hours_unit === "min"} onClick={() => setMapping({ ...m, hours_unit: "min" })}>
-                        Minutes
-                      </button>
-                    </span>
-                  </span>
-                ) : null}
-              </div>
-              <div className="field">
-                <label htmlFor={`${ids}-c`}>Cost (US dollars)</label>
-                <select id={`${ids}-c`} value={costKey ? m.columns[costKey] ?? "" : ""} onChange={(e) => pickCol(["cost_each", "cost_total"], costKey, e.target.value)}>
-                  <option value="">Not in this file</option>
-                  {headers.map((h, i) => (
-                    <option key={i} value={i}>
-                      {letter(i)}: {h || "(no name)"}
-                    </option>
-                  ))}
-                </select>
-                {costKey ? (
-                  <span className="opts">
-                    <span className="seg" role="group" aria-label="Cost is">
-                      <button type="button" className={cx(costKey === "cost_each" && "on")} aria-pressed={costKey === "cost_each"} onClick={() => moveCol(costKey, "cost_each")}>
-                        Per part
-                      </button>
-                      <button type="button" className={cx(costKey === "cost_total" && "on")} aria-pressed={costKey === "cost_total"} onClick={() => moveCol(costKey, "cost_total")}>
-                        Whole quantity
-                      </button>
-                    </span>
-                  </span>
-                ) : null}
-              </div>
+              {numberField("time")}
+              {numberField("cost")}
               <p className="val-grp">Details</p>
               {DETAILS.map((f) => colSelect(f.key, f.label))}
             </div>
@@ -380,7 +354,7 @@ export function ImportDialog({ file, onClose, onImported }: { file: File; onClos
 
         {preview && m && step === "rows" ? (
           <>
-            <div className="val-chips" role="group" aria-label="Show rows">
+            <div className="val-chips" dir="ltr" role="group" aria-label="Show rows">
               {(
                 [
                   ["all", `All ${s!.rows}`],
@@ -426,14 +400,17 @@ function RowView({ r, parts, choice, onChoose }: { r: PreviewRow; parts: PartPic
     v.hours_each != null ? `${hoursWord(v.hours_each)} each` : null,
     v.cost_each != null ? `${moneyWord(v.cost_each)} each` : null,
   ].filter(Boolean);
+  const origin = v.test ? "Practice" : v.source_type === "quote" ? "Supplier quote"
+    : v.source_type === "invoice" ? "Invoice or PO receipt" : v.source_type === "unknown" ? "Source unknown" : "In-house job";
   const tone = r.status === "matched" ? "c-ok" : r.status === "ambiguous" ? "c-warn" : r.status === "error" ? "c-bad" : "c-unk";
   const word = r.status === "matched" ? (v.test ? "Matched · test" : "Matched") : r.status === "ambiguous" ? "Choose" : r.status === "error" ? "Problem" : "Not matched";
   const sid = `row-${r.line}`;
   return (
-    <div className="val-row" role="listitem">
+    <div className="val-row" dir="ltr" role="listitem">
       <span className="val-line">Row {r.line}</span>
       <span>
-        <b>{who}</b>
+        <b dir="auto" style={{ overflowWrap: "anywhere" }}>{who}</b>
+        <small>{origin}</small>
         <small>{[...nums, v.process ? methodWord(v.process) : null, v.machine, v.date].filter(Boolean).join(" · ")}</small>
       </span>
       <span>
@@ -443,7 +420,7 @@ function RowView({ r, parts, choice, onChoose }: { r: PreviewRow; parts: PartPic
         </span>
         {r.status === "matched" && r.part ? (
           <small>
-            {r.part.file_name}
+            <bdi>{r.part.file_name}</bdi>
             {r.basis === "chosen" ? " · chosen by you" : r.basis ? ` · by ${basisWord(r.basis)}` : ""}
           </small>
         ) : null}

@@ -32,7 +32,7 @@ def _sample_budget() -> int:
         return 10_000
 
 
-def _max_pair_faces() -> int:
+def max_pair_faces() -> int:
     """Hard bound on collision faces after removing redundant tessellation."""
     try:
         return max(1_000, min(2_000_000, int(os.getenv("FIT_MAX_PAIR_FACES", "150000"))))
@@ -40,7 +40,7 @@ def _max_pair_faces() -> int:
         return 150_000
 
 
-def _require_volume_mesh(mesh: trimesh.Trimesh, label: str) -> None:
+def require_volume_mesh(mesh: trimesh.Trimesh, label: str) -> None:
     if len(mesh.faces) == 0 or len(mesh.vertices) == 0:
         raise FitGeometryError(f"{label} has no triangle geometry.")
     bounds = np.asarray(mesh.bounds, dtype=float)
@@ -168,17 +168,23 @@ def _max_region_mesh_faces() -> int:
         return 150_000
 
 
+def collision_solid(mesh: trimesh.Trimesh):
+    """Keep source precision, including for small parts far from the assembly origin."""
+    from manifold3d import Manifold, Mesh64
+
+    return Manifold(Mesh64(
+        vert_properties=np.asarray(mesh.vertices, dtype=np.float64),
+        tri_verts=np.asarray(mesh.faces, dtype=np.uint64),
+    ))
+
+
 def _collision(a: trimesh.Trimesh, b: trimesh.Trimesh) -> tuple[float, dict[str, Any] | None]:
     try:
-        from manifold3d import Error, Manifold, Mesh64
+        from manifold3d import Error
 
         pair_faces = len(a.faces) + len(b.faces)
-        max_faces = _max_pair_faces()
-        # Keep source precision even for small meshes far from assembly origin.
-        solids = [Manifold(Mesh64(
-            vert_properties=np.asarray(mesh.vertices, dtype=np.float64),
-            tri_verts=np.asarray(mesh.faces, dtype=np.uint64),
-        )) for mesh in (a, b)]
+        max_faces = max_pair_faces()
+        solids = [collision_solid(a), collision_solid(b)]
         if pair_faces > max_faces:
             # Preserve the source meshes for clearance and face locators. Remove
             # redundant tessellation only at the kernel's native tolerance;
@@ -250,8 +256,8 @@ def _collision(a: trimesh.Trimesh, b: trimesh.Trimesh) -> tuple[float, dict[str,
 
 def analyze_fit(mesh_a: trimesh.Trimesh, mesh_b: trimesh.Trimesh) -> dict[str, Any]:
     """Measure exact intersection and sampled surface clearance in a shared frame."""
-    _require_volume_mesh(mesh_a, "part_a")
-    _require_volume_mesh(mesh_b, "part_b")
+    require_volume_mesh(mesh_a, "part_a")
+    require_volume_mesh(mesh_b, "part_b")
     pair_start = time.perf_counter()
     collision_start = time.perf_counter()
     volume, collision_region = _collision(mesh_a, mesh_b)
@@ -272,7 +278,7 @@ def analyze_fit(mesh_a: trimesh.Trimesh, mesh_b: trimesh.Trimesh) -> dict[str, A
     limits = [
         "Clearance is sampled on submitted tessellation and is not an analytic B-rep tolerance result.",
     ]
-    if len(mesh_a.faces) + len(mesh_b.faces) > _max_pair_faces():
+    if len(mesh_a.faces) + len(mesh_b.faces) > max_pair_faces():
         limits.append(
             "Collision uses the submitted shell with redundant triangles removed at the geometry kernel's native numerical tolerance; clearance and face locators retain the submitted meshes."
         )

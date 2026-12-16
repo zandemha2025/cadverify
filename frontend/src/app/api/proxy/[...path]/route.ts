@@ -186,6 +186,19 @@ async function handle(
     const v = res.headers.get(h);
     if (v) relayed.set(h, v);
   }
+  // The standalone recovery form bypasses page middleware. If its policy
+  // changes, keep the form usable without allowing scripts or inline styles.
+  if (
+    (method === "GET" || method === "POST") &&
+    path.join("/") === "tenant-controls/recovery" &&
+    /^text\/html(?:;|$)/i.test(res.headers.get("content-type") ?? "")
+  ) {
+    const policy = res.headers.get("content-security-policy") ?? "";
+    const expected = /^default-src 'none'; style-src 'nonce-[\w-]{32}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'$/;
+    relayed.set("content-security-policy", expected.test(policy)
+      ? policy
+      : "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+  }
   // API-key create/rotate returns a short-lived, path-scoped reveal cookie.
   // Relay only that named cookie on the key-management route; never forward
   // arbitrary backend cookies through the general-purpose data proxy.

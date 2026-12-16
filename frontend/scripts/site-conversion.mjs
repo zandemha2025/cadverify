@@ -8,12 +8,12 @@ import { BoxGeometry, Mesh } from "three";
 import { STLExporter } from "three/addons/exporters/STLExporter.js";
 import { checkPublicPage, checkNoFileControls, checkPasswordSignup, watchPublicFiles } from "../../scripts/e2e/public-site-journey.mjs";
 import { checkWorkerAnswer, checkWorkerReturn } from "./first-worker.mjs";
-import { checkDirectReturn } from "./direct-return.mjs";
-import { checkFinishedPrice } from "./first-cost.mjs";
 import { checkMachineChange } from "./machine-compare.mjs";
 import { checkCatalogPricing } from "./catalog-pricing.mjs";
 import { checkInvoicePreview } from "./invoice-preview.mjs";
 import { checkRecordedOrder } from "../../scripts/e2e/cost-governance-draft-validation.mjs";
+import { checkDirectReturn } from "./direct-return.mjs";
+import { checkFinishedPrice, expectedUnit, finishedEstimate, readSavedDecision } from "./first-cost.mjs";
 import { assertAccount, expectStatus } from "./workspace-privacy.mjs";
 
 const base = "http://localhost:3000";
@@ -80,7 +80,7 @@ const entry = (signedIn = false) => main.getByRole("link", {
 const selectButton = page.getByTestId("home-drop").locator('input[type="file"]');
 const verifyPhone = page.getByRole("link", { name: "Verify phone", exact: true }).first();
 const account = page.getByRole("button", { name: "Create account", exact: true });
-const workspaceAudience = "Everyone in your workspace can see saved parts and costs.";
+const workspaceAudience = "Everyone in your workspace can see standard saved parts and costs. Controlled parts may need extra permission.";
 const publicAudience = "A work email alone doesn’t give coworkers access. " + workspaceAudience;
 
 async function home(signedIn = false) {
@@ -462,7 +462,7 @@ async function checkArchiveChoice(usage) {
       "A personal account can choose one part without entering a gated batch");
     const width = eligible ? 1440 : 320;
     await page.setViewportSize({ width, height: eligible ? 900 : 568 });
-    const catalog = { eligible, unlimited: false, cap: eligible ? 7 : 0, remaining: eligible ? 7 : 0, used: 0, reserved: 0 };
+    const catalog = { eligible, unlimited: false, phone_verification_required: false, cap: eligible ? 7 : 0, remaining: eligible ? 7 : 0, used: 0, reserved: 0 };
     await page.route(usage, async route => {
       const response = await route.fetch();
       assert.equal(response.status(), 200);
@@ -595,6 +595,128 @@ async function provePhoneHandoff(userId) {
   await frame("phone-account-changed");
   assert.deepEqual(posts.filter(path => path.startsWith(endpoint)), [endpoint + "/check", endpoint + "/start"]);
   verified({ wrongAccountLookup: 409, simulated: "lookup, code and send conflicts", messagesSent: 0 });
+}
+
+// Background requests can outlive the access decision. Each caller checks its visible effect.
+async function openAccessPage(route, policy) {
+  await Promise.all([
+    expectStatus(page.waitForResponse(policy)),
+    expectStatus(page.goto(base + route, { waitUntil: "domcontentloaded" })),
+  ]);
+}
+
+async function proveWorkspaceHold(mode) {
+  const textUnavailable = mode === "phone-unavailable";
+  step(textUnavailable ? "A phone rule cannot ask for a number when texts are unavailable" :
+    "A controlled workspace keeps standard part pickers closed");
+  const path = textUnavailable ? "**/api/auth/me/usage" : "**/api/proxy/orgs";
+  const routes = textUnavailable ? ["/app/phone", "/app"] : ["/app/check", "/app/many", "/app"];
+  const start = posts.length;
+  const before = page.viewportSize();
+  await page.route(path, async route => {
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    const current = await response.json();
+    const flags = textUnavailable ?
+      { phone_verification_required: true, phone_verification_available: false } :
+      { upload_mode: mode };
+    await route.fulfill({ response, json: { ...current, ...flags } });
+  });
+  try {
+    for (const route of routes) {
+      const width = route === "/app" ? 320 : 1440;
+      await page.setViewportSize({ width, height: 780 });
+      await openAccessPage(route, path);
+      // Chromium can discard a response body across navigation. Require the policy's effect
+      // on the new document, including the reason, available actions and recovery.
+      await main.getByRole("heading", {
+        name: textUnavailable ? "Phone codes unavailable" : "Controlled uploads only", exact: true,
+      }).waitFor();
+      await checkNoFileControls(page);
+      assert.equal(await page.locator('input[type="tel"], #mo-phone-number, #mo-phone-code').count(), 0);
+      assert(await page.locator(".check-action button").isDisabled());
+      const action = main.getByRole("link", {name: textUnavailable ? "Contact support" : "Organization controls"});
+      assert.equal(await action.getAttribute("href"), textUnavailable ? "/contact#general" : "/app/decisions/controls");
+      await fits();
+      await frame(mode + "-" + route.split("/").pop() + "-" + width);
+      await checkNoFileControls(page);
+    }
+    assert.deepEqual(posts.slice(start).filter(path => /\/(phone|validate|batch|uploads)(\/|$)/.test(path)), []);
+  } finally {
+    await page.unroute(path);
+    await page.setViewportSize(before);
+  }
+  await main.getByRole("button", { name: "Check access again" }).tap();
+  await selectButton.waitFor({ state: "attached" });
+  verified({ simulated: mode, routes, submittedFiles: 0, messagesSent: 0, recovered: true });
+}
+
+async function proveRoleAndBatch(usage) {
+  const orgs = "**/api/proxy/orgs";
+  const before = page.viewportSize();
+  const { transfers, recordTransfer } = watchFileTransfers();
+  const start = posts.length;
+  let available = false;
+  try {
+    step("A read-only account can open saved parts even if its organization role is admin");
+    await page.route(orgs, async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      assert.equal(data.organizations.find(o => o.is_active)?.org_role, "admin");
+      await route.fulfill({ response, json: { ...data, account_can_write: false } });
+    });
+    await page.setViewportSize({ width: 320, height: 740 });
+    await openAccessPage("/app/check", orgs);
+    const readOnly = main.getByRole("note", { name: "Read-only access" });
+    await readOnly.getByText(/Your account is read-only/).waitFor();
+    assert.equal(await page.locator('input[type="file"]').count(), 0);
+    assert(await page.locator(".check-action button").isDisabled());
+    const parts = readOnly.getByRole("link", { name: "Open your parts" });
+    assert.equal(await parts.getAttribute("href"), "/app/parts");
+    await fits();
+    await frame("account-read-only-320");
+    await parts.tap();
+    await page.waitForURL(base + "/app/parts");
+    await main.getByRole("heading", { name: "Parts", exact: true }).waitFor();
+    await main.getByText("No parts", { exact: true }).waitFor();
+    await page.unroute(orgs);
+    verified({ simulated: "read-only account", picker: false, savedPartsReachable: true });
+
+    step("A Pro single check stays available when text delivery holds a free batch");
+    await page.route(usage, async route => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      await route.fulfill({ response, json: { ...await response.json(),
+        plan: "pro", phone_verification_required: false, phone_verification_available: available,
+        catalog: { eligible: true, unlimited: false, cap: 7, remaining: 7, used: 0, reserved: 0, phone_verification_required: true },
+      } });
+    });
+    for (const width of [1440, 320]) {
+      await page.setViewportSize({ width, height: 820 });
+      await openAccessPage("/app/many?new=1", usage);
+      const notice = page.getByRole("heading", { name: "Phone codes unavailable for batches" });
+      await notice.waitFor();
+      await page.getByRole("heading", { name: "Recent batches" }).waitFor();
+      assert.equal(await page.locator('input[type="file"]').count(), 1);
+      assert.equal(await page.locator('input[type="file"]').getAttribute("aria-label"), "Check a part (top bar file picker)");
+      assert.equal(await page.locator('input[type="tel"], #mo-phone-number, #mo-phone-code').count(), 0);
+      assert(await page.locator(".check-action button").isEnabled());
+      await notice.scrollIntoViewIfNeeded();
+      await fits();
+      await frame("batch-sms-held-" + width);
+    }
+    available = true;
+    await page.getByRole("button", { name: "Check access again" }).tap();
+    await page.getByRole("button", { name: "Choose a folder", exact: true }).waitFor();
+    assert.deepEqual(transfers, []);
+    assert.deepEqual(posts.slice(start).filter(path => /\/(phone|validate|batch|uploads)(\/|$)/.test(path)), []);
+    verified({ simulated: "batch phone only", recentBatches: true, singlePicker: true, retry: true, filesSent: 0 });
+  } finally {
+    await page.unroute(orgs);
+    await page.unroute(usage);
+    page.off("request", recordTransfer);
+    await page.setViewportSize(before);
+  }
 }
 
 // Home is ready when the signed-in workspace and allowance agree with the visible action.
@@ -747,11 +869,43 @@ async function unobstructed(locator) {
   });
 }
 
+async function waitForPriceAccess(matches, open, capture) {
+  // Hold the real response so the browser must wait for permission before
+  // it can focus (or measure an opening of) the requested price.
+  const access = url => url.pathname === "/api/proxy/usages/record-access" && matches(url);
+  let request, value, release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const hold = async route => {
+    await pending;
+    await route.continue();
+  };
+  await page.route(access, hold);
+  try {
+    [request, value] = await Promise.all([page.waitForRequest(r => access(new URL(r.url())), {timeout:120_000}), open()]);
+    await page.getByText("Checking access to this price…", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("complementary", { name: "The answer" }).count(), 0);
+    await frame(capture);
+    const allowed = page.waitForResponse(r => access(new URL(r.url())));
+    release();
+    const checked = await allowed;
+    assert.equal(checked.status(), 200);
+    assert.equal((await checked.json()).available, true);
+  } finally {
+    release();
+  }
+  // Removing a live handler can resume a paused request a second time.
+  await page.waitForLoadState("networkidle");
+  await page.unroute(access, hold);
+  return { recordId: new URL(request.url()).searchParams.get("record_id"), value };
+}
+
 async function openCosts(result, mobile) {
   const panel = page.getByRole("status", { name: "Checked", exact: true });
   const ready = panel.getByRole("button", { name: "Open result", exact: true });
   const materials = panel.getByRole("radiogroup", { name: "Material class" });
   await materials.waitFor();
+  assert.equal(await materials.getByRole("radio", { checked: true }).count(), 0);
+  await panel.getByText(/Prices use plastic, the default\./).waitFor();
   for (const choice of await materials.getByRole("radio").all()) {
     assert(await unobstructed(choice), "A material choice is covered at the original result size");
   }
@@ -766,9 +920,11 @@ async function openCosts(result, mobile) {
     await frame("material-320");
   }
   assert(await unobstructed(ready), "Result action must stay visible");
-  await ready.tap();
-  await panel.waitFor({state: "hidden"});
-  await page.waitForLoadState("networkidle");
+  await waitForPriceAccess(
+    url => url.searchParams.get("record_id") === result.id,
+    async () => { await ready.tap(); await panel.waitFor({state: "hidden"}); },
+    mobile ? "access-price-320" : "access-price-1440",
+  );
   const modes = page.getByRole("navigation", { name: "Questions about this part" });
   const costTab = modes.getByRole("button", { name: /^Cost/ });
   const sheet = page.getByRole("complementary", { name: "The answer" });
@@ -805,9 +961,8 @@ async function openCosts(result, mobile) {
   await group.waitFor();
   async function verifyPrices() {
     const quantity = Number((await group.innerText()).match(/[\d,]+/)[0].replaceAll(",", ""));
-    const values = result.estimates.filter(row => row.quantity === quantity)
-      .map(row => row.unit_cost_usd).filter(Number.isFinite).map(value => value.toLocaleString("en-US",
-        { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 6 }));
+    const values = result.estimates.filter(row => row.quantity === quantity && finishedEstimate(row))
+      .map(row => row.unit_cost_usd).filter(Number.isFinite).map(expectedUnit);
     const ranking = sheet.locator(".rank .mr .c.num");
     await ranking.first().waitFor();
     const displayed = (await ranking.allInnerTexts()).map(v => v.trim());
@@ -920,16 +1075,15 @@ const afterPost = path => page.waitForResponse(
 async function savedPrice(file, priced) {
   const hash = createHash("sha256").update(file.buffer).digest("hex");
   assert.equal(priced.status(), 200);
-  const { saved, estimates, material_class } = await priced.json();
+  const { saved, estimates, material_class, assumptions } = await priced.json();
   assert(saved?.id, "Expected a saved decision");
-  assert.match(saved.id, /^[0-9A-HJKMNP-TV-Z]{26}$/);
-  const stored = await context.request.get(base + "/api/proxy/cost-decisions/" + encodeURIComponent(saved.id));
-  assert.equal(stored.status(), 200);
-  const record = await stored.json();
-  assert.equal(record.id, saved.id);
+  const record = await readSavedDecision(context.request, base, saved.id);
   assert.equal(record.mesh_hash, hash);
   assert.equal(record.filename, file.name);
-  assert.equal(record.is_public, false);
+  assert.equal(record.result.material_class, material_class);
+  assert.deepEqual(record.result.assumptions.find(item => item.name === "material_class"),
+    assumptions.find(item => item.name === "material_class"));
+  assert.deepEqual(record.result.estimates, estimates);
   return { id: saved.id, hash, estimates, material: material_class, stored: record.result };
 }
 
@@ -939,6 +1093,8 @@ async function result(file, action) {
   assert.equal(filename, file.name);
   assert.equal(geometry.is_watertight, true);
   const receipt = await savedPrice(file, priced);
+  assert.equal(receipt.material, "polymer");
+  assert.equal(receipt.stored.assumptions.find(item => item.name === "material_class")?.provenance, "DEFAULT");
   const { hash } = receipt;
   await page.waitForURL(url => url.pathname === "/app/part/" + hash);
   await page.getByText(file.name, { exact: false }).filter({ visible: true }).first().waitFor();
@@ -1218,25 +1374,45 @@ try {
   verified({ existingSession: true, simulatedProviderReturn: true, newSessions: 0, accountMatched: true });
 
   await proveWorkspaceAccess(userId);
-  step("A required phone check is explained before file selection and survives reload");
+  await proveWorkspaceHold("controlled");
+  await proveWorkspaceHold("phone-unavailable");
   const usage = "**/api/auth/me/usage";
+  await proveRoleAndBatch(usage);
+  step("A required phone check is explained before file selection and survives reload");
+  let deliveryAvailable = true;
   await page.route(usage, async route => {
     const response = await route.fetch();
     assert.equal(response.status(), 200);
-    await route.fulfill({ response, json: { ...await response.json(), phone_verification_required: true } });
+    await route.fulfill({ response, json: { ...await response.json(), phone_verification_required: true, phone_verification_available: deliveryAvailable } });
   });
   await openCheckHome(userId, { phone: true });
   assert.equal(await page.getByTestId("home-drop").count(), 0);
   await frame("phone-required");
+  const phoneReads = [];
+  const watchPhone = request => {
+    if (pathOf(request).startsWith("/api/proxy/account/phone")) phoneReads.push(request.method());
+  };
+  deliveryAvailable = false;
+  page.on("request", watchPhone);
   await verifyPhone.tap();
   await page.waitForURL(url => url.pathname === "/app/phone" && url.searchParams.get("next") === "/app");
+  await main.getByRole("heading", { name: "Phone codes unavailable", exact: true }).waitFor();
+  await page.waitForLoadState("networkidle");
+  assert.equal(await page.locator('input[type="tel"], #mo-phone-number, #mo-phone-code').count(), 0);
+  assert(await page.locator(".check-action button").isDisabled());
+  assert.equal(await main.getByRole("link", { name: "Contact support" }).getAttribute("href"), "/contact#general");
+  assert.deepEqual(phoneReads, []);
+  await frame("phone-held-on-return");
+  page.off("request", watchPhone);
+  deliveryAvailable = true;
+  await main.getByRole("button", { name: "Check access again" }).tap();
   await page.locator('#mo-phone-number[aria-busy="false"]').waitFor();
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.locator('#mo-phone-number[aria-busy="false"]').waitFor();
   await fits();
   await frame("phone-reload");
   assert.deepEqual(posts.filter(path => path.startsWith("/api/proxy/account/phone/")), []);
-  verified({ simulated: "phone required", messagesSent: 0 });
+  verified({ simulated: "phone required", lostDeliveryBeforePrompt: true, recovered: true, messagesSent: 0 });
   await provePhoneHandoff(userId);
   await page.unroute(usage);
   await openCheckHome(userId);
@@ -1512,7 +1688,7 @@ try {
     };
     try {
       const metal = await checkFinishedPrice({ page, base, proof, frame, fits, result, reprice });
-      await checkWorkerAnswer({ page, base, proof, frame, fits, select, unobstructed, file: makePart("Rotor.stl", 41) });
+      await checkWorkerAnswer({ page, base, proof, frame, fits, select, unobstructed, waitForPriceAccess, file: makePart("Rotor.stl", 41) });
       await checkWorkerReturn({ page, base, proof, frame, fits, select, unobstructed, file: makePart("Collar.stl", 43) });
       await checkDirectReturn({ page, base, proof, frame, fits, select, unobstructed, savedPrice, file: makePart("Collar B.stl", 47) });
       await checkMachineChange({ page, base, metal, proof, frame, fits });
@@ -1524,7 +1700,7 @@ try {
       proof.passed = true;
     } catch (error) {
       proof.failed = { type: error.name, at: error.stack?.match(/(?:site-conversion|first-cost|first-worker|direct-return|machine-compare|cost-governance-draft-validation|catalog-pricing|invoice-preview)\.mjs:\d+:\d+/g) };
-      if (new URL(page.url()).origin === base && /^\/app($|\/check$|\/part\/|\/parts\/compare$|\/many\/|\/records|\/shop\/actuals$)/.test(new URL(page.url()).pathname)) {
+      if (new URL(page.url()).origin === base && /^\/app($|\/check$|\/part\/|\/parts\/(?:compare$|records\/)|\/many\/|\/records|\/shop\/actuals$)/.test(new URL(page.url()).pathname)) {
         await frame("finished-failure").catch(() => {});
       }
       console.error(proof.current, proof.failed);

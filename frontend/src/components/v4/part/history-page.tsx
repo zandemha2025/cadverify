@@ -22,16 +22,17 @@ import { readVerification } from "@/lib/verify/verification";
 import { computeMeshHash } from "@/lib/verify/part-context";
 import { estimateInterval } from "@/lib/cost-range";
 import { CAD_ACCEPT } from "../pending-file";
-import { outOfDate } from "../records/facts";
+import { approvalWarning, currentlyApproved, priorStatus } from "../records/standing";
 import { hasFinishedPrice, isOutsideTwin, recommendedEstimate, supportsPick, toolingCrossover } from "./operation-coverage";
 import { R } from "../routes";
+import { Content, ConfirmButton, Empty, Failed, Loading, cx } from "../ui";
+import { startCheck } from "./store";
+import { declaredMaterial, recheckMaterial } from "./material-choice";
+import { loadPartMesh, recheckStored } from "./api";
 import { completedCheck, readPartPrice } from "./checked-record";
 import { invalidateSavedParts } from "../home/cache";
-import { ConfirmButton, Empty, Failed, Loading, cx } from "../ui";
-import { startCheck } from "./store";
-import { loadPartMesh, recheckStored } from "./api";
 import { listMachines, ownedProcessesFrom } from "@/lib/verify/machine-api";
-import { MATERIAL_CLASS_LABEL, costLines, days, dimsText, methodName, money, openingQty, qtyWord, shortId, trimNum } from "./model";
+import { MATERIAL_CLASS_LABEL, costLines, days, dimsText, methodName, money, openingQty, qtyWord, savedMeasures, shortId } from "./model";
 import type { ViewerController } from "./viewer";
 import "./part.css";
 
@@ -59,6 +60,19 @@ function rowTitle(row: CatalogRowApi): string {
 
 /** The latest record's headline: which route, what it costs, and how sure. */
 function standingOf(d: CostDecisionDetail | null, row: CatalogRowApi | null, yearly: number | null) {
+  const previous = d && priorStatus(d);
+  if (previous) {
+    return {
+      chip: "c-warn",
+      verdict: previous,
+      title: "Recheck the part before using its price",
+      line: previous === "Quarantined"
+        ? "The sources used to calibrate this price could not be verified."
+        : "The earlier estimate no longer reflects your current inputs.",
+      rows: [] as [string, string][],
+      kicker: "Earlier decision",
+    };
+  }
   if (!d) {
     return {
       chip: "c-unk",
@@ -185,13 +199,15 @@ export function HistoryPage({ partKey }: { partKey: string }) {
   const cg = latest?.result.geometry;
   const yearly = ctx?.resolved_annual_volume ?? ctx?.annual_volume ?? null;
   const st = standingOf(latest, row, yearly);
+  const partHref = R.part(partKey, latest?.id);
+  const measures = savedMeasures(g, cg);
   // The kept file: re-check from it, nothing to pick and no check used (POST /parts/{hash}/recheck).
   const recheckKept = async () => {
     setRecheckErr(null);
     setRechecking(true);
     try {
       const machines = await listMachines().then((x) => x.machines).catch(() => []);
-      const { cost } = await recheckStored(partKey, { materialClass: latest?.result.material_class ?? null, qty: latest?.result.quantities, owned: ownedProcessesFrom(machines) });
+      const { cost } = await recheckStored(partKey, { materialClass: recheckMaterial(undefined, null, latest?.result), qty: latest?.result.quantities, owned: ownedProcessesFrom(machines) });
       const { priceHref } = completedCheck({ mesh_hash: partKey, cost_decision_id: cost.saved?.id });
       if (!priceHref) throw new Error("We couldn’t confirm a saved price. The result on this page hasn’t changed.");
       invalidateSavedParts();
@@ -208,11 +224,11 @@ export function HistoryPage({ partKey }: { partKey: string }) {
       setRecheckErr("That's a different file from this part (its fingerprint doesn't match). Check it from Check a part to save it as its own part.");
       return;
     }
-    startCheck(f, { materialClass: latest?.result.material_class ?? "polymer" });
+    startCheck(f, { materialClass: declaredMaterial(latest?.result) });
     router.push(R.part(partKey));
   };
   return (
-    <main className="world pv" aria-label="Part history">
+    <main className="world pv part-history" aria-label="Part history">
       <section className="stage" aria-label="Part history">
         <div className="pagehead">
           <Link href={R.parts} style={{ fontSize: 12.5, textDecoration: "none" }}>
@@ -241,14 +257,14 @@ export function HistoryPage({ partKey }: { partKey: string }) {
             </nav>
           ) : null}
         </div>
-        <div className="content" style={{ top: parts.length > 1 ? 164 : 120 }}>
+        <Content top={parts.length > 1 ? 164 : 120}>
           {state === "loading" ? (
             <div className="panel">
               <Loading rows={4} label="Loading this part's history" />
             </div>
           ) : (
             <>
-              <div className="panel" style={{ display: "grid", gridTemplateColumns: "auto minmax(0,1fr)", gap: "4px 16px", padding: "14px 16px" }}>
+              <div className="panel hist-file">
                 <div className="hist-thumb" role="img" aria-label={`${file}${mesh ? ", rendered from the kept source file" : ", no 3D view here"}`}>
                   {mesh ? <PartViewer url={mesh.url} highlight={null} xray={false} controllerRef={controller} onState={setVs} /> : <span style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "var(--ink3)", fontSize: 12, textAlign: "center", padding: 8 }}>No 3D view here</span>}
                 </div>
@@ -257,18 +273,18 @@ export function HistoryPage({ partKey }: { partKey: string }) {
                     <span>Size</span>
                     <b className="num">{dimsText(g?.bounding_box_mm ?? cg?.bbox_mm) ?? "—"}</b>
                     <span>Volume</span>
-                    <b className="num">{g ? `${trimNum(g.volume_mm3 / 1000, 2)} cm³` : cg ? `${trimNum(cg.volume_cm3, 2)} cm³` : "—"}</b>
+                    <b className="num">{measures.volume}</b>
                     <span>Closed solid</span>
                     <b>{(g?.is_watertight ?? cg?.watertight) == null ? "—" : g?.is_watertight ?? cg?.watertight ? "✓ watertight" : "✗ not watertight"}</b>
-                    <span>Measured</span>
-                    <b>from the file, {(g?.faces ?? cg?.face_count ?? 0).toLocaleString("en-US")} mesh triangles</b>
+                    <span>Mesh</span>
+                    <b>{measures.faces}</b>
                     <span>File</span>
                     <b>
                       {(latest?.file_type ?? row?.file_type ?? "").toUpperCase()} · {kept ? "kept with the record · " : ""}fingerprint <span className="mono">{partKey.slice(0, 8)}</span>
                     </b>
                   </div>
                   <span style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
-                    <Link className="btn ink sm" href={R.part(partKey, latest?.id)}>
+                    <Link className="btn ink sm" href={partHref}>
                       Open the part
                     </Link>
                     <button className="btn sm" type="button" disabled={rechecking} onClick={() => (kept ? void recheckKept() : picker.current?.click())}>
@@ -287,7 +303,7 @@ export function HistoryPage({ partKey }: { partKey: string }) {
                         if (f) void recheck(f);
                       }}
                     />
-                    {latest ? (
+                    {latest && !priorStatus(latest) ? (
                       <Link className="btn sm" href={`${R.compare}?a=${encodeURIComponent(latest.id)}`}>
                         Compare
                       </Link>
@@ -350,7 +366,7 @@ export function HistoryPage({ partKey }: { partKey: string }) {
               </div>
             </>
           )}
-        </div>
+        </Content>
       </section>
       <HistorySheet partKey={partKey} yearly={yearly} />
     </main>
@@ -545,10 +561,9 @@ function HistorySheet({ partKey, yearly }: { partKey: string; yearly: number | n
     return () => { current = false; };
   }, [open, details, partKey]);
   const outcomes = rows.filter((r) => r.user_disposition).length;
-  const hasApproval = rows.some((r) => {
-    const detail = details[r.id];
-    const record = detail && detail !== "error" ? detail : r;
-    return record.approval_status === "approved" && !outOfDate(record);
+  const hasApproval = rows.some((row) => {
+    const detail = details[row.id];
+    return !priorStatus(row) && currentlyApproved(detail && detail !== "error" ? detail : row);
   });
   return (
     <aside className="sheet" aria-label="Decision history">
@@ -564,7 +579,7 @@ function HistorySheet({ partKey, yearly }: { partKey: string; yearly: number | n
           <div className="fig">
             <span>Outcomes recorded</span>
             <b className="num">{outcomes}</b>
-            <small>{hasApproval ? "some approved" : "no current approvals"}</small>
+            <small>{hasApproval ? "some approved" : "none approved"}</small>
           </div>
         </div>
       </div>
@@ -589,14 +604,15 @@ function HistorySheet({ partKey, yearly }: { partKey: string; yearly: number | n
               {rows.map((r) => {
                 const d = details[r.id];
                 const det = d && d !== "error" ? d : null;
-                const stale = outOfDate(det ?? r);
+                const crossover = det && toolingCrossover(det.result);
                 const qs = [...(r.quantities ?? [])].sort((a, b) => a - b);
                 const q = openingQty(qs, yearly);
-                const pick = det?.result.decision?.recommendation?.[String(q)];
+                const previous = (det && priorStatus(det)) || priorStatus(r);
+                const warning = previous ?? approvalWarning(det ?? r);
+                const pick = previous ? null : det?.result.decision?.recommendation?.[String(q)];
                 const rec = pick && det && supportsPick(det.result, q, pick) ? pick : null;
                 const est = rec && det ? recommendedEstimate(det.result.estimates, q, rec) : null;
                 const method = rec ? `${methodName(rec.process)}${isOutsideTwin(rec) ? " at a job shop" : ""}` : null;
-                const crossover = det && toolingCrossover(det.result);
                 const isOpen = open === r.id;
                 const cls = det?.result.material_class;
                 return (
@@ -605,12 +621,12 @@ function HistorySheet({ partKey, yearly }: { partKey: string; yearly: number | n
                       <span>
                         <b>{when(r.created_at)}</b>
                         <small>
-                          {[cls ? MATERIAL_CLASS_LABEL[cls] ?? cls : null, method ?? (det ? "no route priced" : null), qs.length ? `At ${qtyWord(q)}` : null, stale ? "out of date" : null].filter(Boolean).join(" · ")}
+                          {[cls ? MATERIAL_CLASS_LABEL[cls] ?? cls : null, method ?? (det && !previous ? "no route priced" : null), qs.length ? `At ${qtyWord(q)}` : null].filter(Boolean).join(" · ")}
                         </small>
                       </span>
-                      <span className={`chip ${stale ? "c-warn" : r.user_disposition ? "c-ok" : r.make_now_process ? "c-unk" : "c-bad"}`}>
+                      <span className={`chip ${warning ? "c-warn" : r.user_disposition ? "c-ok" : r.make_now_process ? "c-unk" : "c-bad"}`}>
                         <i />
-                        {r.user_disposition ? DISPOSITION[r.user_disposition] ?? r.user_disposition : r.make_now_process ? "No outcome" : "Not priced"}
+                        {warning ?? (r.user_disposition ? DISPOSITION[r.user_disposition] ?? r.user_disposition : r.make_now_process ? "No outcome" : "Not priced")}
                       </span>
                       <span className="c num">{rec ? money(rec.unit_cost_usd) : ""}</span>
                     </button>
@@ -620,10 +636,12 @@ function HistorySheet({ partKey, yearly }: { partKey: string; yearly: number | n
                           <span role="alert">This record didn&apos;t load.</span>
                         ) : !det ? (
                           <span>Loading…</span>
+                        ) : previous ? (
+                          <span>{previous}. Recheck this part before using the price. <Link href={R.record(r.id)}>View earlier record</Link></span>
                         ) : (
                           <>
                             <span className="num" style={{ color: "var(--ink2)" }}>
-                              {rec ? `${method}, ${rec.material} · ${money(rec.unit_cost_usd)} a part at ${qtyWord(q)}` : "No route priced"} · {stale ? "out of date" : det.approval_status === "approved" ? "approved" : "unreviewed"}
+                              {rec ? `${method}, ${rec.material} · ${money(rec.unit_cost_usd)} a part at ${qtyWord(q)}` : "No route priced"} · {warning ? "supplier terms changed" : currentlyApproved(det) ? "approved" : "unreviewed"}
                             </span>
                             <span className="num" style={{ color: "var(--ink3)" }}>
                               {rec && isOutsideTwin(rec)

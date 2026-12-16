@@ -12,6 +12,7 @@ import httpx
 from sqlalchemy import text
 
 from src.db.engine import get_session_factory
+from src.services.tenant_processors import UNRESTRICTED_ACCOUNT, destination_allowed
 
 logger = logging.getLogger("cadverify.customer_sync")
 
@@ -57,6 +58,8 @@ def _optional_fields(metadata: dict) -> dict:
 
 
 def profile_metadata(body) -> dict:
+    if not destination_allowed("crm"):
+        return {}
     fields = {"timezone": body.timezone} if body.timezone else {}
     if body.analytics_consent is True:
         fields.update(analytics_consent=True)
@@ -68,14 +71,15 @@ def merge_profile(previous: object, body) -> dict:
     """Keep the first campaign together and erase optional fields on withdrawal."""
     previous = previous if isinstance(previous, dict) else {}
     independent = {k: v for k, v in previous.items() if k not in _LOCATION and not k.startswith("utm_")}
-    retained = _optional_fields(previous) if body.analytics_consent is True else {}
     incoming = profile_metadata(body)
+    consent = incoming.get("analytics_consent") is True
+    retained = _optional_fields(previous) if consent else {}
     # Only the first profile (including passwordless signup) may attach a
     # campaign. Replaying an old form after a new opt-in cannot bring it back.
     if "analytics_consent" in previous or any(key in previous for key in (*_CAMPAIGN, *_LOCATION)):
         for key in _CAMPAIGN:
             incoming.pop(key, None)
-    return {**incoming, **independent, **retained, "analytics_consent": body.analytics_consent is True}
+    return {**incoming, **independent, **retained, "analytics_consent": consent}
 
 
 def notion_properties(user: dict) -> dict:
@@ -101,6 +105,8 @@ def notion_properties(user: dict) -> dict:
 
 
 async def sync_notion_user(client: httpx.AsyncClient, user: dict, data_source: str) -> str:
+    if not destination_allowed("crm"):
+        raise PermissionError("Customer sync disabled")
     properties = notion_properties(user)
     page_id = user.get("notion_page_id")
     if not page_id:
@@ -161,7 +167,7 @@ async def archive_notion_user(user_id: int, page_id: str | None) -> bool:
     """
     token = os.getenv("NOTION_INTEGRATION_TOKEN", "").strip()
     data_source = os.getenv("NOTION_CRM_DATA_SOURCE_ID", "").strip()
-    if not token or not data_source:
+    if not destination_allowed("crm") or not token or not data_source:
         return False
     data_source = str(UUID(data_source))
     async with _notion_client(token) as client:
@@ -196,7 +202,7 @@ async def archive_notion_user(user_id: int, page_id: str | None) -> bool:
 async def sync_customer_accounts(ctx: dict) -> None:
     token = os.getenv("NOTION_INTEGRATION_TOKEN", "").strip()
     data_source = os.getenv("NOTION_CRM_DATA_SOURCE_ID", "").strip()
-    if not token or not data_source:
+    if not destination_allowed("crm") or not token or not data_source:
         return
     try:
         data_source = str(UUID(data_source))
@@ -212,7 +218,7 @@ async def sync_customer_accounts(ctx: dict) -> None:
                 row = (await session.execute(text(
                     "SELECT id, email, full_name, phone, auth_provider, created_at, last_seen_at, "
                     "signup_metadata, notion_page_id FROM users "
-                    "WHERE is_active AND crm_sync_after <= now() "
+                    "WHERE is_active AND crm_sync_after <= now() AND " + UNRESTRICTED_ACCOUNT +
                     "ORDER BY crm_sync_after, id LIMIT 1 FOR UPDATE SKIP LOCKED"
                 ))).mappings().first()
                 if row is None:

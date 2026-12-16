@@ -17,29 +17,42 @@ import { cx } from "../ui";
 import { MATERIALS, PRICE_BASIS_NOTE } from "../onboard/first-run";
 import { importingLabel, markStoredOpened, retryStoredCheck, setStoredMaterial, stageWord, useStoredCheck } from "./stored-check";
 import { WAITING_FOR_ROOM_ON_CHECKER, overallFraction, storedSteps } from "./stored-check-model";
+import { canPickStoredMaterial } from "./material-choice";
 import { Banner } from "../moments";
 import { linkNameProblem } from "@/lib/link-import";
 import "../onboard/onboard.css";
 import "./stored-check.css";
 
 const MATERIAL: Record<string, string> = Object.fromEntries(MATERIALS);
+const CHOICES: [string | undefined, string][] = [[undefined, "Automatic"], ...MATERIALS];
 
 /** "What will it be made of?" while the file uploads: the check prices in the answer. */
-function StoredMaterial({ id, current, open }: { id: number; current: string; open: boolean }) {
+function StoredMaterial({ id, current, open }: { id: number; current?: string; open: boolean }) {
+  const material = current ? (MATERIAL[current] ?? current).toLowerCase() : null;
+  const group = React.useRef<HTMLSpanElement>(null);
+  const move = (event: React.KeyboardEvent, i: number) => {
+    const delta = ["ArrowRight", "ArrowDown"].includes(event.key) ? 1 : ["ArrowLeft", "ArrowUp"].includes(event.key) ? -1 : 0;
+    if (!delta) return;
+    event.preventDefault();
+    const next = (i + delta + CHOICES.length) % CHOICES.length;
+    setStoredMaterial(id, CHOICES[next][0]);
+    group.current?.querySelectorAll<HTMLButtonElement>("button")[next]?.focus();
+  };
   return (
-    <div className="nb-ask set" role="group" aria-labelledby={`sc-mat-${id}`}>
+    <div className={cx("nb-ask", current && "set")} role="group" aria-labelledby={`sc-mat-${id}`}>
       <div className="q">
         <b id={`sc-mat-${id}`}>What will it be made of?</b>
-        <span aria-live="polite">{MATERIAL[current] ?? current}</span>
+        <span aria-live="polite">{material ? `Pricing in ${material}` : "Automatic material selection"}</span>
       </div>
-      <span className="seg" role="radiogroup" aria-label="Material class">
-        {MATERIALS.map(([k, label]) => (
-          <button key={k} type="button" role="radio" className={cx(current === k && "on")} aria-checked={current === k} disabled={!open} onClick={() => setStoredMaterial(id, k)}>
+      <span className="seg" role="radiogroup" aria-label="Material class" ref={group}>
+        {CHOICES.map(([k, label], i) => (
+          <button key={label} type="button" role="radio" className={cx(current === k && "on")} aria-checked={current === k}
+            tabIndex={current === k ? 0 : -1} disabled={!open} onClick={() => setStoredMaterial(id, k)} onKeyDown={(event) => move(event, i)}>
             {label}
           </button>
         ))}
       </span>
-      <p>{open ? "You can change the material until the upload finishes." : "You can change the material on the part page."}</p>
+      <p>{open ? "Choose a material before the upload finishes, or let ScaleCAD use the file’s material or an estimate." : "You can change the material by rechecking the part."}</p>
     </div>
   );
 }
@@ -100,7 +113,7 @@ export function StoredCheckView({ id, onPick, onRetried }: { id: number; onPick:
             <span style={{ overflowWrap: "anywhere" }}>{c.name}</span>
             {c.size ? <span>{sizeText(c.size)}</span> : null}
             {c.linkLabel ? <span>From {c.linkLabel}</span> : null}
-            {(c.file || c.link) && <span>{MATERIAL[c.materialClass] ?? c.materialClass}</span>}
+            {c.materialClass ? <span>{MATERIAL[c.materialClass] ?? c.materialClass}</span> : null}
             <span>Server check</span>
           </p>
         </div>
@@ -242,7 +255,7 @@ export function StoredCheckView({ id, onPick, onRetried }: { id: number; onPick:
               </ul>
             </details>
           ) : null}
-          {!failed && (c.file || c.link) && <StoredMaterial id={id} current={c.materialClass} open={uploading && !c.link} />}
+          {!failed && (c.file || c.link) && <StoredMaterial id={id} current={c.materialClass} open={!!c.file && canPickStoredMaterial(c.phase)} />}
           <div className="ft">
             <span>{failed ? (c.failure?.code === "CHECK_TOO_LARGE" || c.failure?.code?.startsWith("LINK_") || !c.checkId ? "Nothing was charged." : "Nothing after this step ran.") : PRICE_BASIS_NOTE}</span>
           </div>

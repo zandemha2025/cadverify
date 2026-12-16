@@ -132,6 +132,13 @@ export type Plans = {
   pro: { checkout_available: boolean; monthly_checks: number; price: ProPrice | null };
 };
 
+/** A public price also promises that the displayed billing interval is available. */
+export function publicProPrice({ checkout_available, price }: Plans["pro"]): string | null {
+  if (!checkout_available || !price || price.currency.toLowerCase() !== "usd") return null;
+  if (!Number.isSafeInteger(price.unit_amount) || !["month", "year"].includes(price.interval)) return null;
+  return formatProPrice(price);
+}
+
 export const FALLBACK_PLANS: Plans = {
   free: { work_checks: 15, personal_checks: 3, catalog_parts: 50 },
   pro: { checkout_available: false, monthly_checks: 50, price: null },

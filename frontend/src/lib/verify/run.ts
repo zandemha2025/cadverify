@@ -43,7 +43,8 @@ export type { VerificationBlock, MakeabilityLattice } from "./verification";
 
 export interface VerifyInput {
   file: File;
-  materialClass: string;
+  /** Omit the choice to allow a file annotation or geometry-based inference. */
+  materialClass: string | null;
   /** Conditions the user set BEFORE this part's record was shown. Saved only
    *  when the record holds none; stored conditions always win and are never
    *  overwritten by a run. */
@@ -77,7 +78,7 @@ export interface RunVerificationOptions {
   onValidation?: (progress: VerifyProgress) => void;
   /** Read when pricing starts, after routing + DFM return: the material the
    *  user picked while the geometry check ran. Unset: `input.materialClass`. */
-  materialClass?: () => string;
+  materialClass?: () => string | null;
   /** Set: a busy server (429/503 server_busy) is waited out and asked again, for up
    *  to about three minutes per request, and each wait is reported here (null when
    *  it's over) so the page can say "ScaleCAD is busy. Checking again in 8 s…".
@@ -168,7 +169,7 @@ async function postCost(
   form.append("qty", quantities.join(","));
   form.append("cavities", "1");
   form.append("complexity", "moderate");
-  form.append("material_class", input.materialClass);
+  if (input.materialClass != null) form.append("material_class", input.materialClass);
   if (input.orientation) form.append("orientation", input.orientation);
   if (ownedProcesses.length > 0) {
     form.append("owned_processes", ownedProcesses.join(","));

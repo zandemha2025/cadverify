@@ -90,25 +90,23 @@ test("queue order and content come from real signals", () => {
   assert.equal(design.short, "Walls down to 0.5 mm, under the 1.5 mm min wall for metal deposition (DED) (24 mesh triangles)");
   assert.equal(design.act.label, "See why, on the part");
   const review = q.find((i) => i.key === "review")!;
-  assert.equal(review.title, "1 record needs review");
+  assert.equal(review.title, "1 record not reviewed");
   assert.equal(review.short, "1 approved");
   assert.equal(q.find((i) => i.key === "rates")!.short, "Default rate card (v0) · 8 of 72 cost inputs yours");
+});
+
+test("a changed supplier price reopens review without asking for another CAD check", () => {
+  const changed = rec({ approval_status: "approved", user_disposition: "supplier", supplier_basis_changed: true });
+  const review = buildQueue({ ...EMPTY, records: [changed] }).find((item) => item.key === "review")!;
+  assert.equal(review.short, "0 approved");
+  assert.match(review.meta, /supplier price/);
+  assert.doesNotMatch(review.meta, /Recheck/);
+  assert.match(recentRows([changed], new Date("2026-12-01T12:00:00Z"))[0].sub, /supplier terms changed/);
 });
 
 test("governed rates and approved records produce no nudges", () => {
   const q = buildQueue({ ...EMPTY, records: [rec({ approval_status: "approved" })], actuals: 2, rates: { using_governed: true, source: "x", provenance: "user" } });
   assert.deepEqual(q, []);
-});
-
-test("a previous approval needs review when the supplier terms or rates change", () => {
-  for (const change of [{ supplier_basis_changed: true }, { rates: { out_of_date: true } }, { is_stale: true }]) {
-    const old = rec({ approval_status: "approved", user_disposition_label: "Keep buying from our supplier", ...change });
-    const [recent] = recentRows([old]);
-    assert.match(recent.sub, /out of date$/);
-    const queue = buildQueue({ ...EMPTY, records: [old] }).find(item => item.key === "review");
-    assert.equal(queue?.short, "0 approved");
-    assert.equal(queue?.parts[0].href, recent.href);
-  }
 });
 
 test("facts list only loaded counts, with links", () => {
@@ -132,7 +130,7 @@ test("a saved choice names its own quantity and process instead of the cheapest 
     user_disposition: "supplier", approval_status: "approved", disposition_basis: { supplier: true, quantity: 100 } });
   assert.equal(recentRows([chosen])[0].sub, "Keep buying from our supplier · 100 parts · approved");
   assert.equal(recentRows([{ ...chosen, supplier_basis_changed: true }])[0].sub,
-    "Keep buying from our supplier · 100 parts · out of date");
+    "Keep buying from our supplier · 100 parts · supplier terms changed");
   assert.equal(recentRows([{ ...chosen, disposition_basis: null }])[0].sub,
     "Keep buying from our supplier · approved");
 });
@@ -293,6 +291,12 @@ test("peek figures: price, range and machine; withheld stays withheld", async ()
   const bd = { result: { estimates: [{ process: "sheet_metal", quantity: 1, unit_cost_usd: 75 }, { process: "cnc_3axis", quantity: 1, unit_cost_usd: 193.01 }], verification: { per_route: { sheet_metal: { verdict: "makeable_outsource_only", best_machine: null }, cnc_3axis: { verdict: "makeable_in_house", best_machine: "Haas VF-2" } } } } };
   const bf = peekFigs(b, vo(b, { verdict: "makeable_in_house", stale: false, gap: null }), bd);
   assert.deepEqual(bf.map((x) => `${x.k}=${x.v}|${x.s}`), ["Each, at 1=$75.00|Outside", "In-house=$193.01|3-axis milling on your Haas VF-2; outside is the pick"]);
+  Object.assign(bd.result.estimates[1], { route_complete: false });
+  assert.equal(peekFigs(b, v, bd)[1].v, "Not priced");
+  Object.assign(d.result.estimates[0], { spec_excluded: true });
+  const blocked = peekFigs(row, v, d);
+  assert.equal(blocked[0].v, "Withheld");
+  assert.equal(blocked.some((fig) => fig.k === "Range"), false);
 });
 
 test("ce-19: the list's price is at the part page's quantity, and says when that's the yearly one", () => {
@@ -323,4 +327,42 @@ test("ce-10: a tile whose price predates the org's published rates says so", asy
   assert.equal(ratesNote({ unit_cost: uc, rates: { priced: 0, current: 1, out_of_date: true, text: "" } } as never), "priced at rates v0; yours are v1");
   assert.equal(ratesNote({ unit_cost: uc, rates: { priced: 1, current: 1, out_of_date: false, text: "" } } as never), null);
   assert.equal(ratesNote({ unit_cost: { ...uc, usd: null }, rates: { priced: 0, current: 1, out_of_date: true, text: "" } } as never), null);
+});
+
+test("Home distinguishes calibration eligibility from logging any job", () => {
+  const empty = { ...EMPTY, records: [rec()], actuals: 0 };
+  const prompt = buildQueue(empty).find(item => item.key === "actuals")!;
+  assert.equal(prompt.title, "No costs eligible for calibration");
+  assert.doesNotMatch(prompt.meta, /invoice|quote/i);
+  const org = { ...empty, actuals: 1 };
+  const step = setupSteps(org, {})[3];
+  assert.equal(step.meta, "1 eligible cost");
+  assert.equal(step.state, "started");
+  assert.equal(step.pct, 12.5);
+  assert.equal(setupSteps({ ...org, actuals: 8 }, {})[3].state, "done");
+  assert.equal(setupSteps({ ...org, actuals: 23 }, {})[3].pct, 100);
+  assert(homeFacts(org, null).some(f => f.t === "eligible cost" && f.n === "1"));
+});
+
+test("a held approval is history in both Recent and Review", () => {
+  const held = rec({ approval_status: "approved", user_disposition_label: "Make", stale_reason: "unverified_calibration", is_stale: true });
+  const stale = rec({ approval_status: "approved", id: "R2", mesh_hash: "y".repeat(64), is_stale: true });
+  const rows = recentRows([held, stale]);
+  assert.equal(rows[0].sub, "Price quarantined · recheck required");
+  assert.equal(rows[0].href, "/app/parts/records/R1");
+  assert.match(rows[1].sub, /out of date/);
+  const review = buildQueue({ ...EMPTY, records: [held, stale] }).find(i => i.key === "review");
+  assert.equal(review?.short, "0 approved");
+  assert.match(review?.title ?? "", /2 records need attention/);
+});
+
+test("a previous approval needs review when rates or the estimate change", () => {
+  for (const change of [{ rates: { out_of_date: true } }, { is_stale: true }]) {
+    const old = rec({ approval_status: "approved", user_disposition_label: "Keep buying from our supplier", ...change });
+    const [recent] = recentRows([old]);
+    assert.match(recent.sub, /out of date$/);
+    const queue = buildQueue({ ...EMPTY, records: [old] }).find(item => item.key === "review");
+    assert.equal(queue?.short, "0 approved");
+    assert.equal(queue?.parts[0].href, recent.href);
+  }
 });

@@ -48,7 +48,7 @@ _Row = TypeVar("_Row", Analysis, CostDecision, RfqPackage)
 Status = Literal["active", "expired", "off"]
 
 
-class ShareOptions(BaseModel):
+class ShareOptions(BaseModel, extra="forbid"):
     """Body of ``POST .../share``. Omitted body or field: 7 days, no cost, no CAD.
 
     ``expires_on`` (a date, the link works through that day, UTC) wins over
@@ -95,6 +95,22 @@ class ShareOptions(BaseModel):
         note = (self.note or "").strip() or None
         return {"include_cost": bool(self.include_cost), "include_cad": bool(self.include_cad),
                 "note": note, "quantity": self.quantity}
+
+
+async def check_public_scope(session: AsyncSession, row: Analysis | CostDecision, *, creating=False) -> None:
+    from src.services.cost_decision_service import is_quarantined
+    from src.services.release_programs import public_programs, rules_for
+    from src.services.tenant_controls import external_blocked
+    from src.services.usage_access import is_controlled
+
+    if isinstance(row, CostDecision) and is_quarantined(row):
+        raise HTTPException(409 if creating else 410, "This estimate is no longer available.")
+    programs = await rules_for(session, row.org_id)
+    if (await external_blocked(session, row.org_id) or await is_controlled(session, row.org_id, row.mesh_hash)
+            or (programs and not await public_programs(session, row.org_id, {row.mesh_hash}, programs))):
+        if creating:
+            raise HTTPException(409, "Use a named supplier invitation for controlled parts.")
+        raise HTTPException(404, "Shared record not found")
 
 
 def now_utc() -> datetime:
@@ -148,12 +164,8 @@ def _share_shows(row: ShareRow) -> Optional[dict]:
     return {k: options[k] for k in ("include_cost", "include_cad", "note", "quantity") if k in options}
 
 
-def fields(row: ShareRow) -> dict[str, Any]:
-    """The link fields every record serialization carries.
-
-    ``is_public`` means "the link works right now" (an ended link is not
-    public any more even though its row still says so).
-    """
+def state_fields(row: ShareRow) -> dict[str, Any]:
+    """Private link status and dates, without the supplier's note or request."""
     st = status(row)
     return {
         "is_public": st == "active",
@@ -164,10 +176,15 @@ def fields(row: ShareRow) -> dict[str, Any]:
         "share_ended_at": _iso(ended_at(row)),
         # Made before links had an end date; it was given one at the release.
         "share_end_date_added": bool(row.share_short_id) and row.share_created_at is None,
-        # What the link shows (a record's or a package's link); None for a check's.
-        **({"share_shows": _share_shows(row) if row.share_short_id else None}
-           if hasattr(row, "share_options") else {}),
     }
+
+
+def fields(row: ShareRow) -> dict[str, Any]:
+    """Record reads also include the options a buyer selected for a link."""
+    result = state_fields(row)
+    if hasattr(row, "share_options"):
+        result["share_shows"] = _share_shows(row) if row.share_short_id else None
+    return result
 
 
 def open_link(row: ShareRow, user_id: int, days: Optional[int], short_id: str, *,

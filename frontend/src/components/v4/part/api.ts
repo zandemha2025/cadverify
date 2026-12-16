@@ -6,6 +6,7 @@
  */
 import { workspaceFetch } from "../../../lib/workspace-binding.ts";
 import { API_BASE } from "@/lib/api-base";
+import { rememberGovernance } from "../records/api";
 import { readPartPrice } from "./checked-record";
 import { isKeptJob } from "./kept-job-model";
 import { waitForKeptJob } from "./kept-job";
@@ -16,7 +17,9 @@ import {
   fetchCostDecisions,
   type CatalogRowApi,
   type CostDecisionDetail,
+  type CostDecisionGovernance,
   type CostDecisionSummary,
+  type CostDispositionResult,
   type CostReport,
   type ValidationResult,
 } from "@/lib/api";
@@ -26,8 +29,9 @@ import { fetchPartContext, type PartContext } from "@/lib/verify/part-context-re
 import { partCheckHeaders } from "@/lib/verify/check-id";
 import { KNOWN_ENGINE_PROCESSES } from "@/lib/verify/run";
 import { busySignal, type BusySignal } from "@/lib/verify/busy";
-import { assemblyAnalysis, assemblyGlb, paidGate, type AssemblyAnalysisOut, type AssemblyGlbOut, type AssemblyWaitOptions } from "./assembly-calls";
+import { assemblyAnalysis, assemblyGlb, assemblyQuery, paidGate, type AssemblyAnalysisOut, type AssemblyGlbOut, type AssemblyPricing, type AssemblyWaitOptions } from "./assembly-calls";
 import type { AssemblyModel } from "@/lib/verify/assembly";
+import { dispositionRequest, type DispositionInput } from "../../../lib/decision-review.ts";
 import { loadStoredPreview, type MeshResult } from "./mesh-cache";
 import { plainError } from "./plain-errors";
 import { beginLocalWork } from "./store-activity";
@@ -43,7 +47,7 @@ export interface SavedPart {
   validation: ValidationResult | null;
   analysisId: string | null;
   context: PartContext | null;
-  contextError?: string | null;
+  contextError: string | null;
   machines: OwnedMachine[];
 }
 
@@ -54,10 +58,10 @@ export interface SavedPart {
  * not the newest by date (buyer-04): the page shows what the re-check answered.
  */
 export async function loadSavedPart(key: string, recordId: string | null = null): Promise<SavedPart> {
-  const [page, catalog, { context, error: contextError }, machines] = await Promise.all([
+  const [page, catalog, details, machines] = await Promise.all([
     fetchCostDecisions({ meshHash: key, limit: 50 }),
     fetchCatalog({ partKey: key, pageSize: 1 }).then((p) => p.rows.find((r) => r.part_key === key) ?? null).catch(() => null),
-    fetchPartContext(key).catch(() => ({ context: null, error: "Part details unavailable." })),
+    fetchPartContext(key).catch(() => ({ context: null, error: "Couldn't read the saved details." })),
     listMachines().then((p) => p.machines).catch(() => [] as OwnedMachine[]),
   ]);
   const decisions = page.cost_decisions ?? [];
@@ -67,11 +71,28 @@ export async function loadSavedPart(key: string, recordId: string | null = null)
   const analysis = (): Promise<ValidationResult | null> =>
     analysisId ? fetchAnalysis(analysisId).then((a) => a.result_json).catch(() => null) : Promise.resolve(null);
   const [{ latest, latestError }, validation] = await Promise.all([record, analysis()]);
-  return { decisions, hasMore: !!page.has_more, latest, latestError, catalog, validation, analysisId, context, contextError, machines };
+  return { decisions, hasMore: !!page.has_more, latest, latestError, catalog, validation, analysisId, context: details.context, contextError: details.error, machines };
 }
 
 export async function reloadDecision(id: string): Promise<CostDecisionDetail> {
   return fetchCostDecision(id);
+}
+
+export async function putDisposition(
+  id: string,
+  body: DispositionInput,
+  reviewed: CostDecisionGovernance | null,
+): Promise<CostDispositionResult> {
+  const payload = dispositionRequest(reviewed, body);
+  const res = await workspaceFetch(`${API_BASE}/cost-decisions/${encodeURIComponent(id)}/disposition`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(apiProblemDetail(data) ?? apiRecoveryMessage({ status: res.status, payload: data, resource: "decision" }));
+  rememberGovernance(id, data);
+  return data as CostDispositionResult;
 }
 
 /* ── re-check from the kept source ──────────────────────────────────────── */
@@ -104,6 +125,7 @@ function errorCode(body: unknown): string | null {
 export async function recheckStored(
   key: string,
   opts: {
+    /** undefined reuses saved input, null re-evaluates the file without a declaration. */
     materialClass?: string | null;
     qty?: number[];
     owned?: string[];
@@ -119,7 +141,7 @@ export async function recheckStored(
   },
 ): Promise<StoredRecheck> {
   const q = new URLSearchParams();
-  if (opts.materialClass) q.set("material_class", opts.materialClass);
+  if (opts.materialClass !== undefined) q.set("material_class", opts.materialClass ?? "auto");
   if (opts.qty?.length) q.set("qty", opts.qty.join(","));
   const owned = (opts.owned ?? []).filter((p) => KNOWN_ENGINE_PROCESSES.has(p));
   if (owned.length) q.set("owned_processes", owned.join(","));
@@ -218,11 +240,11 @@ export type AssemblyProbeV4 =
   /** `busy`: the server had no room (429/503 server_busy); ask again, it says nothing about the file. */
   | { kind: "refused"; title: string; detail: string; retry: boolean; status: number | null; busy?: BusySignal | null };
 
-async function post(file: File, format: "json" | "glb" | "analysis"): Promise<Response | null> {
+async function post(file: File, format: "json" | "glb" | "analysis", pricing?: AssemblyPricing): Promise<Response | null> {
   const form = new FormData();
   form.append("file", file);
   try {
-    return await workspaceFetch(`${API_BASE}/validate/assembly?format=${format}`, { method: "POST", headers: partCheckHeaders(file), body: form });
+    return await workspaceFetch(`${API_BASE}/validate/assembly?${assemblyQuery(format, pricing)}`, { method: "POST", headers: partCheckHeaders(file), body: form });
   } catch {
     return null;
   }
@@ -259,8 +281,8 @@ export function fetchAssemblyGlbV4(file: File, opts: AssemblyWaitOptions = {}): 
 }
 
 /** The assembly's per-part analysis, waiting out a busy server (assembly-calls.ts). */
-export function fetchAssemblyAnalysisV4(file: File, opts: AssemblyWaitOptions = {}): Promise<AssemblyAnalysisOut> {
-  return assemblyAnalysis((format) => post(file, format), opts);
+export function fetchAssemblyAnalysisV4(file: File, opts: AssemblyWaitOptions = {}, pricing?: AssemblyPricing): Promise<AssemblyAnalysisOut> {
+  return assemblyAnalysis((format) => post(file, format, pricing), opts, pricing);
 }
 
 /* ── revisions: a fixed file uploaded from a problem card ───────────────── */

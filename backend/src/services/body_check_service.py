@@ -65,7 +65,7 @@ def _stock_material(body: part_types.Body, material_class: str, rates) -> Option
     if kind not in part_types.STOCK_KINDS or body.volume <= 0:
         return None
     mat = None
-    if kind in ("plate", "sheet"):
+    if kind in ("plate", "sheet") and material_class != "polymer":
         try:
             mat = select_sheet_material(material_class, rates)
         except Exception:
@@ -113,9 +113,9 @@ def _check_design(body: part_types.Body, copies: int, *, stem: str, quantities: 
         "copies": copies,
         "name": body.name or f"Body {body.index}",
         "stock": body.stock,
-        "stock_material": _stock_material(body, material_class, rates),
     }
     if not body.closed or body.mesh is None:
+        row["stock_material"] = _stock_material(body, material_class, rates)
         row.update(status="open", reason="This body isn't a closed solid on its own, so nothing is priced from it.")
         return row
     started = time.monotonic()
@@ -133,13 +133,15 @@ def _check_design(body: part_types.Body, copies: int, *, stem: str, quantities: 
         min_charge_mode="order_once",
     )
     rd = priced_result(report_to_dict(estimate_decision(result, m, ctx.features, options)))
+    resolved_material = rd.get("material_class") or material_class
     dec = rd.get("decision") or {}
     routing = rd.get("routing") or {}
     prefer = [p for p in (dec.get("make_now_process"), routing.get("recommended_process")) if p]
     row.update(
         status="ok" if rd.get("status") == "OK" else "geometry_invalid",
         verdict=result.overall_verdict,
-        dfm=_dfm_summary(result, material_class, prefer=prefer),
+        stock_material=_stock_material(body, resolved_material, rates),
+        dfm=_dfm_summary(result, resolved_material, prefer=prefer),
         processes={"can_make": len(can), "of": len(scores),
                    "verdicts": [{"process": s.process.value, "verdict": s.verdict, "score": round(float(s.score), 1)}
                                 for s in scores]},
@@ -318,7 +320,7 @@ def check_bodies_sync(
             continue
         try:
             row = _check_design(members[0], len(members), stem=stem, quantities=quantities,
-                                material_class=mclass, material_class_is_user=basis != "default",
+                                material_class=mclass, material_class_is_user=basis == "request",
                                 region=region, owned_processes=owned_processes, rates=rates,
                                 weldment=weldment)
         except Exception as exc:

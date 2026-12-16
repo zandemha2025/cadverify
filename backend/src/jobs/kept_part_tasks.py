@@ -26,7 +26,17 @@ from sqlalchemy import select
 
 from src.db.engine import get_session_factory
 from src.db.models import Job
-from src.jobs.stored_check_tasks import _BIG_MAX_TRIANGLES, _Failed, _give_memory_back, _now, _Progress
+from src.jobs.stored_check_tasks import (
+    _BIG_MAX_TRIANGLES,
+    _check_authority,
+    _check_memory,
+    _claimable,
+    _Failed,
+    _give_memory_back,
+    _now,
+    _Progress,
+    _start_attempt,
+)
 
 logger = logging.getLogger("cadverify.kept_part_tasks")
 
@@ -34,10 +44,9 @@ logger = logging.getLogger("cadverify.kept_part_tasks")
 async def _claim(job_ulid: str) -> Optional[dict[str, Any]]:
     async with get_session_factory()() as session:
         job = (await session.execute(select(Job).where(Job.ulid == job_ulid).with_for_update())).scalars().first()
-        if job is None or job.status in ("done", "failed"):
+        if job is None or not _claimable(job):
             return None
-        job.status = "running"
-        job.started_at = job.started_at or _now()
+        _start_attempt(job)
         await session.commit()
         return {"params": dict(job.params_json or {}), "user_id": job.user_id, "org_id": job.org_id}
 
@@ -108,6 +117,8 @@ async def run_kept_part(ctx: dict, job_ulid: str) -> dict:
     progress.start()
     result: dict[str, Any] = {"action": action, "mesh_hash": digest}
     try:
+        async with get_session_factory()() as session:
+            await _check_authority(session, user)
         # -- sizing ------------------------------------------------------
         await progress.stage("sizing")
         info = await kept.kept_source_info(org_id, digest)
@@ -116,11 +127,8 @@ async def run_kept_part(ctx: dict, job_ulid: str) -> dict:
                           f"{'re-priced' if action == kept.RECHECK else 'repaired'} from here. Nothing was charged.")
         name = str(params.get("filename") or f"part{info.suffix}")
         need, basis = kept.memory_need(info)
-        budget = svc.check_memory_budget_bytes()
-        result.update(part_filename=name, part_bytes=info.size,
-                      memory={"need_bytes": need, "budget_bytes": budget, "basis": basis})
-        if need > budget:
-            raise _Failed("CHECK_TOO_LARGE", svc.too_heavy_message(need, basis, budget))
+        result.update(part_filename=name, part_bytes=info.size)
+        _check_memory(result, need, basis)
 
         budget_sec = svc.time_budget_sec(info.size, name)
         stage = "pricing" if action == kept.RECHECK else "repairing"
@@ -128,10 +136,11 @@ async def run_kept_part(ctx: dict, job_ulid: str) -> dict:
         # parts already being checked (its time limit starts once it has room);
         # past the wait its job allows, it goes back to the queue.
         wait = compute_budget.job_wait_seconds(started, 2 * budget_sec, svc.STORED_CHECK_JOB_TIMEOUT_SECONDS)
-        async with compute_budget.hold(need, wait=wait, label=f"kept part {action}"):
+        async with compute_budget.hold(need, wait=wait, label=f"kept part {action}", tenant=org_id):
             await progress.stage(stage, part_filename=name, part_bytes=info.size, memory=result["memory"])
             with larger_limits(budget_sec=budget_sec, max_triangles=_BIG_MAX_TRIANGLES, max_bytes=uploads.part_max_size_bytes()):
                 async with get_session_factory()() as session:
+                    await _check_authority(session, user)
                     try:
                         if action == kept.RECHECK:
                             from src.api.part_recheck import recheck_kept
@@ -153,6 +162,7 @@ async def run_kept_part(ctx: dict, job_ulid: str) -> dict:
                             raise _Failed("JOB_UNKNOWN", "This job asked for something the worker doesn't do. Nothing was charged.")
                     except HTTPException as exc:
                         raise _http_failure(exc, str(action)) from exc
+                    await _check_authority(session, user)
                     await session.commit()
         summary, open_hash = _summary(str(action), report)
         result.update(result=jsonable_encoder(report), summary=summary, open_hash=open_hash or digest)

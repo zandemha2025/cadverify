@@ -21,6 +21,8 @@ ARG NEXT_PUBLIC_SENTRY_DSN=""
 ENV NEXT_PUBLIC_SENTRY_DSN=$NEXT_PUBLIC_SENTRY_DSN
 ARG NEXT_PUBLIC_SENTRY_RELEASE="dev"
 ENV NEXT_PUBLIC_SENTRY_RELEASE=$NEXT_PUBLIC_SENTRY_RELEASE
+# Next embeds the source revision in the web response headers during build.
+ARG NEXT_PUBLIC_BUILD_SHA
 # The v4 product screens (/app) are a build-time switch too; empty keeps them off.
 ARG NEXT_PUBLIC_UI_V4=""
 ENV NEXT_PUBLIC_UI_V4=$NEXT_PUBLIC_UI_V4

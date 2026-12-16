@@ -30,6 +30,7 @@ import logging
 import os
 import threading
 from typing import Any, Optional
+from src.services.tenant_processors import destination_allowed
 
 _TRUTHY = {"1", "true", "yes", "on"}
 
@@ -55,6 +56,8 @@ def tracing_enabled() -> bool:
     decision is explicit and testable; the runtime hot path uses the cached
     ``_ENABLED`` bool instead (set once by :func:`setup_tracing`).
     """
+    if not destination_allowed("tracing"):
+        return False
     if os.getenv("OTEL_TRACING_ENABLED", "").strip().lower() in _TRUTHY:
         return True
     return bool(os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip())

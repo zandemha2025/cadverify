@@ -38,7 +38,7 @@ export interface PartData {
   costError: string | null;
   machines: OwnedMachine[];
   context: PartContext | null;
-  contextError?: string | null;
+  contextError: string | null;
   /** The conditions the shown prices were computed under. */
   runEnvironment: ServiceEnvironment | null;
   decisionId: string | null;
@@ -63,7 +63,7 @@ export interface ShopUpdate {
 }
 
 export interface RecheckOptions {
-  materialClass?: string;
+  materialClass?: string | null;
   orientation?: string | null;
   qty?: number;
   shop?: ShopUpdate;

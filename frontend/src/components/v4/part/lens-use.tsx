@@ -17,10 +17,12 @@ import {
   type ServiceConditionsDraft,
 } from "@/lib/verify/service-conditions";
 import { envStrikes, readVerification } from "@/lib/verify/verification";
+import { materialFromSelect } from "@/lib/cost-options";
 import { R } from "../routes";
 import { ConfirmButton, cx } from "../ui";
 import { usePart } from "./ctx";
 import { MATERIAL_CLASS_LABEL, cheapestAt, money, priceAt, qtyWord } from "./model";
+import { materialSource, recheckMaterial } from "./material-choice";
 import { RunNotice, SheetTop, type FigItem } from "./sheet-bits";
 import { SpecsSection } from "./specs-section";
 import { normalizeSpecs, specLines } from "./specs";
@@ -29,12 +31,15 @@ import { reconcileSavedDraft } from "./requirements-draft";
 import { PressureScreen } from "./pressure-screen";
 
 const CLASSES: [string, string][] = [
+  ["auto", "Automatic"],
   ["polymer", "Plastic"],
   ["stainless", "Stainless steel"],
   ["aluminum", "Aluminum"],
   ["steel", "Steel"],
   ["titanium", "Titanium"],
 ];
+
+const SOURCE_LABEL = { CAD: "From CAD", INFERRED: "Inferred", DEFAULT: "Default", USER: "Yours" };
 
 function sameDraft(a: ServiceConditionsDraft, b: ServiceConditionsDraft): boolean {
   return (Object.keys(a) as (keyof ServiceConditionsDraft)[]).every((k) => String(a[k]).trim() === String(b[k]).trim());
@@ -108,9 +113,15 @@ export function UseSheet() {
   const clearing = dirty && !hasServiceConditions(parsed.env) && hasServiceConditions(stored);
   const verification = readVerification(p.data.cost);
   const strikes = envStrikes(verification);
-  const cls = p.data.cost?.material_class ?? p.session?.materialClass ?? "polymer";
-  const curMat = pendMat ?? cls;
-  React.useEffect(() => setPendMat((pending) => pending === cls ? null : pending), [cls]);
+  const selected = recheckMaterial(undefined, p.session, p.data.cost) ?? "auto";
+  const priced = p.data.cost?.material_class;
+  const source = materialSource(p.data.cost);
+  const label = priced ? MATERIAL_CLASS_LABEL[priced] ?? priced : MATERIAL_CLASS_LABEL[selected] ?? "Automatic";
+  const badge = source ? SOURCE_LABEL[source] : priced ? "Source unknown" : "Not priced";
+  const curMat = pendMat ?? selected;
+  const hintMaterial = pendMat ? materialFromSelect(pendMat) : priced ?? materialFromSelect(selected);
+  React.useEffect(() => setPendMat(null), [key, selected, priced]);
+  const choose = (value: string) => setPendMat(value === selected ? null : value);
 
   const save = async () => {
     if (!key || parsed.errors.length || !dirty) return;
@@ -134,9 +145,9 @@ export function UseSheet() {
   // The saved specs in a figure, so a phone shows them without scrolling (buyer-15).
   const specsSaved = specLines(normalizeSpecs(p.data.context?.part_specs ?? null));
   if (specsSaved.length) figs.push({ k: "Specs", v: specsSaved[0], s: specsSaved.slice(1).join(" · ") || "saved with this part" });
-  if (!hasServiceConditions(stored)) figs.push({ k: "Material class", v: MATERIAL_CLASS_LABEL[cls] ?? cls, s: cls === "polymer" ? "default" : "this check" });
+  if (!hasServiceConditions(stored)) figs.push({ k: "Material class", v: label, s: badge });
   else {
-    figs.push({ k: "Costed in", v: MATERIAL_CLASS_LABEL[cls] ?? cls, s: c ? `${c.name.toLowerCase()} priced` : "nothing priced" });
+    figs.push({ k: "Costed in", v: label, s: c ? `${c.name.toLowerCase()} priced` : "nothing priced" });
     if (strikes.length) figs.push({ k: "Ruled out", v: [...new Set(strikes.map((s) => s.material))].slice(0, 3).join(", "), s: `${strikes.length} by the conditions`, tone: "bad" });
     if (c) figs.push({ k: `From, at ${qtyWord(p.q)}`, v: money(priceAt(c, p.q)), s: c.name.toLowerCase() });
   }
@@ -145,8 +156,7 @@ export function UseSheet() {
     if (!d) return;
     e.preventDefault();
     const j = (i + d + CLASSES.length) % CLASSES.length;
-    const k = CLASSES[j][0];
-    setPendMat(k === cls ? null : k);
+    choose(CLASSES[j][0]);
     requestAnimationFrame(() => radios.current?.querySelectorAll<HTMLButtonElement>("[role=radio]")[j]?.focus());
   };
   return (
@@ -157,14 +167,15 @@ export function UseSheet() {
           <div className="swap" style={{ display: p.interrupted ? "none" : undefined }}>
             <div className="gh">
               <span>
-                Material class <span className={cx("src", cls === "polymer" ? "s-typ" : "s-yours")} style={{ marginLeft: 6 }}>{cls === "polymer" ? "Default" : "Yours"}</span>
+                Material class <span className={cx("src", source === "USER" ? "s-yours" : source === "CAD" ? "s-file" : "s-typ")} style={{ marginLeft: 6 }}>{badge}</span>
               </span>
               <span>each at {qtyWord(p.q)}</span>
             </div>
             <div role="radiogroup" aria-label="Material class" ref={radios}>
               {CLASSES.map(([k, name], i) => {
                 const on = curMat === k;
-                const checked = k === cls;
+                const checked = k === selected;
+                const hint = k === "auto" ? "Use the file or estimate the material" : k === priced ? "Confirm this material" : "Choose for the next check";
                 return (
                   <button
                     key={k}
@@ -173,13 +184,13 @@ export function UseSheet() {
                     className={cx("mrow", on && "on")}
                     aria-checked={on}
                     tabIndex={on ? 0 : -1}
-                    onClick={() => setPendMat(k === cls ? null : k)}
+                    onClick={() => choose(k)}
                     onKeyDown={(e) => roving(e, i)}
                   >
                     <span className="sw" aria-hidden="true" style={checked ? undefined : { filter: "grayscale(1)", opacity: 0.6 }} />
                     <span>
                       <b>{name}</b>
-                      <small>{checked ? (c ? `This check · ${c.name.toLowerCase()} cheapest` : "This check · nothing priced") : "Not checked for this part yet"}</small>
+                      <small>{checked ? (c ? `${k === "auto" ? label : "This check"} · ${c.name.toLowerCase()} cheapest` : "This check · nothing priced") : hint}</small>
                     </span>
                     <span className="c num">{checked ? (c ? `from ${money(priceAt(c, p.q))}` : "—") : roCheck ? "—" : "Re-check"}</span>
                   </button>
@@ -190,8 +201,8 @@ export function UseSheet() {
               <ReadOnlyLine line={roCheck} style={{ margin: "8px 12px 0" }} />
             ) : pendMat ? (
               <div style={{ display: "flex", gap: 8, padding: "8px 12px 0", alignItems: "center", flexWrap: "wrap" }}>
-                <button className="btn ink sm" type="button" disabled={!p.canRecheck} onClick={() => p.recheck({ materialClass: pendMat })}>
-                  Re-check in {(MATERIAL_CLASS_LABEL[pendMat] ?? pendMat).toLowerCase()}
+                <button className="btn ink sm" type="button" disabled={!p.canRecheck} onClick={() => p.recheck({ materialClass: materialFromSelect(pendMat) })}>
+                  {pendMat === "auto" ? "Re-check automatically" : `Re-check in ${(MATERIAL_CLASS_LABEL[pendMat] ?? pendMat).toLowerCase()}`}
                 </button>
                 <span style={{ color: "var(--ink3)", fontSize: 12.5 }}>{p.canRecheck ? "Methods, prices and machines update together · same file, no extra check" : "Drop the file on the part to re-check it in another material."}</span>
               </div>
@@ -266,7 +277,7 @@ export function UseSheet() {
               </p>
             ) : null}
             <PressureScreen key={key} partKey={key} stl={/\.?stl$/i.test(p.data.fileType) || /\.stl$/i.test(p.data.fileName)} blocked={roCheck} />
-            <SpecsSection materialClass={curMat} />
+            <SpecsSection materialClass={hintMaterial ?? ""} />
             {strikes.length ? (
               <>
                 <div className="gh">

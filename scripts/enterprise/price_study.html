@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-SCRIPT_HASH'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Price practice · Simulation only · ScaleCAD</title>
+<style>
+:root { color-scheme: light; --ink: #172626; --muted: #4a5e61; --line: #d6dedc; --accent: #07564f; }
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: #f4f6f5; color: var(--ink); font: 1rem/1.5 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+header { background: #172b2c; color: white; position: sticky; top: 0; z-index: 1; }
+html { scroll-padding-block-start: 6rem; }
+header div, main { max-width: 71rem; margin: auto; padding-inline: clamp(1rem, 4vw, 2.5rem); }
+header div, .pair { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1rem; }
+header div { min-height: 3.75rem; padding-block: .6rem; }
+header strong { color: #ffdaaa; }
+main { padding-block: 1.6rem 3rem; }
+h1, h2, p, dl { margin: 0; }
+h1 { font-size: clamp(1.7rem, 3.5vw, 2.35rem); line-height: 1.15; letter-spacing: -.03em; }
+h2 { font-size: 1.25rem; letter-spacing: -.015em; line-height: 1.3; }
+p, small, dt { color: var(--muted); }
+p { margin-top: .45rem; }
+small, dt { font-size: .9rem; }
+.card { background: white; border: 1px solid var(--line); border-radius: .85rem; padding: clamp(1rem, 2.4vw, 1.5rem); margin-top: 1.2rem; }
+button, select { min-height: 2.8rem; font: inherit; cursor: pointer; border-radius: .5rem;
+  border: 1px solid #79908d; background: white; color: var(--ink); padding: .55rem .8rem; }
+button:hover, select:hover { background: #f1f7f5; border-color: var(--accent); }
+:focus-visible { outline: 3px solid #225ec9; outline-offset: 3px; }
+label { display: grid; gap: .32rem; font-weight: 600; }
+select { width: 100%; font-weight: 500; }
+.controls { display: flex; align-items: end; flex-wrap: wrap; gap: 1rem; }
+.controls label { flex: 1 1 14rem; }
+.controls .filter { display: flex; align-items: center; min-height: 2.8rem; cursor: pointer; flex-grow: 0; }
+input { accent-color: var(--accent); width: 1.2rem; height: 1.2rem; }
+.metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(10rem,100%),1fr)); gap: 1rem;
+  margin-block: 1.25rem .75rem; padding-block: 1rem; border-block: 1px solid var(--line); }
+dd { margin: .25rem 0 0; font-size: 1.5rem; line-height: 1.2; font-weight: 700; }
+#original { color: var(--accent); font-weight: 600; }
+#warning { background: #fff2de; color: #72320a; padding: .75rem 1rem; }
+#parts { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(13rem,100%),1fr)); gap: .75rem; margin-top: 1.25rem; }
+#parts button { padding: 1rem; display: grid; text-align: start; gap: .2rem; }
+#parts button[aria-pressed="true"] { background: #e1f1ec; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+#parts strong { font-size: 1.1rem; }
+#parts span { font-size: .94rem; }
+.spec { background: #f4f6f5; display: flex; gap: 1rem 2rem; flex-wrap: wrap; padding: 1rem; border-radius: .5rem; margin-top: 1rem; }
+.spec dd { font-size: 1.05rem; }
+#explanation { color: var(--ink); margin-block: .8rem 1.25rem; }
+.offer { display: grid; grid-template-columns: minmax(0,1.35fr) minmax(0,.82fr) minmax(0,1.6fr); gap: .65rem 1rem;
+  padding: 1.05rem 0; border-top: 1px solid var(--line); }
+.offer dl { display: contents; }
+.offer dd { font-size: 1rem; font-weight: 600; }
+.offer p { margin: 0; }
+.offer details { grid-column: 1/-1; }
+.offer details p { margin-block: .55rem .25rem; }
+.offer strong { color: #854117; }
+.offer .usable { color: var(--accent); }
+#offers { margin-top: 1rem; }
+summary { cursor: pointer; font-weight: 600; color: var(--accent); min-height: 2rem; padding-block: .3rem; }
+li + li { margin-top: .5rem; }
+footer { color: var(--muted); margin-top: 1rem; font-size: .92rem; }
+[hidden] { display: none; }
+@media(max-width: 45rem) {
+  .offer { grid-template-columns: 1fr; }
+  .controls label { flex-basis: 100%; }
+  .metrics { grid-template-columns: repeat(2,1fr); }
+  dd { font-size: 1.2rem; }
+  #parts { grid-template-columns: repeat(2,1fr); }
+  #parts button { padding: .8rem; }
+}
+@media(max-width: 22rem) { #parts { grid-template-columns: 1fr; } }
+@media(max-width: 19rem) { .metrics { grid-template-columns: 1fr; } }
+@media(max-height: 25rem) { header { position: static; } }
+html[dir="rtl"] :is(h1,h2,p,li,dd,dt,summary,select,option,small,button,footer) {
+  direction: ltr; text-align: right; unicode-bidi: isolate;
+}
+html[dir="rtl"] #parts button { text-align: right; }
+</style>
+</head>
+<body>
+<header><div><b>ScaleCAD · Price practice</b><strong>Simulation only</strong></div></header>
+<main>
+<h1>Which bids count?</h1>
+<p>Every part, bid and price here is fictional. Nothing is uploaded, calibrated or approved.</p>
+<noscript>This exercise needs JavaScript to show the local scenarios.</noscript>
+<p id="warning" role="alert" hidden></p>
+<section class="card" aria-label="Change the sleeve scenario">
+<div class="controls">
+<label>Sleeve prediction<select id="prediction">
+<option value="frozen">$11 · Original</option><option value="low">$8 · Lower</option>
+<option value="high">$14 · Higher</option><option value="skip">Declined</option>
+</select></label>
+<label>Sleeve bids A and B<select id="available">
+<option value="both">Both A and B</option><option value="each">Only A · each</option>
+<option value="lot">Only B · lot</option><option value="neither">Neither A nor B</option>
+</select></label>
+<button id="reset" type="button">Reset exercise</button>
+</div>
+<dl class="metrics" aria-live="polite" aria-atomic="true">
+<div><dt>Parts scored</dt><dd id="coverage"></dd></div>
+<div><dt>Mean absolute % error</dt><dd id="average"></dd></div>
+<div><dt>Median signed error</dt><dd id="bias"></dd></div>
+<div><dt>90th percentile</dt><dd id="tail"></dd></div>
+<div><dt>Inside range</dt><dd id="inside"></dd></div>
+</dl>
+<p id="original"></p>
+<p>Try removing a sleeve bid. The comparison uses each part’s median recurring USD price per unit.</p>
+</section>
+<div id="parts" role="group" aria-label="Inspect a part"></div>
+<section class="card" aria-labelledby="part">
+<div class="pair"><h2 id="part"></h2><strong>Fictional bids</strong></div>
+<dl class="spec">
+<div><dt>Prediction</dt><dd id="forecast"></dd></div>
+<div><dt>Prediction range</dt><dd id="interval"></dd></div>
+<div><dt>Median per unit</dt><dd id="target"></dd></div>
+<div><dt>Signed error</dt><dd id="error"></dd></div>
+</dl>
+<p id="explanation"></p>
+<div class="controls">
+<label>Show bid amounts<select id="basis">
+<option value="unit">Recurring per unit</option><option value="lot">Recurring per lot</option>
+<option value="all">All-in per unit</option>
+</select></label>
+<label class="filter"><input id="filter" type="checkbox">Only excluded bids</label>
+</div>
+<p id="basisNote">Changing the view keeps the score on recurring unit prices. A missing charge leaves the all-in amount unknown.</p>
+<div id="offers"></div>
+</section>
+<details class="card">
+<summary>How are the errors calculated?</summary>
+<p>Each scored part counts once. Signed error divides prediction minus median by the median. Positive means the prediction was higher. Mean absolute percentage error averages the size of those errors, ignoring the sign.</p>
+<p>Sort absolute errors from smallest to largest. The 90th percentile uses the rank given by 0.9 times the number scored, rounded up. With two or three scores it is the largest error. Inside range counts medians between both prediction limits, including the endpoints.</p>
+<p>Missing replies and declined predictions leave a gap, even when excluding a part improves the average. The four planned parts stay in the denominator. The changed predictions are what-if examples after seeing bids.</p>
+</details>
+<details class="card">
+<summary>What if one bid group were missing everywhere?</summary>
+<p>Each letter stands for one fictional group across parts. The comparison drops that group and recomputes the median and error on every remaining part.</p>
+<ul dir="ltr" id="omissions"></ul>
+</details>
+<footer>Simulation only. These numbers say nothing about real supplier prices or model accuracy. Bookmark this local page to revisit the selected scenario. Keep the file in the same place.</footer>
+</main>
+<template id="offer">
+<article class="offer">
+<dl>
+<div><dt class="group"></dt><dd class="source"></dd></div>
+<div><dt class="basis"></dt><dd class="amount"></dd></div>
+</dl>
+<div><strong class="status"></strong><p class="reason"></p></div>
+<details><summary>Inspect lot charges</summary><p class="detail"></p></details>
+</article>
+</template>
+<script type="application/json" id="exercise">EXERCISE_DATA</script>
+<script>
+"use strict";
+const el = (id) => document.getElementById(id);
+const data = JSON.parse(el("exercise").textContent);
+if (data.simulation_only !== true) throw Error("Missing simulation label");
+const start = "frozen-both/sleeve/unit/all";
+const original = data.scenarios["frozen-both"];
+const names = original.parts.map((part) => part.name.toLowerCase());
+const views = {unit:"Recurring per unit", lot:"Recurring per lot", all:"All-in per unit"};
+const tabs = original.parts.map((part, i) => {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.setAttribute("aria-label", "Inspect " + part.name);
+  button.setAttribute("aria-describedby", "summary-" + i);
+  button.onclick = () => choose(names[i]);
+  el("parts").append(button);
+  return button;
+});
+let selected = "sleeve";
+function choose(part) {
+  const scenario = el("prediction").value + "-" + el("available").value;
+  const filter = el("filter").checked ? "excluded" : "all";
+  location.hash = [scenario, part, el("basis").value, filter].join("/");
+}
+function line(tag, text) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  return node;
+}
+function offer(row, view) {
+  const node = el("offer").content.firstElementChild.cloneNode(true);
+  const put = (name, text) => { node.querySelector("." + name).textContent = text; };
+  put("group", "Bid " + row.group);
+  put("source", row.source);
+  put("basis", views[view]);
+  put("amount", row[view] ?? (row.included ? "Unknown" : "Unavailable"));
+  put("status", row.included ? "Comparable" : "Excluded");
+  put("reason", row.included ? row.formulas[view] : row.reason);
+  if (row.included) {
+    node.querySelector("strong").classList.add("usable");
+    put("detail", row.detail);
+    node.querySelector("summary").textContent += " for " + row.group;
+  } else {
+    node.querySelector("details").remove();
+  }
+  return node;
+}
+function show() {
+  const path = (location.hash.slice(1) || start).split("/");
+  const valid = path.length === 4 && Object.hasOwn(data.scenarios, path[0]) && names.includes(path[1]) &&
+    Object.hasOwn(views, path[2]) && ["all", "excluded"].includes(path[3]);
+  el("warning").hidden = valid;
+  el("warning").textContent = valid ? "" : "Unknown scenario. Showing the original exercise.";
+  const [scenario, name, view, filter] = valid ? path : start.split("/");
+  selected = name;
+  const [prediction, available] = scenario.split("-");
+  el("prediction").value = prediction;
+  el("available").value = available;
+  el("basis").value = view;
+  el("filter").checked = filter === "excluded";
+  const outcome = data.scenarios[scenario];
+  for (const id of ["coverage","average","bias","tail","inside"]) el(id).textContent = outcome[id];
+  el("original").textContent = (outcome === original ? "Original exercise" : "What if? Compare with the original") +
+    " · " + original.coverage + " scored · " + original.average + " mean absolute percentage error.";
+  const chosen = names.indexOf(name);
+  const part = outcome.parts[chosen];
+  for (const [i, p] of outcome.parts.entries()) {
+    tabs[i].setAttribute("aria-pressed", String(i === chosen));
+    const summary = line("span", p.error === null ? p.target : p.target + " · " + p.error);
+    summary.id = "summary-" + i;
+    tabs[i].replaceChildren(line("strong", p.name), line("small", p.family + " · " + p.quantity + " units"), summary);
+  }
+  el("part").textContent = part.name + " · " + part.quantity + " units";
+  for (const id of ["forecast","interval","target","error","explanation"]) el(id).textContent = part[id] ?? "Unscored";
+  const rows = part.bids.filter((row) => filter !== "excluded" || !row.included);
+  el("offers").replaceChildren(...rows.map((row) => offer(row, view)));
+  if (!rows.length) el("offers").append(line("p", "No excluded bids for this part."));
+  el("omissions").replaceChildren(...Object.entries(outcome.omissions).map(([group, result]) =>
+    line("li", "Without " + group + " · " + result.coverage + " scored · " + result.average + " mean absolute percentage error.")));
+}
+for (const id of ["prediction", "available"]) el(id).onchange = () => choose("sleeve");
+for (const id of ["basis", "filter"]) el(id).onchange = () => choose(selected);
+el("reset").onclick = () => { location.hash = start; };
+window.addEventListener("hashchange", show);
+show();
+</script>
+</body>
+</html>

@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.auth import catalog_allowance as ca
 from src.auth import validation_caps as vc
-from src.db.models import TrialCheck
+from src.db.models import DeletedAccountAllowance, TrialCheck
 
 _PG = os.environ.get("DATABASE_URL", "").startswith("postgresql")
 pytestmark = pytest.mark.skipif(not _PG, reason="requires PostgreSQL (DATABASE_URL=postgresql://...)")
@@ -42,12 +42,17 @@ async def db(monkeypatch):
             ))
             await c.execute(text(
                 "CREATE TABLE batches (id bigserial PRIMARY KEY, ulid text UNIQUE NOT NULL, user_id bigint NOT NULL, "
-                "job_type text NOT NULL DEFAULT 'dfm', status text NOT NULL DEFAULT 'pending', manifest_json jsonb)"
+                "org_id text, job_type text NOT NULL DEFAULT 'dfm', status text NOT NULL DEFAULT 'pending', manifest_json jsonb)"
             ))
             await c.execute(text(
                 "CREATE TABLE batch_items (id bigserial PRIMARY KEY, batch_id bigint REFERENCES batches(id), "
-                "status text NOT NULL DEFAULT 'pending')"
+                "org_id text, cost_decision_id bigint, analysis_id bigint, status text NOT NULL DEFAULT 'pending')"
             ))
+            # Active-run visibility filters out batches with controlled files.
+            await c.execute(text("CREATE TABLE cost_decisions (id bigint PRIMARY KEY, mesh_hash text)"))
+            await c.execute(text("CREATE TABLE analyses (id bigint PRIMARY KEY, mesh_hash text)"))
+            await c.execute(text("CREATE TABLE part_usages (org_id text, mesh_hash text, design_id text)"))
+            await c.run_sync(DeletedAccountAllowance.__table__.create)
             await c.execute(text(
                 "CREATE TABLE catalog_parts (user_id bigint REFERENCES users(id) ON DELETE CASCADE, file_hash text, "
                 "batch_id bigint REFERENCES batches(id) ON DELETE SET NULL, "
@@ -299,6 +304,32 @@ async def test_phone_verification_applies_as_for_free_checks(db, monkeypatch):
     assert phone.value.detail["code"] == "phone_verification_required"
     # A verified work account goes through.
     assert (await ca.require_catalog_access(AuthedUser(user_id=WORK, api_key_id=0, key_prefix="session"))).free
+
+
+@pytest.mark.asyncio
+async def test_active_pro_keeps_single_checks_when_the_free_catalog_requires_a_phone(db, monkeypatch):
+    from src.auth.require_api_key import AuthedUser
+    from src.db.models import BillingAccount
+
+    monkeypatch.setenv("SMS_VERIFICATION_REQUIRED", "1")
+    monkeypatch.setenv("ENTERPRISE_PROCESSORS", "off")
+    async with db() as session, session.begin():
+        connection = await session.connection()
+        await connection.run_sync(BillingAccount.__table__.create)
+        await session.execute(text("UPDATE users SET plan = 'pro' WHERE id = :uid"), {"uid": UNVERIFIED})
+        await session.execute(text(
+            "INSERT INTO billing_accounts (user_id, stripe_customer_id, status, current_period_start) "
+            "VALUES (:uid, 'cus_fixture', 'active', now())"
+        ), {"uid": UNVERIFIED})
+    usage = await vc.user_trial_usage(UNVERIFIED)
+    assert usage["plan"] == "pro" and usage["phone_verification_required"] is False
+    assert usage["phone_verification_available"] is False
+    assert usage["catalog"]["phone_verification_required"] is True
+    with pytest.raises(ca.HTTPException) as blocked:
+        await ca.require_catalog_access(AuthedUser(user_id=UNVERIFIED, api_key_id=0, key_prefix="session"))
+    assert blocked.value.detail["code"] == "phone_verification_required"
+    assert (await ca.catalog_usage(WORK))["phone_verification_required"] is False
+    assert (await ca.catalog_usage(PILOT))["phone_verification_required"] is False
 
 
 @pytest.mark.asyncio

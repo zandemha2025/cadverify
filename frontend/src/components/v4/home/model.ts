@@ -92,9 +92,10 @@ export interface RecordRow extends RecordChoice {
   label: string | null;
   created_at: string;
   approval_status?: string | null;
-  is_stale?: boolean;
   supplier_basis_changed?: boolean;
   rates?: { out_of_date: boolean } | null;
+  is_stale?: boolean;
+  stale_reason?: string | null;
   user_disposition?: string | null;
 }
 

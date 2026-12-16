@@ -1,8 +1,8 @@
 """An old browser tab can narrow its destination, never authorize a different one."""
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
@@ -16,7 +16,7 @@ def browser(monkeypatch):
     Sign in as one user with an active organization. The tab may have been
     opened before a switch or sign-in in a separate browser tab.
     """
-    account = SimpleNamespace(is_active=True, role="analyst", session_version=2)
+    account = models.SessionUserRow(4, "analyst", True, 2, policy_org_id="current")
     monkeypatch.setattr(models, "lookup_session_user", AsyncMock(return_value=account))
     monkeypatch.setattr("src.auth.require_api_key.lookup_session_user", AsyncMock(return_value=account))
     monkeypatch.setattr(rbac, "lookup_org_membership", AsyncMock(return_value=("current", "member")))
@@ -116,3 +116,49 @@ def test_missing_membership_refuses_the_sent_workspace_even_for_an_active_sessio
     monkeypatch.setattr(rbac, "lookup_org_membership", AsyncMock(return_value=None))
     stopped(client.post("/approve", headers={"x-scalecad-workspace-id": "current"}))
     assert not writes
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("at_admission", "at_dispatch", "expected", "status", "received"), [
+    ("current", "current", "current", 200, True),
+    ("other", "other", "current", 409, False),
+    (None, None, "current", 409, False),
+    ("current", "other", "current", 409, True),
+    ("current", "other", None, 409, True),
+])
+async def test_ingress_rejects_a_stale_workspace_before_parsing_and_rechecks_after_a_slow_body(
+    monkeypatch, at_admission, at_dispatch, expected, status, received,
+):
+    from src.services.tenant_ingress import TenantIngress
+
+    monkeypatch.setenv("DATABASE_URL", "in-process-stub")
+    monkeypatch.delenv("ENTERPRISE_RESTRICTED", raising=False)
+    account = models.SessionUserRow(4, "analyst", True, 2, policy_org_id=at_admission)
+    monkeypatch.setattr("src.auth.require_api_key.lookup_session_user", AsyncMock(return_value=account))
+    app = FastAPI()
+    app.add_middleware(TenantIngress)
+    reads, writes = [], []
+
+    @app.post("/api/v1/review")
+    async def review(body: dict, user: AuthedUser = Depends(require_api_key)):
+        writes.append(user.user_id)
+        return {"accepted": True}
+
+    async def delayed():
+        reads.append(True)
+        account.policy_org_id = at_dispatch
+        yield b"{}"
+
+    headers = {"Content-Type": "application/json"}
+    if expected is not None:
+        headers["X-ScaleCAD-Workspace-ID"] = expected
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        client.cookies.set(sessions.COOKIE_NAME, sessions.sign(4, session_version=2))
+        response = await client.post("/api/v1/review", headers=headers, content=delayed())
+    assert response.status_code == status
+    assert bool(reads) is received
+    if status == 409:
+        stopped(response)
+        assert not writes
+    else:
+        assert writes == [4]

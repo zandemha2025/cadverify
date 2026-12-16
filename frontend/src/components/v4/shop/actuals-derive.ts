@@ -1,17 +1,11 @@
 /**
  * Pure helpers for Actual costs (board S2): the recalibration floors, the
  * per-method calibration rows, the "Log a job" form, and the range shown for
- * one part. Floors mirror the backend: groundtruth_service.MIN_REAL_RECORDS and
- * costing/groundtruth.MIN_RESIDUALS (a test reads both from the Python source).
+ * one part.
  */
-import { unitDollars } from "../measurements.ts";
+import { measuredNumber, unitDollars } from "../measurements.ts";
 import { rangeBasis, symmetricPercent, usableInterval } from "../../../lib/cost-range.ts";
 import type { EstimateRow, GroundTruthIn } from "./shop-api";
-
-/** Real (non-stand-in) records an organization needs before recalibration runs. */
-export const MIN_REAL_RECORDS = 8;
-/** Held-out real results a method needs for a measured range. */
-export const MIN_HELD_OUT = 3;
 
 export type GtRecord = {
   part_id: string;
@@ -20,6 +14,8 @@ export type GtRecord = {
   /** Empty when the actual carries machine hours only. */
   actual_unit_cost_usd: number | null;
   stand_in: boolean;
+  calibration_eligible?: boolean;
+  calibration_exclusion?: string | null;
   currency?: string;
   unverified_quote?: boolean;
   shop?: string | null;
@@ -72,12 +68,12 @@ export function loggedUnitCost({
   actual_unit_cost_usd: cost, currency,
 }: Pick<GtRecord, "actual_unit_cost_usd" | "currency">): string {
   if (cost == null || !Number.isFinite(cost)) return "—";
-  if (currency && currency !== "USD") return currency + " " + cost.toLocaleString("en-US", { maximumFractionDigits: 6 });
+  if (currency && currency !== "USD") return currency + " " + measuredNumber(cost);
   return unitDollars(cost);
 }
 
 export function countRecords(records: GtRecord[] | null): { real: number; standIn: number } {
-  const real = (records ?? []).filter((r) => !r.stand_in).length;
+  const real = (records ?? []).filter((r) => r.calibration_eligible === true).length;
   return { real, standIn: (records ?? []).length - real };
 }
 
@@ -138,7 +134,7 @@ export function methodRows(args: {
   args.machines.forEach((m) => add(m.process));
   args.records.forEach((r) => add(r.process));
   return procs.map((p) => {
-    const real = args.records.filter((r) => r.process === p && !r.stand_in).length;
+    const real = args.records.filter((r) => r.process === p && r.calibration_eligible === true).length;
     const savedParts = args.savedProcesses.filter((x) => x === p).length;
     let heldOut: number | null = null;
     let measured = false;

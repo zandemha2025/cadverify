@@ -308,10 +308,10 @@ async def _teardown(eng, world: _World):
         await s.commit()
 
 
-def _ctx(org_id: str, user_id: int) -> OrgAuthContext:
+def _ctx(org_id: str, user_id: int, key_id: int) -> OrgAuthContext:
     return OrgAuthContext(
         user_id=user_id,
-        api_key_id=1,
+        api_key_id=key_id,
         key_prefix="test",
         role="analyst",
         is_superadmin=False,
@@ -330,8 +330,15 @@ async def _scim_client(eng, org_id: str, admin_id: int, *, sso_org: str | None =
     app = FastAPI()
     app.include_router(scim.router)
 
+    async with eng.get_session_factory()() as s:
+        key_id = await _mk_key(s, admin_id, org_id)
+        await s.execute(text(
+            "UPDATE api_keys SET scope = 'read_write', expires_at = now() + interval '1 day' WHERE id = :key"
+        ), {"key": key_id})
+        await s.commit()
+
     async def _fake_ctx():
-        return _ctx(org_id, admin_id)
+        return _ctx(org_id, admin_id, key_id)
 
     async def _real_session():
         async with eng.get_session_factory()() as s:

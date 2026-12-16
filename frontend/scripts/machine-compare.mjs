@@ -1,6 +1,6 @@
 // Only called against the disposable conversion workspace after all unowned prices are checked.
 import assert from "node:assert/strict";
-import { expectedUnit } from "./first-cost.mjs";
+import { expectedUnit, readSavedDecision } from "./first-cost.mjs";
 
 const mill = "Haas VF-2";
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
@@ -211,6 +211,7 @@ export async function checkMachineChange({ page, base, metal, proof, frame, fits
   if (stress) await page.route(catalog, tagMill);
   const response = await page.goto(base + part + "?" + starting, { waitUntil: "domcontentloaded" });
   assert.equal(response.status(), 200);
+  await page.locator("a.src.s-file").filter({ hasText: "Review uses" }).waitFor({ state: "attached" });
   await page.locator(".src.s-file").filter({ hasText: "Source file kept with the record" }).waitFor({ state: "attached" });
   const dialog = page.getByRole("dialog", { name: "Make it about your shop" });
   const find = dialog.getByRole("searchbox", { name: "Find your machines" });
@@ -267,9 +268,7 @@ export async function checkMachineChange({ page, base, metal, proof, frame, fits
   const id = report.saved?.id;
   assert(id && id !== metal.id);
   assert.equal(new URL(page.url()).searchParams.get("record"), id);
-  const saved = await page.context().request.get(base + "/api/proxy/cost-decisions/" + encodeURIComponent(id));
-  assert.equal(saved.status(), 200);
-  const record = await saved.json();
+  const record = await readSavedDecision(page.context().request, base, id);
   checkRetainedPrice({ report, record, hash: metal.hash, writes });
   assert.equal(record.result.verification.inventory_declared, true);
   const fit = record.result.verification.per_route.cnc_3axis;

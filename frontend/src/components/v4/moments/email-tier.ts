@@ -37,8 +37,14 @@ export function emailTier(email: string): EmailTier | null {
 
 const UNKNOWN = "Check your workspace for your allowance.";
 
+const TEXTS_UNAVAILABLE = "Free checks need a phone code. ScaleCAD can’t send text messages right now. You can still open your workspace.";
+
+function deliveryBlocked(free: SignupLimits) {
+  return free.phoneRequired === true && free.phoneAvailable === false && (free.work !== 0 || free.personal !== 0);
+}
+
 export function offersFreeChecks(free: SignupLimits, tier: EmailTier | null = null): boolean {
-  return Boolean(tier ? free[tier] : free.work && free.personal);
+  return !deliveryBlocked(free) && Boolean(tier ? free[tier] : free.work && free.personal);
 }
 
 function upTo(count: number) {
@@ -52,6 +58,7 @@ function phoneNotice(free: SignupLimits) {
 }
 
 export function freeCheckLimits(free: SignupLimits): string {
+  if (deliveryBlocked(free)) return TEXTS_UNAVAILABLE;
   const limits = allowanceText(free);
   return free.work === 0 && free.personal === 0 ? limits : limits + phoneNotice(free);
 }
@@ -66,6 +73,7 @@ function allowanceText({ work, personal }: SignupLimits): string {
 /** The email predicts a limit. Only the signed-in account knows the balance. */
 export function tierHint(email: string, free: SignupLimits): { tone: "ok" | "warn" | "unk"; chip: string; text: string } {
   const tier = emailTier(email);
+  if (deliveryBlocked(free) && (!tier || free[tier] !== 0)) return { tone: "warn", chip: "Checks on hold", text: TEXTS_UNAVAILABLE };
   if (!tier) return { tone: "unk", chip: offersFreeChecks(free) ? "Free to start" : "Part checks", text: freeCheckLimits(free) };
   const limit = free[tier];
   if (limit === null) return { tone: "unk", chip: "Part checks", text: UNKNOWN + phoneNotice(free) };

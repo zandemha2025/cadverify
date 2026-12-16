@@ -73,9 +73,9 @@ For each package record the owner, base SHA, candidate SHA, environment, test id
 
 ### S08. Release to a named supplier
 
-- [ ] **Product and security, after S02, S03, S05, and S06.** Add an organization policy disabling anonymous links on protected projects. Require a verified recipient and facility. Store an immutable manifest of revisions, permitted fields, file digests, price visibility, route, quantity, recipient, expiry, and release approvals.
-- [ ] Extend [supplier access](../../backend/src/services/supplier_links.py), [package release](../../backend/src/services/rfq_package_service.py), standalone record links, and the share dialog. Separate preview, download, price visibility, quote reply, and redistribution permissions. Default original CAD and internal costs off. Offer redacted derivatives and recipient watermarks on previews and PDFs. Explain that downloaded files cannot be recalled.
-- [ ] **Local proof.** Use the [RFQ checks](../../.cursor/skills/verify-rfq-release/SKILL.md) and the [browser journey](../../.cursor/skills/verify-scalecad/SKILL.md). Extend them with wrong recipient, forwarded invitation, expired facility approval, reviewer reassignment, and withheld CAD. Verify denial on previews, ZIPs, individual files, exports, and submissions. A withdrawn approval must block new access. Measure in-flight behavior separately.
+- [x] **Local policy.** The organization can close anonymous links for protected programs. Controlled uses require a verified account, facility and a frozen release manifest. The [release record](release-authority.md) covers old links, rollback, quality evidence and changed approvals.
+- [x] **Local recipient controls.** Preview, ZIP, CAD, price, reply and redistribution have separate permissions. A redacted field selection and watermarked PDF can omit original CAD and internal prices. Downloads cannot be recalled.
+- [x] **Local proof.** [Formal controls](../../.cursor/skills/verify-rfq-release/SKILL.md), signed browser runs and PostgreSQL tests cover wrong recipients, forwarding, expiring authority, held lots, link retirement and approval withdrawal during ZIP preparation.
 - [ ] **Real gate.** An authorized external reviewer must verify a redacted test package. Keep engineering, quality, procurement, and exception authority separate. Reapproval needs a new immutable record. Hold unverified replies outside calibration.
 
 ### S09. Recover a complete tenant
@@ -99,6 +99,8 @@ For each package record the owner, base SHA, candidate SHA, environment, test id
 - [ ] Start with named business-hours support and an internal one-business-hour acknowledgment target for critical reports. Define the time zone, holidays, escalation, and fallback contact. Do not sell continuous coverage, service credits, or a recovery commitment before funding coverage and agreeing measurement terms.
 
 ### S12. Decide whether to accept customer data
+
+Start with the [offline worksheet](acceptance.md). It preserves unknowns and prepares a signed review only after the scope and evidence checks pass.
 
 - [ ] **Founder, buyer security, and counsel, after S01 through S11.** Assemble an evidence index with redacted results, owners, limitations, dates, open exceptions, and renewal dates. Separate measured results, local simulations, provider assurances, and planned improvements.
 - [ ] Obtain the buyer's data classification, allowed providers, regions, approved roles, export rules, retention and hold terms, IP ownership, incident deadlines, exit rights, and required assessments. Record the software agreement, data processing terms, subprocessor schedule, and prohibition on unauthorized reuse. Seek independent review where required. Never represent this plan as an audit report.

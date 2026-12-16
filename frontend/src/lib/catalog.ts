@@ -32,6 +32,7 @@
  * repo's `node --test` type-stripping runner exactly like the other pure libs.
  */
 import type { CostReport, CostEstimate, CostDriver, Provenance } from "@/lib/api";
+import { hasFinishedPrice } from "../components/v4/part/operation-coverage.ts";
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -151,7 +152,7 @@ export function makeNowEstimate(report: CostReport | null | undefined): CostEsti
   const proc = report?.decision?.make_now_process?.trim();
   if (!report || !proc) return null;
   const pool = report.estimates.filter((e) => e.process === proc);
-  return pool.find((e) => !e.environment_excluded) ?? pool[0] ?? null;
+  return pool.find(hasFinishedPrice) ?? pool[0] ?? null;
 }
 
 /** Whether any driver carries a given provenance. */
@@ -184,8 +185,8 @@ export function deriveCatalogMetrics(report: CostReport | null | undefined): Cat
     };
   }
 
-  const envBlocked = Boolean(est.environment_excluded);
-  const blocked = !est.dfm_ready || envBlocked;
+  const finished = hasFinishedPrice(est);
+  const blocked = !est.dfm_ready || !finished;
   const blockers = est.dfm_blockers ?? [];
   const post = posture(est.drivers);
 
@@ -206,8 +207,9 @@ export function deriveCatalogMetrics(report: CostReport | null | undefined): Cat
     blocked,
     withheldReason: blocked
       ? est.environment_exclusion_reason
+        ?? est.spec_exclusion_reason
         ?? blockers[0]
-        ?? "Recommended route is not valid for the declared manufacturing world."
+        ?? (finished ? "Recommended route is not valid for the declared manufacturing world." : "No finished price for this route.")
       : null,
     routeBlockerCount: blockers.length,
     posture: post,

@@ -32,6 +32,7 @@ import trimesh
 from scipy.spatial import ConvexHull, KDTree
 
 from src.analysis.models import FeatureSegment, GeometryInfo
+from src.analysis.planar import rectangle_dimensions
 
 logger = logging.getLogger("cadverify.context")
 
@@ -658,11 +659,11 @@ class GeometryContext:
         walls, judged by the draft check (the same 80–100° band).
 
         Rays are vertical, so they are cheap with the Embree backend. Without
-        it (pure-Python rays, ~0.4 ms each) a mesh with more than
-        ``RAYCAST_SAMPLE_THRESHOLD`` faces to cast in one direction is not
-        guessed from a sample, because a face's answer does not carry to its
-        neighbours (a hole's floor sits next to an open top). ``None`` then, and
-        when a ray batch fails, so callers never read "unknown" as a release.
+        it, first resolve dense outer planes analytically. A ray starting
+        on the highest plane and pointing up cannot meet any triangle. The
+        same holds going down from the lowest plane. If more than
+        ``RAYCAST_SAMPLE_THRESHOLD`` rays still need tracing in one direction,
+        return ``None``, as on a failed batch. Never guess from nearby faces.
         """
         count = len(self.normals)
         blocked = np.zeros(count, dtype=bool)
@@ -677,8 +678,17 @@ class GeometryContext:
             if len(faces) == 0:
                 continue
             if not fast and len(faces) > _raycast_sample_threshold():
-                logger.info("Z-release check skipped: %d rays without Embree", len(faces))
-                return None
+                # All three vertices must lie exactly on the outermost plane.
+                # A tolerance or an offset centroid could conceal a shallow recess.
+                height = mesh.vertices[:, 2]
+                outer = height == (height.max() if pull > 0 else height.min())
+                on_plane = outer[mesh.faces].all(axis=1)
+                faces = faces[~on_plane[faces]]
+                if not len(faces):
+                    continue
+                if len(faces) > _raycast_sample_threshold():
+                    logger.info("Z-release check skipped: %d rays without Embree", len(faces))
+                    return None
             hits = np.zeros(len(faces), dtype=bool)
             batch = 65536 if fast else _wall_thickness_ray_batch()
             for start in range(0, len(faces), batch):
@@ -1172,9 +1182,8 @@ def detect_ribs(mesh: trimesh.Trimesh, facet_groups: list[np.ndarray], face_area
         # A plate is wider than it is thick in every direction; two opposite
         # facet strips of a tessellated cylinder face each other across its
         # diameter but are slivers, not a plate.
-        box = np.asarray(shapely.minimum_rotated_rectangle(shared).exterior.coords)[:4]
-        sides = np.linalg.norm(np.diff(np.vstack([box, box[:1]]), axis=0), axis=1)
-        if len(sides) < 2 or float(sides.min()) < thickness:
+        dimensions = rectangle_dimensions(shared)
+        if dimensions is None or dimensions[1] < thickness:
             continue
         plate_of_facet[i] = min(plate_of_facet.get(i, np.inf), thickness)
         plate_of_facet[j] = min(plate_of_facet.get(j, np.inf), thickness)
@@ -2204,7 +2213,7 @@ def _compute_wall_thickness(
     directions = -normals
     source_face_idx = np.arange(n, dtype=np.int64)
     out = _cast_inward_rays_batched(mesh, origins, directions, eps, source_face_idx, upper_bounds=upper_bounds)
-    if mesh.metadata.get("coordinate_error") and _fast_rays(mesh):
+    if mesh.metadata.get("coordinate_error"):
         # The off-centre sample point follows the order of the triangle's
         # vertices, and mirroring a part reverses that order: one point gave a
         # mirrored 46-degree trap a 1.98 mm wall where the original read 2.95 mm.

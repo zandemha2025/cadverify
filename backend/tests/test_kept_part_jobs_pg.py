@@ -196,6 +196,8 @@ async def test_a_big_kept_part_is_repaired_on_the_worker(world):
     assert done["status"] == "done", done
     result = done["result"]
     assert result["outcome"] in ("repaired", "closed_changed"), result.get("summary")
+    assert result["prices"]["material_class"] == "polymer"
+    assert result["prices"]["material_basis"] == "request"
     fixed = result["repaired"]["mesh_hash"]
     assert done["part_url"] == f"/app/part/{fixed}" and done["summary"].startswith("Repaired")
     assert result["repaired_file_b64"] is None and result["download"]["url"] == f"/api/v1/parts/{fixed}/fixed-file"
@@ -232,3 +234,32 @@ async def test_a_kept_part_within_the_web_limits_still_answers_in_the_request(wo
         r = await ac.post(f"/api/v1/parts/{digest}/recheck?qty=10")
         assert r.status_code == 202 and r.json()["action"] == "recheck"
     assert world["pool"].jobs and world["pool"].jobs[-1][0] == "run_stored_check"
+
+
+async def test_worker_distinguishes_reuse_from_automatic_after_a_material_choice(world):
+    from src.jobs.stored_check_tasks import run_stored_check
+
+    digest = world["parts"]["solid"]
+    async with _client(world["app"], world["uid"]) as ac:
+        async def enqueue(query):
+            response = await ac.post(f"/api/v1/parts/{digest}/recheck?qty=5" + query)
+            assert response.status_code == 202, response.text
+            return response.json()
+
+        async def finish(job):
+            check_id = job["check_id"]
+            assert await run_stored_check({}, check_id) == {"ok": True}
+            done = (await ac.get(f"/api/v1/checks/{check_id}")).json()
+            report = done["result"]
+            source = next(row for row in report["assumptions"] if row["name"] == "material_class")
+            return report["material_class"], source["provenance"], report["recheck"]["basis"]["material_class"]
+
+        assert await finish(await enqueue("&material_class=steel")) == ("steel", "USER", "request")
+        same = await enqueue("")
+        automatic = await enqueue("&material_class=auto")
+        assert same["check_id"] != automatic["check_id"]
+        assert automatic["material_class"] is None
+        assert await finish(same) == ("steel", "USER", "saved_cost_check")
+        assert await finish(automatic) == ("polymer", "DEFAULT", "automatic")
+        assert await finish(await enqueue("&material_class=polymer")) == ("polymer", "USER", "request")
+    assert await _count("SELECT count(*) FROM trial_checks WHERE user_id=:u", u=world["uid"]) == 0

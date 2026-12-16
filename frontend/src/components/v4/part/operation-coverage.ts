@@ -1,8 +1,9 @@
 import type { CostEstimate, CostReport } from "@/lib/api";
 
-type PriceEvidence = Pick<CostEstimate,
-  "environment_excluded" | "spec_excluded" | "finish_machining_excluded" | "route_complete" | "missing_operations"
->;
+type OperationEvidence = Partial<Pick<CostEstimate,
+  "operation_scope" | "route_complete" | "missing_operations" | "finish_machining_excluded" | "line_items"
+>>;
+type PriceEvidence = OperationEvidence & Pick<CostEstimate, "environment_excluded" | "spec_excluded">;
 export type RoutePrice = PriceEvidence & Pick<CostEstimate, "unit_cost_usd"> & {
   same_process?: boolean;
   same_process_outside?: boolean;
@@ -22,19 +23,34 @@ type PickReport = {
   } | null;
 };
 
-/** Older reports may lack an operations list. Respect every explicit hold. */
-export function unfinished(e: PriceEvidence): boolean {
-  return !!e.finish_machining_excluded ||
-    (e.route_complete !== undefined && e.route_complete !== true) ||
-    (e.missing_operations !== undefined && (!Array.isArray(e.missing_operations) || e.missing_operations.length > 0));
+/** Keep legacy prices unless the record names an omission. Recheck registered
+ * lines on read so a stale completion flag cannot put a blank on the chart. */
+export function missingOperations(e: OperationEvidence): string[] {
+  const missing = new Set<string>();
+  if (e.missing_operations !== undefined) {
+    if (!validNames(e.missing_operations)) return ["operation_scope"];
+    for (const key of e.missing_operations) missing.add(key);
+  }
+  const scope = e.operation_scope;
+  if (e.finish_machining_excluded || scope?.output === "near_net_blank") missing.add("finish_machining");
+  if ("operation_scope" in e) {
+    if (!scope || !validNames(scope.required) || !scope.required.length ||
+        (scope.output !== undefined && scope.output !== "finished_part" && scope.output !== "near_net_blank")) {
+      missing.add("operation_scope");
+    } else {
+      for (const key of scope.required) {
+        const amount = e.line_items?.[key];
+        if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0) missing.add(key);
+      }
+    }
+  }
+  if (e.route_complete !== undefined && e.route_complete !== true && !missing.size) missing.add("operation_scope");
+  return [...missing];
 }
 
-function inScope(e: PriceEvidence): boolean {
-  return !e.environment_excluded && !e.spec_excluded && !unfinished(e);
-}
-
-export function hasFinishedPrice(e: RoutePrice): boolean {
-  return Number.isFinite(e.unit_cost_usd) && e.unit_cost_usd >= 0 && inScope(e);
+export function hasFinishedPrice(e: PriceEvidence & { unit_cost_usd: number | null }): boolean {
+  return e.unit_cost_usd != null && Number.isFinite(e.unit_cost_usd) && e.unit_cost_usd >= 0 &&
+    !e.environment_excluded && !e.spec_excluded && !missingOperations(e).length;
 }
 
 export function gradeKey(route: Pick<CostEstimate, "process" | "material">) {
@@ -111,7 +127,7 @@ export function supportsPick(report: PickReport, q: number, pick: PricePick): bo
  * may use that evidence. Comparisons and totals still require a priced row. */
 export function supportsProcessLabel(report: PickReport, q: number, pick: PricePick): boolean {
   if (report.estimates?.length || Object.hasOwn(pick, "unit_cost_usd") || isOutsideTwin(pick)) return supportsPick(report, q, pick);
-  return inScope(pick);
+  return !pick.environment_excluded && !pick.spec_excluded && !missingOperations(pick).length;
 }
 
 type CrossoverReport = {
@@ -164,4 +180,8 @@ export function decisionNote(report: CostReport | null | undefined): string | nu
   if (!report || !d?.note) return null;
   if (d.crossover_qty != null && toolingCrossover(report) == null) return null;
   return d.note;
+}
+
+function validNames(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((name) => typeof name === "string" && name.trim());
 }

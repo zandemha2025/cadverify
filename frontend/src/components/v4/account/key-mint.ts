@@ -10,9 +10,9 @@
 import { actionHeaders, workspaceChanged, type ActionWorkspace } from "./action-workspace.ts";
 
 export type KeyScope = "read" | "read_write";
-export type KeyExpiry = 30 | 90 | 365 | null;
+export type KeyExpiry = number | null;
 
-export type MintOp = { kind: "create"; name: string; scope: KeyScope; expiresInDays: KeyExpiry } | { kind: "rotate"; id: number };
+export type MintOp = { kind: "create"; name: string; scope: KeyScope; expiresInDays: KeyExpiry; orgId?: string } | { kind: "rotate"; id: number };
 
 export type MintedKey = {
   id: number;
@@ -67,9 +67,12 @@ export async function mintWith(backend: Backend, session: string | null | undefi
   if (op.kind === "create") {
     const name = (typeof op.name === "string" ? op.name : "").trim().slice(0, 80) || "Default";
     const scope = scopeOf(op.scope, "read");
-    const expires = op.expiresInDays === 30 || op.expiresInDays === 90 || op.expiresInDays === 365 ? op.expiresInDays : null;
+    const expires = op.expiresInDays;
+    if (expires !== null && (!Number.isInteger(expires) || expires < 1 || expires > 365)) {
+      return { ok: false, status: 400, error: "Choose an available key lifetime.", made: null };
+    }
     path = "/api/v1/keys";
-    body = JSON.stringify({ name, scope, expires_in_days: expires });
+    body = JSON.stringify({ name, scope, expires_in_days: expires, expected_org_id: op.orgId });
   } else {
     if (!Number.isSafeInteger(op.id) || op.id <= 0) return { ok: false, status: 400, error: "That key isn’t available. Reload and try again.", made: null };
     path = `/api/v1/keys/${op.id}/rotate`;

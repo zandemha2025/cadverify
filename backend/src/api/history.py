@@ -17,7 +17,7 @@ from src.auth.rbac import Role, require_role
 from src.auth.require_api_key import AuthedUser, require_api_key
 from src.db.engine import get_db_session
 from src.db.models import Analysis, CostDecision
-from src.services import share_links
+from src.services import cost_decision_service, share_links
 
 logger = logging.getLogger("cadverify.history")
 
@@ -46,13 +46,16 @@ def _serialize_analysis_summary(analysis: Analysis) -> dict:
     }
 
 
-def _serialize_decision_link(decision: CostDecision) -> dict:
+def _serialize_decision_link(decision: CostDecision, supplier_changed: bool) -> dict:
+    stale = cost_decision_service.governance_fields(decision)["is_stale"]
     return {
         "id": decision.ulid,
         "url": f"/cost-decisions/{decision.ulid}",
         "filename": decision.filename,
         "make_now_process": decision.make_now_process,
         "approval_status": decision.approval_status,
+        **({"is_stale": True} if stale else {}),
+        **({"supplier_basis_changed": True} if supplier_changed else {}),
         "created_at": decision.created_at.isoformat(),
     }
 
@@ -60,7 +63,9 @@ def _serialize_decision_link(decision: CostDecision) -> dict:
 def _serialize_analysis_detail(
     analysis: Analysis,
     decisions: list[CostDecision],
+    changed_suppliers: set[str] | None = None,
 ) -> dict:
+    changed_suppliers = changed_suppliers or set()
     return {
         "id": analysis.ulid,
         "ulid": analysis.ulid,
@@ -75,7 +80,7 @@ def _serialize_analysis_detail(
         **share_links.fields(analysis),
         "result": analysis.result_json,
         "result_json": analysis.result_json,
-        "decision_links": [_serialize_decision_link(row) for row in decisions],
+        "decision_links": [_serialize_decision_link(row, row.ulid in changed_suppliers) for row in decisions],
     }
 
 
@@ -154,4 +159,5 @@ async def get_analysis(
     )
     decisions = list(decision_result.scalars().all())
 
-    return _serialize_analysis_detail(analysis, decisions)
+    changed = await cost_decision_service.changed_supplier_records(session, decisions)
+    return _serialize_analysis_detail(analysis, decisions, changed)

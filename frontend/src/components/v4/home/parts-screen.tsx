@@ -19,7 +19,7 @@ import { LibraryPanel } from "./library";
 import { JoinedWelcome } from "../onboard/teammate";
 import { DeletePartButton } from "../datacontrol/delete-part";
 import * as api from "./data";
-import { outOfDate, recordChoice } from "../records/facts";
+import { outOfDate, priceHeld, recordChoice } from "../records/facts";
 import { buildQueue } from "./home-derive";
 import {
   countBy,
@@ -565,7 +565,7 @@ function SheetHome({
             <Link key={r.id} className="mr" href={R.record(r.id)} style={{ textDecoration: "none", color: "var(--ink)" }}>
               <span style={{ minWidth: 0 }}>
                 <b style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.label || r.filename}</b>
-                <small>{recordChoice(r)}</small>
+                <small>{priceHeld(r) ? "Price quarantined · recheck required" : recordChoice(r)}</small>
               </span>
               {outOfDate(r) ? <Chip tone="warn">Out of date</Chip> : <Chip tone="ok">Decided</Chip>}
               <span className="c num" />

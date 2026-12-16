@@ -140,12 +140,40 @@ export interface PartEstimate {
   lead_time: { low_days: number; high_days: number; mid_days?: number } | null;
 }
 
+export interface AssemblyFinding {
+  code: string;
+  severity: string;
+  message: string;
+  fix_suggestion?: string | null;
+  measured_value?: number;
+  required_value?: number;
+  measurement_unit?: string;
+  citation?: { standard?: string; clause?: string; rule_id?: string; text?: string };
+}
+
+/** Only the selected process owns this review. Other routes can differ. */
+export interface AssemblyRouteReview {
+  process: string;
+  verdict: "pass" | "issues" | "fail";
+  issue_count: number;
+  top_issues: AssemblyFinding[];
+  grade?: string;
+  material_class?: string;
+  tolerance_class?: string;
+  machine_envelope?: string;
+  rate_sha256?: string;
+  sources?: Record<string, string>;
+  required?: string[];
+  included?: string[];
+  uncertainty_pct?: number;
+}
+
 /** The compact DFM view for a part — the SAME AnalysisResult /validate serializes. */
 export interface PartDfmSummary {
   verdict: string;
   best_process: string | null;
   issue_count: number;
-  top_issues: Array<{ code: string; severity: string; message: string }>;
+  top_issues: AssemblyFinding[];
 }
 
 /** The COTS / standard-hardware block for a part (bolt/nut/screw/…). When present
@@ -221,6 +249,8 @@ export interface PartShouldCost {
   /** The engine's decision object, keyed by quantity — NOT a string. */
   recommendation?: Record<string, unknown> | null;
   estimates?: PartEstimate[];
+  route_review?: AssemblyRouteReview;
+  withheld_routes?: { process: string; reasons: string[] }[];
   /** Present ONLY for a COTS part: `cost_basis = "not_modeled_for_cots"` — the
    *  in-house machined fab figure is intentionally NOT emitted (it would mis-model
    *  fastener physics); the BUY price in `cots` is the answer. */
@@ -228,10 +258,12 @@ export interface PartShouldCost {
   cost_basis_note?: string;
 }
 
-/** One analyzed part: quantity is a FACT (tree count); dfm/should-cost from the
+/** One analyzed part: quantity counts likely repeat designs, dfm/should-cost from the
  *  single-part engine; `error` is an HONEST per-part failure (never a fake number). */
 export interface PartAnalysis {
   id: string;
+  /** File-local grouping for proposed costing. An occurrence id still owns its result. */
+  design_id?: string;
   name: string;
   tree_path: string;
   quantity: number;
@@ -250,6 +282,7 @@ export interface InterferencePair {
   part_b: { id: string; name: string; tree_path: string };
   type: "interpenetration" | "contact";
   penetration_vertices: number;
+  overlap_volume_mm3?: number;
   min_gap_mm: number | null;
   note: string;
 }
@@ -260,6 +293,7 @@ export interface InterferenceBlock {
   meshed_parts: number;
   candidate_pairs: number;
   pairs_checked: number;
+  pairs_unresolved?: number;
   pairs_capped: boolean;
   pairs_cap: number;
   deadline_reached: boolean;
@@ -268,12 +302,14 @@ export interface InterferenceBlock {
 
 export interface AssemblyAnalysis {
   per_part: PartAnalysis[];
-  not_analyzed: Array<{ id: string; name: string; tree_path: string; reason: string }>;
+  not_analyzed: Array<{ id: string; design_id?: string; name: string; tree_path: string; reason: string }>;
   quantities_by_design: Record<string, number>;
   interference: InterferenceBlock;
   cost_context: {
     material_class: string;
+    material_source?: "default" | "declared";
     region: string;
+    region_source?: "default" | "declared";
     assemblies_per_year: number | null;
     quantity_basis: string;
   };

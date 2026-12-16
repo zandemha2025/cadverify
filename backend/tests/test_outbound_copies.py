@@ -175,6 +175,8 @@ def _app(session) -> FastAPI:
 
 def _session_returning(row):
     session = AsyncMock()
+    session.scalar.return_value = None  # No tenant restriction in the public-link copy fixture.
+    session.scalars.return_value = []  # This source has no controlled usages.
     session.add = MagicMock()
     result = MagicMock()
     result.scalar_one_or_none.return_value = row
@@ -562,7 +564,11 @@ def test_generic_engine_output_keeps_all_complete_routes():
         out = outbound.cost_record(rep)
         blob = json.dumps(out)
         assert outbound.WITHHELD not in blob and outbound.HIDDEN_INPUT not in blob, material
-        complete = [e for e in rep["estimates"] if not e.get("finish_machining_excluded")]
+        complete = [e for e in rep["estimates"] if e["route_complete"]]
+        for e in rep["estimates"]:
+            if not e["route_complete"]:
+                assert e["operation_scope"]["output"] == "near_net_blank"
+                assert "finish_machining" in e["missing_operations"]
         assert [(e["process"], e["quantity"], e["unit_cost_usd"]) for e in out["estimates"]] == [
             (e["process"], e["quantity"], e["unit_cost_usd"]) for e in complete]
         assert out["notes"] == rep["notes"]

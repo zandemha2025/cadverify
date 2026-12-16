@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkBlockedLine, viewerCheckLine, viewerWriteLine, writeBlockedLine } from "./viewer-access.ts";
+import { isCustomerAdmin, checkBlockedLine, viewerCheckLine, viewerWriteLine, writeBlockedLine } from "./viewer-access.ts";
 import { readFileSync } from "node:fs";
 
 const ACME = "You're a viewer in Acme Tooling: you can open its parts and records. Ask an admin for member access to check new parts.";
@@ -40,4 +40,17 @@ test("viewer guards sit on the write controls outside the part page", () => {
   assert.match(read("./onboard/first-run-overlay.tsx"), /const card = !checkBlocked &&/);
   // it-14: Share by a viewer explains the refusal instead of offering the form.
   assert.match(read("./share/share-dialog.tsx"), /\{readOnly && !made \? \(/);
+});
+
+test("an administrator needs write access to the product and the organization", () => {
+  const admin = { name: "Plant", org_role: "admin" };
+  assert.match(checkBlockedLine(admin, false) ?? "", /account is read-only/);
+  assert.equal(checkBlockedLine(admin, true), null);
+  for (const account of ["admin", "analyst"]) {
+    assert.equal(isCustomerAdmin(account, "admin"), true);
+    assert.equal(isCustomerAdmin(account, "member"), false);
+  }
+  for (const account of ["viewer", "superadmin", "unknown", undefined]) {
+    assert.equal(isCustomerAdmin(account, "admin"), false);
+  }
 });

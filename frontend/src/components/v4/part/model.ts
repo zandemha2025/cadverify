@@ -9,6 +9,7 @@
  * under `node --test` (model.test.ts).
  */
 import type { CostDriver, CostEstimate, CostOptionSide, CostReport, Issue, ProcessScore, ValidationResult } from "@/lib/api";
+import type { CostDispositionBasis } from "@/lib/cost-disposition";
 import type { OwnedMachine } from "@/lib/verify/machine-api";
 import type { FitFailure, PerRouteFit } from "@/lib/verify/verification";
 import { estimateInterval } from "../../../lib/cost-range.ts";
@@ -18,7 +19,7 @@ import { ROUNDING_KEY, cents, foldedTooling, footLines, inputMismatch, lineDrive
 import { unitDollars as money } from "../measurements.ts";
 import { MACHINE_KIND, processLabel } from "../process-names.ts";
 import { priceSegments } from "./price-path.ts";
-import { finishedRows, hasFinishedPrice, needsRedesign, readyToMake, toolingCrossover, unfinished } from "./operation-coverage.ts";
+import { finishedRows, hasFinishedPrice, missingOperations, needsRedesign, readyToMake, toolingCrossover } from "./operation-coverage.ts";
 
 /* ── formatting ─────────────────────────────────────────────────────────── */
 
@@ -36,6 +37,24 @@ export function trimNum(v: number, digits = 1): string {
 export function dimsText(bbox: readonly number[] | null | undefined): string | null {
   if (!bbox || bbox.length !== 3 || !bbox.every((n) => Number.isFinite(n))) return null;
   return `${bbox.map((n) => trimNum(n, 1)).join(" × ")} mm`;
+}
+
+/** Current scans use mm³. Older cost-only records may have cm³ or no geometry. */
+export function savedMeasures(
+  scan?: { volume_mm3?: number; faces?: number; is_watertight?: boolean } | null,
+  saved?: { volume_cm3?: number; face_count?: number; watertight?: boolean } | null,
+) {
+  const cc = scan?.volume_mm3 != null ? scan.volume_mm3 / 1000 : saved?.volume_cm3;
+  const count = scan?.faces ?? saved?.face_count;
+  let volume = "Unavailable";
+  if ((scan?.is_watertight ?? saved?.watertight) === false) volume = "Open mesh";
+  else if (cc != null && Number.isFinite(cc) && cc > 0) {
+    volume = cc < 0.01 ? "<0.01 cm³" : cc.toLocaleString("en-US", { maximumFractionDigits: 2 }) + " cm³";
+  }
+  const faces = count != null && Number.isSafeInteger(count) && count > 0
+    ? `${count.toLocaleString("en-US")} ${count === 1 ? "triangle" : "triangles"}`
+    : "Unavailable";
+  return { volume, faces };
 }
 
 export function days(lo: number | null | undefined, hi: number | null | undefined): string {
@@ -195,6 +214,8 @@ export interface Method {
   runsClass?: boolean;
   /** Cheapest non-excluded estimate per computed quantity. */
   prices: Map<number, CostEstimate>;
+  /** A saved outside choice can have a price and delivery, but no machine estimate. */
+  jobShop?: Pick<CostOptionSide, "process" | "material" | "unit_cost_usd" | "lead_low_days" | "lead_high_days"> & { quantity: number };
   /** The machine of yours that clears every gate for this route, if any. */
   inHouse: string | null;
   fit: PerRouteFit | null;
@@ -274,10 +295,9 @@ export function buildMethods(input: PartInputs): Method[] {
     const bySpecs = excluded && all.every((e) => e.spec_excluded && !e.environment_excluded);
     // The engine withheld every price for this process (a 20 mm block is under wire-arc printing's
     // size floor, or no setup fits the work area): ruled out in its words, not "Can make" with no price.
-    const withheld = !excluded && !prices.size && all.some(unfinished)
-      ? all.some((e) => e.finish_machining_excluded)
-        ? "The blank price excludes finish machining."
-        : "The estimate does not cover all required operations."
+    const missing = !excluded && !prices.size ? [...new Set(all.flatMap(missingOperations))] : [];
+    const withheld = missing.length
+      ? "No finished price. Check " + missing.map(opWord).join(", ") + "."
       : !excluded && all.length === 0 ? feas?.cost_exclusion_reason ?? null : null;
     const fit = verification?.per_route?.[code] ?? null;
     // A saved cost may predate the separate validation and feasibility reports.
@@ -402,14 +422,22 @@ export function groupUnpriced(methods: Method[]): Method[] {
   return rest;
 }
 
-export function priceAt(m: Method, q: number): number | null {
+export function methodOffer(m: Method, q: number) {
+  if (m.jobShop?.quantity === q) return m.jobShop;
   const e = m.prices.get(q);
-  return e ? e.unit_cost_usd : null;
+  return e ? {
+    process: e.process, material: e.material, quantity: e.quantity, unit_cost_usd: e.unit_cost_usd,
+    lead_low_days: e.lead_time?.low_days, lead_high_days: e.lead_time?.high_days,
+  } : null;
+}
+
+export function priceAt(m: Method, q: number): number | null {
+  return methodOffer(m, q)?.unit_cost_usd ?? null;
 }
 
 /** A method can be ranked on price when it has a price and isn't ruled out. */
 export function isPriced(m: Method): boolean {
-  return m.prices.size > 0 && m.verdict !== "out" && m.verdict !== "material" && m.runsClass !== false;
+  return (!!m.jobShop || m.prices.size > 0) && m.verdict !== "out" && m.verdict !== "material" && m.runsClass !== false;
 }
 
 /** A method you could order today: priced, not ruled out, not blocked by DFM. */
@@ -521,8 +549,10 @@ export function dfmMeta(m: Method): string {
 
 /** "Could be $6.37–$8.27 · 5–9 days at 10", from the engine's own band and queue model. */
 export function priceMeta(m: Method, q: number): string | null {
+  if (m.verdict === "out") return null;
+  if (m.jobShop?.quantity === q) return `Job shop · ${days(m.jobShop.lead_low_days, m.jobShop.lead_high_days)} at ${qtyWord(q)}`;
   const e = m.prices.get(q);
-  if (!e || m.verdict === "out") return null;
+  if (!e) return null;
   const { lo, hi } = estimateInterval(e);
   const range = lo != null && hi != null ? `Could be ${money(lo)}–${money(hi)} · ` : "";
   return `${range}${days(e.lead_time?.low_days, e.lead_time?.high_days)} at ${qtyWord(q)}`;
@@ -635,6 +665,7 @@ export interface CostLine {
 /** The dollar drivers of one estimate, largest first, each with its own derivation. */
 // Secondary ops a machine fit names (the engine's op keys), in words.
 const OP_WORD: Record<string, string> = {
+  amortized_fixed: "setup", nre: "programming", operation_scope: "the list of required operations",
   stress_relief: "stress relief", sinter: "sintering", hip: "HIP", grinding: "grinding or polishing",
   bead_blast: "bead blasting", anodize_ii: "Type II anodizing", anodize_iii: "hard anodizing", passivate: "passivation",
   electropolish: "electropolishing", powder_coat: "powder coating", plating: "plating", solution_age: "solution treating and ageing",
@@ -643,7 +674,8 @@ const OP_WORD: Record<string, string> = {
 };
 
 export function opWord(op: string): string {
-  return OP_WORD[op] ?? op.replace(/_/g, " ");
+  const key = op.replace(/^spec_/, "");
+  return Object.hasOwn(OP_WORD, key) ? OP_WORD[key] : key.replace(/_/g, " ");
 }
 
 function driverLine(d: CostDriver, q: number, value: number): CostLine {
@@ -1042,7 +1074,7 @@ export interface DecideOption {
   sub: string;
   cost: number | null;
   off: boolean;
-  priceSource?: "you" | "parts_list" | null;
+  priceSource?: CostDispositionBasis["price_source"];
   jobShop?: Pick<CostOptionSide, "lead_low_days" | "lead_high_days">;
   /** The exact estimate the outcome records (process, material, quantity). */
   route: { process: string; material: string; quantity: number } | null;
@@ -1068,7 +1100,7 @@ export function decideOptions(methods: Method[], cost: CostReport | null, q: num
         : "No machines declared yet";
     opts.push({ id: "inhouse", kind: "inhouse", label: "Make in-house", sub, cost: null, off: true, route: null });
   }
-  const outside = workable.filter((m) => m !== inHouse).slice(0, 2);
+  const outside = workable.filter((m) => !m.inHouse).slice(0, 2);
   outside.forEach((m, i) => {
     const e = m.prices.get(q)!;
     opts.push({ id: `outside-${i}`, kind: "outside", label: "Make outside", sub: `${m.name} · ${m.short} ${e.material} · ${days(e.lead_time?.low_days, e.lead_time?.high_days)}`, cost: e.unit_cost_usd, off: false, route: route(e) });

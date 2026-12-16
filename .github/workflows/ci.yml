@@ -108,6 +108,10 @@ jobs:
       REDIS_URL: redis://localhost:6379
       RATE_LIMIT_DISABLED: "1"
       SIGNUP_RATE_LIMIT_DISABLED: "1"
+      # Geometry work already runs in separate processes, including on large hosts.
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
       CADVERIFY_ENFORCE_SKIP_POLICY: "1"
       # CI keeps Redis live for worker/async coverage, but disables route/signup
       # throttles so unrelated integration tests do not share one job-wide
@@ -195,7 +199,19 @@ jobs:
           ../scripts/ops/postgres-restore-drill.sh
 
       - name: Run tests
-        run: pytest -v
+        run: |
+          set -euo pipefail
+          pytest -v --color=no 2>&1 | tee "$RUNNER_TEMP/backend.log"
+          python3 ../scripts/enterprise/package_receipts.py collect backend \
+            "$RUNNER_TEMP/backend.log" "$RUNNER_TEMP/backend.json" --revision "$GITHUB_SHA"
+
+      - name: Save backend case matches
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: case-${{ github.run_id }}-${{ github.run_attempt }}-backend
+          path: ${{ runner.temp }}/backend.json
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Fusion add-in contract tests
         run: pytest ../integrations/fusion360/tests/ -q
@@ -316,7 +332,19 @@ jobs:
         run: npx tsc --noEmit
 
       - name: Unit tests
-        run: npm test
+        run: |
+          set -euo pipefail
+          npm test 2>&1 | tee "$RUNNER_TEMP/frontend.log"
+          python3 ../scripts/enterprise/package_receipts.py collect frontend \
+            "$RUNNER_TEMP/frontend.log" "$RUNNER_TEMP/frontend.json" --revision "$GITHUB_SHA"
+
+      - name: Save frontend case matches
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: case-${{ github.run_id }}-${{ github.run_attempt }}-frontend
+          path: ${{ runner.temp }}/frontend.json
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Lint
         run: npm run lint
@@ -326,21 +354,32 @@ jobs:
 
   browser-e2e:
     name: ${{ matrix.label }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
         include:
-          - label: Browser E2E (human + enterprise)
-            mode: legacy
-          - label: Website to first part (v4)
-            mode: conversion
-    # The browser suite also restores PostgreSQL 16 dumps.
-    runs-on: ubuntu-24.04
-    # This job builds and migrates its own app. Run it independently for earlier
-    # UI feedback; the release still requires every CI job to succeed.
+          - suite: app
+            label: Browser E2E (human + enterprise)
+            depth: 1
+          - suite: conversion
+            label: Website to first part (v4)
+            depth: 1
+          - suite: release
+            label: Supplier release and model proofs
+            depth: 1
+          - suite: signed
+            label: Signed enterprise decisions
+            depth: 1
+          - suite: rollback
+            label: Upgrade and rollback rehearsal
+            depth: 0
+    # Other suites create their own private databases and queues.
     services:
       postgres:
-        image: postgres:16
+        image: ${{ (matrix.suite == 'app' || matrix.suite == 'conversion') && 'postgres:16' || '' }}
         env:
           POSTGRES_USER: cadverify
           POSTGRES_PASSWORD: cadverify_ci
@@ -353,7 +392,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
       redis:
-        image: redis:7
+        image: ${{ (matrix.suite == 'app' || matrix.suite == 'conversion') && 'redis:7' || '' }}
         ports:
           - 6379:6379
         options: >-
@@ -362,11 +401,11 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      NEXT_PUBLIC_UI_V4: ${{ matrix.mode == 'conversion' && '1' || '0' }}
-      DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
-      REDIS_URL: redis://localhost:6379
       RATE_LIMIT_DISABLED: "1"
       SIGNUP_RATE_LIMIT_DISABLED: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
       RATE_LIBRARY_ENABLED: "1"
       SHOP_LIBRARY_ENABLED: "1"
       MATERIAL_LIBRARY_ENABLED: "1"
@@ -376,6 +415,9 @@ jobs:
       E2E_CAD_UPLOAD_TIMEOUT_MS: "240000"
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: ${{ matrix.depth }}
+          persist-credentials: false
 
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
@@ -395,6 +437,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1
+        if: (matrix.suite == 'app' || matrix.suite == 'conversion')
 
       - name: Install backend dependencies
         run: |
@@ -427,6 +470,7 @@ jobs:
             libxinerama1 \
             libgomp1 \
             poppler-utils \
+            redis-tools \
             postgresql-client-16
           echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
           python -m venv backend/.venv
@@ -437,29 +481,176 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci --prefix frontend
 
-      - name: Verify supplier release, scenario logic and browser consent
-        if: matrix.mode == 'legacy'
+      - name: Prepare isolated service tools
+        if: (matrix.suite != 'app' && matrix.suite != 'conversion')
         run: |
           set -euo pipefail
-          scripts/enterprise/prove.sh "$RUNNER_TEMP/release-model"
-          python -m unittest discover -s scripts/enterprise -p 'test_*.py'
+          cd "$RUNNER_TEMP"
           if ! command -v initdb >/dev/null; then
-            (cd "$RUNNER_TEMP" && apt-get download postgresql-16 && dpkg-deb -x postgresql-16_*.deb pg)
-            export PATH="$RUNNER_TEMP/pg/usr/lib/postgresql/16/bin:$PATH"
+            apt-get download postgresql-16
+            dpkg-deb -x postgresql-16_*.deb pg
+            echo "$RUNNER_TEMP/pg/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
           fi
-          frontend/node_modules/.bin/playwright-core install --only-shell chromium
+          if ! command -v redis-server >/dev/null; then
+            apt-get download redis-server redis-tools
+            for package in redis-server_*.deb redis-tools_*.deb; do
+              dpkg-deb -x "$package" private-redis
+            done
+            echo "$RUNNER_TEMP/private-redis/usr/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Install Chromium for browser and native zoom checks
+        if: matrix.suite != 'rollback'
+        run: frontend/node_modules/.bin/playwright-core install --with-deps chromium
+
+      - name: Check all four supplier models and their negative controls
+        if: matrix.suite == 'release'
+        run: scripts/enterprise/prove.sh "$RUNNER_TEMP/model-proof"
+
+      - name: Load the pinned PStack statechart skill
+        if: matrix.suite == 'release'
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: cursor/plugins
+          ref: c6a1d764ee9eb0308ee099e17c04e566c76128b9
+          path: .proof-tools
+          sparse-checkout: pstack/skills/statechart
+          persist-credentials: false
+
+      - name: Reproduce supplier counterexamples with PStack
+        if: matrix.suite == 'release'
+        run: |
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP" LANG=C.UTF-8 bash scripts/enterprise/chart-release.sh \
+            "$RUNNER_TEMP/model-proof" "$PWD/.proof-tools/pstack/skills/statechart/scripts/statechart"
+
+      - name: Verify supplier release, scenario logic and browser consent
+        if: matrix.suite == 'release'
+        run: |
+          set -euo pipefail
+          backend/.venv/bin/python -m unittest discover --buffer -v -s scripts/enterprise -p 'test_*.py' \
+            2>&1 | tee "$RUNNER_TEMP/lab.log"
+          backend/.venv/bin/python scripts/enterprise/package_receipts.py collect lab \
+            "$RUNNER_TEMP/lab.log" "$RUNNER_TEMP/lab.json" --revision "$GITHUB_SHA"
+          backend/.venv/bin/python -m pytest -q scripts/ci/tests/test_deploy_prod.py
           scripts/enterprise/verify.sh "$RUNNER_TEMP/supplier-proof"
 
-      - name: Retain bounded model and HTTP control evidence
-        if: always() && matrix.mode == 'legacy'
+      - name: Save lab case matches
+        if: matrix.suite == 'release'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: draft-release-${{ github.run_id }}-${{ github.run_attempt }}
+          name: case-${{ github.run_id }}-${{ github.run_attempt }}-lab
+          path: ${{ runner.temp }}/lab.json
           retention-days: 7
+          if-no-files-found: error
+
+      - name: Replay directory suspension across two browsers and an API key
+        if: matrix.suite == 'release'
+        run: backend/.venv/bin/python scripts/e2e/scim-local.py "$RUNNER_TEMP/identity-proof" --service-tests
+
+      - name: Reopen the offline price study and customer review in Chromium
+        if: matrix.suite == 'release'
+        run: |
+          set -euo pipefail
+          export PYTHON="$PWD/backend/.venv/bin/python"
+          node scripts/enterprise/price_study_browser.mjs "$RUNNER_TEMP/price-study"
+          node scripts/enterprise/acceptance-browser.mjs "$RUNNER_TEMP/customer-review"
+
+      - name: Verify signed decisions and replay the evidence at this revision
+        if: matrix.suite == 'signed'
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/decision-proof"
+          backend/.venv/bin/python scripts/enterprise/workspace_lab.py "$evidence"
+          backend/.venv/bin/python scripts/enterprise/workspace_lab.py "$evidence" --verify --expect "$GITHUB_SHA"
+          backend/.venv/bin/python scripts/enterprise/package_receipts.py collect browser \
+            "$evidence" "$RUNNER_TEMP/browser.json" --revision "$GITHUB_SHA"
+
+          python3 -ESB scripts/enterprise/queue_receipt.py collect "$evidence" "$RUNNER_TEMP/queue.json" \
+            --revision "$GITHUB_SHA" --tree "$(git rev-parse 'HEAD^{tree}')"
+
+      - name: Save browser case matches
+        if: matrix.suite == 'signed'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: case-${{ github.run_id }}-${{ github.run_attempt }}-browser
           path: |
-            ${{ runner.temp }}/release-model/*.log
-            ${{ runner.temp }}/supplier-proof/control.log
+            ${{ runner.temp }}/browser.json
+            ${{ runner.temp }}/queue.json
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Replay two planning decisions offline
+        if: matrix.suite == 'signed'
+        run: |
+          set -euo pipefail
+          trial="$RUNNER_TEMP/decision-trial"
+          mkdir -m 700 "$trial"
+          export_case=(backend/.venv/bin/python -ISB scripts/enterprise/trial.py
+            "$trial/Try-a-decision.html" --revision "$GITHUB_SHA"
+            --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT")
+          "${export_case[@]}"
+          node scripts/enterprise/trial-browser.mjs "$trial"
+          "${export_case[@]}" --verify
+
+      - name: Save the offline exercise
+        id: decision_trial
+        if: matrix.suite == 'signed'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: try-a-decision-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/decision-trial/Try-a-decision.html
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Link the planning exercise
+        if: matrix.suite == 'signed'
+        env:
+          EXERCISE_URL: ${{ steps.decision_trial.outputs.artifact-url }}
+        run: |
+          printf '### Try a decision\n\n[Download the exercise](%s), unzip it and open **Try-a-decision.html** in a browser. Move a delivery to day 9 or try a 450-minute shift. Both scenarios are fictional and stay on hold.\n' "$EXERCISE_URL" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check the migration guard with disposable databases
+        if: matrix.suite == 'rollback'
+        env:
+          RELEASE_QUIESCENCE_INTEGRATION: '1'
+        run: backend/.venv/bin/python -m unittest discover -s scripts/enterprise -p 'test_release_quiescence.py' -v
+
+      - name: Preserve populated enterprise records on every downgrade
+        if: matrix.suite == 'rollback'
+        env:
+          RELEASE_MIGRATIONS_INTEGRATION: '1'
+        run: backend/.venv/bin/python -m unittest discover -s scripts/enterprise -p 'test_release_migrations.py' -v
+
+      - name: Verify the tenant, incident, compatible fallback and independent restore
+        if: matrix.suite == 'rollback'
+        run: |
+          backend/.venv/bin/python scripts/enterprise/operations_drill.py recovery \
+            --expect "$GITHUB_SHA" --output "$RUNNER_TEMP/recovery.json"
+
+      - name: Save only the recovery check counts and digests
+        if: matrix.suite == 'rollback'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: case-${{ github.run_id }}-${{ github.run_attempt }}-recovery
+          path: ${{ runner.temp }}/recovery.json
+          retention-days: 7
+          if-no-files-found: error
+
+      # Keep service logs, source files, access links and credential screens private.
+      - name: Retain selected synthetic evidence
+        if: always() && matrix.suite != 'app' && matrix.suite != 'conversion' && matrix.suite != 'rollback'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: proof-${{ matrix.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/model-proof/*.log
+            ${{ runner.temp }}/model-proof/*-chart/report.md
+            ${{ runner.temp }}/model-proof/*-chart/chart.mmd
+            ${{ runner.temp }}/identity-proof/result.json
             ${{ runner.temp }}/supplier-proof/base.txt
+            ${{ runner.temp }}/supplier-proof/control.log
             ${{ runner.temp }}/supplier-proof/stored.json
             ${{ runner.temp }}/supplier-proof/checks.json
             ${{ runner.temp }}/supplier-proof/quote-*.png
@@ -467,17 +658,97 @@ jobs:
             ${{ runner.temp }}/supplier-proof/consent-*.png
             ${{ runner.temp }}/supplier-proof/failure.png
             ${{ runner.temp }}/supplier-proof/*.webm
-          if-no-files-found: warn
+            ${{ runner.temp }}/supplier-proof/weldment-controls.json
+            ${{ runner.temp }}/supplier-proof/planning-controls.json
+            ${{ runner.temp }}/supplier-proof/fusion/results.json
+            ${{ runner.temp }}/supplier-proof/fusion/*.png
+            ${{ runner.temp }}/price-study/results.json
+            ${{ runner.temp }}/decision-trial/checks.json
+            ${{ runner.temp }}/decision-trial/frames/*.png
+            ${{ runner.temp }}/customer-review/results.json
+            ${{ runner.temp }}/customer-review/guidance-*.png
+            ${{ runner.temp }}/decision-proof/status.json
+            ${{ runner.temp }}/decision-proof/*/results.json
+            ${{ runner.temp }}/decision-proof/homepage/*.png
+            ${{ runner.temp }}/decision-proof/claims/*.png
+            ${{ runner.temp }}/decision-proof/fusion-guide/*.png
+            ${{ runner.temp }}/decision-proof/assembly/*.json
+            ${{ runner.temp }}/decision-proof/assembly/*.png
+            ${{ runner.temp }}/decision-proof/imports/new-import.png
+            ${{ runner.temp }}/decision-proof/imports-worksheet/template-*.png
+            ${{ runner.temp }}/decision-proof/imports-worksheet/held.png
+            ${{ runner.temp }}/decision-proof/imports-practice/worksheet.png
+            ${{ runner.temp }}/decision-proof/practice/practice-*.png
+            ${{ runner.temp }}/decision-proof/basis/*.json
+            ${{ runner.temp }}/decision-proof/basis/*.png
+            ${{ runner.temp }}/decision-proof/industrial/calendar-*.png
+            ${{ runner.temp }}/decision-proof/industrial/setup-*.png
+            ${{ runner.temp }}/decision-proof/industrial/failure.png
+            ${{ runner.temp }}/decision-proof/footwear/fixture-*.png
+            ${{ runner.temp }}/decision-proof/footwear/one-minute-short.png
+            ${{ runner.temp }}/decision-proof/footwear/failure.png
+            ${{ runner.temp }}/decision-proof/transition/annual-*.png
+            ${{ runner.temp }}/decision-proof/transition/replayed.png
+            ${{ runner.temp }}/decision-proof/transition/max-demand.png
+            ${{ runner.temp }}/decision-proof/transition/failure.png
+            ${{ runner.temp }}/decision-proof/quality/inspection-after-issue.png
+            ${{ runner.temp }}/decision-proof/queue/queue-*-zoom.png
+            ${{ runner.temp }}/decision-proof/queue/queue-zoom.json
+            ${{ runner.temp }}/decision-proof/queue/results.json
+            ${{ runner.temp }}/decision-proof/footwear/week-one-gap.png
+            ${{ runner.temp }}/decision-proof/footwear/lot-hold.png
+            ${{ runner.temp }}/decision-proof/footwear/transfer-record-hold.png
+            ${{ runner.temp }}/decision-proof/footwear/*scoped-bid.png
+            ${{ runner.temp }}/decision-proof/footwear/results.json
+            ${{ runner.temp }}/decision-proof/progress/stored-*-result.png
+            ${{ runner.temp }}/decision-proof/progress/focus-320-Decision.png
+            ${{ runner.temp }}/decision-proof/progress/focus-390-Decision.png
+            ${{ runner.temp }}/decision-proof/progress/progress.json
+            ${{ runner.temp }}/decision-proof/coverage/material-*.png
+            ${{ runner.temp }}/decision-proof/coverage/repriced*.png
+            ${{ runner.temp }}/decision-proof/coverage/results.json
+            ${{ runner.temp }}/decision-proof/coverage/compare-*.png
+            ${{ runner.temp }}/decision-proof/coverage/breakdown-finished.png
+            ${{ runner.temp }}/decision-proof/coverage/programs-v4-*.png
+            ${{ runner.temp }}/decision-proof/coverage/programs-failure.png
+            ${{ runner.temp }}/decision-proof/planning/quantity-*.png
+            ${{ runner.temp }}/decision-proof/scoped/quantity-*.png
+            ${{ runner.temp }}/decision-proof/scoped/read-only-batch.png
+            ${{ runner.temp }}/decision-proof/plant/held-postings.png
+            ${{ runner.temp }}/decision-proof/retention/organization-refreshed.png
+            ${{ runner.temp }}/decision-proof/planning/reserved-tool.png
+            ${{ runner.temp }}/decision-proof/planning/held-job.png
+            ${{ runner.temp }}/decision-proof/planning-portfolio/dated-cash-*.png
+            ${{ runner.temp }}/decision-proof/planning-portfolio/dated-route-*.png
+            ${{ runner.temp }}/decision-proof/planning/origin-*.png
+            ${{ runner.temp }}/decision-proof/disruption/owned-stock.png
+            ${{ runner.temp }}/decision-proof/disruption/carrying-hold.png
+            ${{ runner.temp }}/decision-proof/commercial/results.json
+            ${{ runner.temp }}/decision-proof/commercial/invoice-*.png
+            ${{ runner.temp }}/decision-proof/commercial/run-original.png
+            ${{ runner.temp }}/decision-proof/commercial/held-run-320.png
+            ${{ runner.temp }}/decision-proof/commercial/failure.png
+            ${{ runner.temp }}/decision-proof/commercial/supplier-*.png
+            ${{ runner.temp }}/decision-proof/commercial/signoff-conflict-320.png
+            ${{ runner.temp }}/decision-proof/commercial/adjustment-link*.png
+            ${{ runner.temp }}/decision-proof/commercial/report-exclusions-390.png
+            ${{ runner.temp }}/decision-proof/weldment/results.json
+            ${{ runner.temp }}/decision-proof/weldment/weldment-*.png
 
       - name: Create a temporary email-link secret for the disposable app
-        if: matrix.mode == 'conversion'
+        if: matrix.suite == 'conversion'
         run: |
           secret="$(openssl rand -base64 32)"
           printf '::add-mask::%s\n' "$secret"
           printf 'MAGIC_LINK_SECRET=%s\n' "$secret" >> "$GITHUB_ENV"
 
       - name: Start full local app
-        id: local_app
+        id: enterprise_app
+        if: matrix.suite == 'app' || matrix.suite == 'conversion'
+        env:
+          NEXT_PUBLIC_UI_V4: ${{ matrix.suite == 'conversion' && '1' || '0' }}
+          DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
+          REDIS_URL: redis://localhost:6379
         run: |
           set -euo pipefail
           bash scripts/run-local-app.sh > e2e-app.log 2>&1 &
@@ -490,7 +761,6 @@ jobs:
             fi
             if ! kill -0 "$(cat e2e-app.pid)" 2>/dev/null; then
               echo "Local app exited before becoming ready."
-              grep -E '^\[local\] (start|waiting|migrat|init)' e2e-app.log | tail -20 || true
               exit 1
             fi
             sleep 2
@@ -499,52 +769,113 @@ jobs:
           exit 1
 
       - name: Verify the demo prices against a new check of the housing
-        if: matrix.mode == 'conversion'
+        if: matrix.suite == 'conversion'
+        env:
+          NEXT_PUBLIC_UI_V4: "1"
+          DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
+          REDIS_URL: redis://localhost:6379
         run: node frontend/scripts/record-product.mjs ${{ inputs.record_product && '--record' || '--prices-only' }}
 
       - name: Verify homepage, account and two private part results
-        if: ${{ !cancelled() && matrix.mode == 'conversion' && steps.local_app.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.suite == 'conversion' && steps.enterprise_app.outcome == 'success' }}
         id: first_part
         timeout-minutes: 8
+        env:
+          NEXT_PUBLIC_UI_V4: "1"
+          DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
+          REDIS_URL: redis://localhost:6379
         run: node frontend/scripts/site-conversion.mjs
 
       - name: Verify email signup after a client-side sign-in transition
-        if: ${{ !cancelled() && matrix.mode == 'conversion' && steps.first_part.outcome != 'skipped' }}
+        if: ${{ !cancelled() && matrix.suite == 'conversion' && steps.first_part.outcome != 'skipped' }}
         timeout-minutes: 8
+        env:
+          NEXT_PUBLIC_UI_V4: "1"
+          DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
+          REDIS_URL: redis://localhost:6379
         run: node frontend/scripts/site-redesign-states.mjs
 
       - name: Check passwordless workspace entry, one-time use and account records
-        if: ${{ !cancelled() && matrix.mode == 'conversion' && steps.local_app.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.suite == 'conversion' && steps.enterprise_app.outcome == 'success' }}
         timeout-minutes: 8
+        env:
+          NEXT_PUBLIC_UI_V4: "1"
+          DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
+          REDIS_URL: redis://localhost:6379
         run: node frontend/scripts/account-landing.mjs
 
       - name: Keep private previews scoped to a workspace and test deletion
-        if: ${{ !cancelled() && matrix.mode == 'conversion' && steps.local_app.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.suite == 'conversion' && steps.enterprise_app.outcome == 'success' }}
         timeout-minutes: 8
+        env:
+          NEXT_PUBLIC_UI_V4: "1"
+          DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
+          REDIS_URL: redis://localhost:6379
         run: node frontend/scripts/workspace-privacy.mjs
 
-      - name: Run human and enterprise browser journeys
-        if: matrix.mode == 'legacy'
+      - name: Follow a consented signup to a saved answer with isolated analytics
+        if: ${{ !cancelled() && matrix.suite == 'conversion' && steps.enterprise_app.outcome == 'success' }}
+        timeout-minutes: 5
         env:
+          NEXT_PUBLIC_UI_V4: "1"
+          DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
+        run: |
+          node --test frontend/scripts/activation-events.test.mjs
+          node frontend/scripts/activation-path.mjs
+
+      - name: Check quantities as an ordinary member with exercises disabled
+        if: ${{ !cancelled() && matrix.suite == 'conversion' && steps.enterprise_app.outcome == 'success' }}
+        env:
+          APP_URL: http://localhost:3000
+          API_URL: http://127.0.0.1:8000
+          DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
+          E2E_ARTIFACT_DIR: ${{ github.workspace }}/.gstack/qa-reports/website-redesign/quantities
+        run: node scripts/enterprise/ordinary-planning.mjs
+
+      - name: Verify member plans without supplier data or exercises
+        if: ${{ !cancelled() && matrix.suite == 'conversion' && steps.enterprise_app.outcome == 'success' }}
+        env:
+          PYTHON: ${{ github.workspace }}/backend/.venv/bin/python
+          APP_URL: http://localhost:3000
+          API_URL: http://127.0.0.1:8000
+          DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
+          E2E_ARTIFACT_DIR: ${{ github.workspace }}/.gstack/qa-reports/website-redesign/simulations
+        run: node scripts/enterprise/ordinary-simulation.mjs
+
+      - name: Verify that losing usage access removes drafts and saved results
+        if: ${{ !cancelled() && matrix.suite == 'conversion' && steps.enterprise_app.outcome == 'success' }}
+        env:
+          PYTHON: ${{ github.workspace }}/backend/.venv/bin/python
+          APP_URL: http://localhost:3000
+          API_URL: http://127.0.0.1:8000
+          DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
+          E2E_ARTIFACT_DIR: ${{ github.workspace }}/.gstack/qa-reports/website-redesign/revocation
+        run: node scripts/enterprise/ordinary-revocation.mjs
+
+      - name: Run human and enterprise browser journeys
+        if: matrix.suite == 'app'
+        env:
+          DATABASE_URL: postgresql://cadverify:cadverify_ci@localhost:5432/cadverify
+          REDIS_URL: redis://localhost:6379
           E2E_FAIL_ON_UNAVAILABLE: "1"
         run: npm run test:e2e:full --prefix frontend
 
       - name: Upload browser E2E artifacts
-        if: always()
+        if: always() && (matrix.suite == 'app' || matrix.suite == 'conversion')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: browser-e2e-${{ matrix.mode }}-${{ github.run_id }}-${{ github.run_attempt }}
-          retention-days: 7
+          name: browser-e2e-${{ matrix.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             .gstack/qa-reports/*.json
             .gstack/qa-reports/*.md
             .gstack/qa-reports/screenshots/**
             .gstack/qa-reports/website-redesign/**
+          retention-days: 7
           if-no-files-found: warn
           include-hidden-files: true
 
       - name: Stop local app
-        if: always()
+        if: always() && (matrix.suite == 'app' || matrix.suite == 'conversion')
         run: |
           if [ -f e2e-app.pid ]; then
             kill "$(cat e2e-app.pid)" 2>/dev/null || true
@@ -553,6 +884,32 @@ jobs:
           pkill -f "uvicorn main:app" 2>/dev/null || true
           pkill -f "next start" 2>/dev/null || true
           pkill -f "arq src.jobs.worker.WorkerSettings" 2>/dev/null || true
+
+  enterprise-cases:
+    name: Verify evidence for 71 work packages
+    needs: [backend, frontend, browser-e2e, docker-build]
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - name: Read only this run's case matches
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: case-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/case-matches
+          merge-multiple: true
+      - name: Require current results for all named cases
+        run: |
+          python3 scripts/enterprise/package_receipts.py verify "$RUNNER_TEMP/case-matches" \
+            "$RUNNER_TEMP/packages.json" --revision "$GITHUB_SHA" --tree "$(git rev-parse 'HEAD^{tree}')"
+      - name: Retain the combined evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: package-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/packages.json
+          retention-days: 14
+          if-no-files-found: error
 
   docker-build:
     name: Container Images & Deploy Config Proof
@@ -611,6 +968,7 @@ jobs:
           build-args: |
             NEXT_PUBLIC_SENTRY_DSN=${{ vars.NEXT_PUBLIC_SENTRY_DSN }}
             NEXT_PUBLIC_SENTRY_RELEASE=${{ github.sha }}
+            NEXT_PUBLIC_BUILD_SHA=${{ github.sha }}
           cache-from: type=gha,scope=frontend-image
           cache-to: type=gha,mode=max,scope=frontend-image
 
@@ -625,6 +983,26 @@ jobs:
           platforms: linux/amd64
           cache-from: type=gha,scope=backend-image
           cache-to: type=gha,mode=max,scope=backend-image
+
+      - name: Read the public NIST corpus on the candidate worker
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/PMI.zip"
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --max-time 100 --max-filesize 120000000 \
+            https://www.nist.gov/document/nist-pmi-step-files -o "$archive"
+          printf '%s  %s\n' 8fa78429e6d8d9b0d7681d223b6aa9ec98c3772185c55b1a0e3679b21c181911 "$archive" | sha256sum -c -
+          image=$(docker image inspect --format '{{.Id}}' "proofshape-ci/backend:$GITHUB_SHA")
+          WORKER_IMAGE="$image" scripts/enterprise/reference_worker.sh --candidate "$archive" > "$RUNNER_TEMP/native-report.json"
+          python3 -ESB scripts/enterprise/reference_receipt.py "$RUNNER_TEMP/native-report.json" \
+            "$RUNNER_TEMP/reference.json" --image "$image" --tree "$(git rev-parse 'HEAD^{tree}')"
+      - name: Retain the verified native import measurements
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: case-${{ github.run_id }}-${{ github.run_attempt }}-reference
+          path: ${{ runner.temp }}/reference.json
+          retention-days: 7
+          if-no-files-found: error
 
       # Scan every built image before merge as well as on main. A failed scan
       # stays a failing gate; preserve the other scan, SBOMs and source receipt.
@@ -697,20 +1075,31 @@ jobs:
       - name: Exercise frontend image default startup and share image
         if: always() && steps.frontend-image.outcome == 'success'
         run: |
-          container=$(docker run --detach --publish 127.0.0.1::3000 "proofshape-ci/frontend:${GITHUB_SHA}")
+          # A stale runtime label must never replace the commit that produced the image.
+          container=$(docker run --detach --env PROOFSHAPE_BUILD_ID=0000000000000000000000000000000000000000 \
+            --publish 127.0.0.1::3000 "proofshape-ci/frontend:${GITHUB_SHA}")
           trap 'docker logs "$container"; docker rm -f "$container" >/dev/null' EXIT
           port=$(docker port "$container" 3000/tcp | awk -F: 'NR == 1 {print $NF}')
+          export port
           curl --fail --silent --show-error --retry 30 --retry-all-errors \
             --retry-delay 1 --retry-max-time 60 --max-time 3 \
             "http://127.0.0.1:${port}/opengraph-image" \
             --output outputs/security-proof/frontend-share.png
           python3 - <<'PY'
+          import os
           import struct
+          from http.client import HTTPConnection
           from pathlib import Path
           data = Path("outputs/security-proof/frontend-share.png").read_bytes()
           assert data[:8] == b"\x89PNG\r\n\x1a\n", "share route did not return PNG"
           assert struct.unpack(">II", data[16:24]) == (1200, 630), "unexpected share image dimensions"
-          print("Default frontend image startup served a 1200x630 PNG.")
+          client = HTTPConnection("127.0.0.1", int(os.environ["port"]), timeout=15)
+          client.request("GET", "/login")
+          login = client.getresponse()
+          assert login.status == 200, f"image login returned {login.status}"
+          assert login.getheader("X-ProofShape-Build") == os.environ["GITHUB_SHA"], "wrong web image revision"
+          client.close()
+          print("The web image served the expected commit and a 1200x630 PNG.")
           PY
 
       - name: Exercise backend image native STEP parser
@@ -739,7 +1128,7 @@ jobs:
             --arg source_sha "$GITHUB_SHA" \
             --arg backend_local_image_id "$BACKEND_IMAGE_ID" \
             --arg frontend_local_image_id "$FRONTEND_IMAGE_ID" \
-            '{claim: "CI_BUILD_PROOF", source_sha: $source_sha, backend_local_image_id: $backend_local_image_id, frontend_local_image_id: $frontend_local_image_id}' \
+            '{claim: "CI_BUILD_PROOF", authority: false, source_sha: $source_sha, backend_local_image_id: $backend_local_image_id, frontend_local_image_id: $frontend_local_image_id}' \
             > outputs/security-proof/build-manifest.json
 
       - name: Upload container build and security evidence

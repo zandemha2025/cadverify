@@ -52,6 +52,17 @@ Continue the classic journey with the pinned STEP cube. At 1,000 parts the saved
 4. In `test_outbound_copies.py` check the public and RFQ copies. A $10 original unit with a declared 35% range must show $6.50 to $13.50 on both. The private $15 adjustment and measured $9.90 to $10.10 range must stay private. Without the declared percentage, omit the range.
 5. In `test_weldment_costing.py` compare a welded frame’s unit price with the center of its range. Check the ten-frame order independently of the rounded unit price.
 
+## Check who can start an upload
+
+In the enterprise build, keep the signed-in account and active organization separate. Test both sides of each boundary.
+
+1. In `site-conversion.mjs`, simulate a read-only account with an admin membership. **Check a part** stays disabled. Require a 200 from the page and the access policy. Before the first upload, **Open your parts** must show the **Parts** heading and **No parts**. Background traffic can continue during the check. Change only the account permission after picking a file in `workspace-binding.test.ts`. The browser must keep the file local.
+2. Delay the phone check until after Home appears, then turn off text delivery. Look for **Phone codes unavailable**, a support link and a retry. Require zero phone requests and no number field. Restore delivery and retry. The form should return without sending a message.
+3. With a Pro plan and a separate free batch allowance, require phone verification only for batches. At 320 and 1440 pixels, check **Recent batches** and the single-part picker. The batch picker stays closed until delivery returns. Use `catalog-model.test.ts` to check incomplete replies.
+4. Inspect the controlled-upload notice on Home, Check and Batches. In `session-browser.mjs`, pause a disposable workspace through its real policy API. Check the owner and viewer separately. Only the owner may open **Organization controls**. Check the 320-pixel frame, lift the pause and recheck the picker.
+
+Keep the simulated service responses separate from the policy change in the disposable database. Neither test contacts an SMS provider or submits a customer file.
+
 ## Check a part in the workspace
 
 1. Choose an empty file and a file with the wrong extension. Exercise the 2 GB limit with a simulated file size. None should start a check. Set the size of a synthetic STEP file to 1 GiB, below the transfer ceiling. Inspect the authenticated capability response from the test worker. When that limit is lower, the browser must offer a different file without transmitting CAD, a filename or a hash. Check `step-size-refusal-320.png`. Pick a generated solid, read back the saved record and match its filename, private status and SHA-256 digest. Verify the volume independently. Check that the summary reports the save and explains that material and quantity affect prices.
@@ -67,6 +78,10 @@ Continue the classic journey with the pinned STEP cube. At 1,000 parts the saved
    - At 390 pixels, start a direct STL check, hide progress and return Home before the validation response. Compare the link in **Work in progress** with the saved price ID. Open it and check the file hash, material, privacy and focus on **Ways to make it**. Inspect `direct-bar-390` and `direct-opened-390`. Use `part/work-price.test.ts` to repeat with the same bytes and different materials. Use `work/work-resume.test.ts` to check that another price and the history for this part keep the new link visible.
 4. Run `checked-record.test.ts`, `stored-check-model.test.ts`, `kept-job-model.test.ts`, `home-derive.test.ts` and `home/data.test.ts`. Compare two materials on the same geometry. A missing, malformed or mismatched record must keep the price unavailable. A fresh visit without a requested price may still open the current record.
 5. Run `test_stored_check_receipt.py`, `test_data_deletion_checks.py` and the PostgreSQL cases in `test_data_deletion_pg.py`. For a completed worker result, delete the part as its owner. Confirm the check list, check detail and old upload status no longer expose the deleted name or hash. A sibling part, a different organization and a catalog ZIP must remain intact. Verify that a running job can finish and a stalled one does not block deletion.
+
+## Check a pending deletion receipt
+
+Use [the retention journey](../../../../scripts/enterprise/retention-browser.mjs) in **Signed enterprise decisions** with a disposable organization. Close it and select **Check status**. The same administrator must see the same receipt in the workspace named on the original receipt. The refresh must keep the cleanup pending until the final check. Inspect `retention/organization-refreshed.png` at 320 pixels in right-to-left layout. Verify the other member is signed out. Close a separate disposable account and confirm it offers no further status check. This exercise cannot confirm disposal at a hosting provider.
 
 ## Finished prices on a saved part
 
@@ -92,6 +107,16 @@ Review `conversion/finished-price.json` and the `finished-*.png` images. Require
 3. At 320 pixels, open a link naming both saved records. Expect **Saved price unavailable** and no price sheet. Go Back and verify the original 25-unit order again.
 4. Review `finished-ambiguous-320.png`, the `finished-repriced*.png` frames and the quantity entry in `conversion/finished-price.json`. Reopen the earlier 10,000-unit record.
 
+### Find a price on an older record
+
+1. Open the earlier aluminum record at **100** and select **5-axis milling**. At 1440 pixels use the keyboard to open search and choose **Cheapest at 10,000**. At 320 pixels type `cheapest at 10000` and tap the result. Match the price to the saved 3-axis milling estimate. Inspect `finished-search-*` and `finished-search-price-*`.
+2. Open **Specs** from search. Check that aluminum is selected at the same price. Return to **Cost** and search for **Cost breakdown**. Expect one matching command. In the breakdown check the line total per part, grade and quantity. Compare the record ID on all three pages. Inspect `finished-search-specs-*` and `finished-search-lines-*`.
+
+### Correct a price without losing its lot size
+
+1. Reopen the saved $12.40 for two. Choose **Change**, enter `18,50` for ten and cancel after the warning. Reopen the fields and check the original price and count. Saving them unchanged should make no request.
+2. Enter $1.005 for seven parts at 1440 pixels. The display rounds the per-part amount to $0.143571. Reload and check that **Change** still shows $1.005 and seven. Repeat at 320 pixels with $0.004 for one part. Match both writes to their responses and to `finished-corrected-price-*`. Confirm the original estimate and decision still match the saved record.
+
 ### Follow a selected price
 
 The same browser job compares a saved row against what a person reads. Keep the test account, file and rates on the disposable runner. Use the fresh aluminum response for the amounts.
@@ -102,15 +127,35 @@ The same browser job compares a saved row against what a person reads. Keep the 
 4. Open the older method link without a grade at 99. Require an unavailable message with no amount. Choose the offered 100-part price and verify the same saved record. Inspect `finished-unpriced-order-1440.png`.
 5. In **Decision**, repeat the two milling choices at 100 parts and 320 pixels. The headline and open evidence must use the same method, material and price. Inspect `finished-decision-evidence-320.png`. Choose **Keep buying from our supplier**. The headline must show the $6.20 entered earlier, with its source and no modeled range. Inspect `finished-supplier-price-320.png`. Changing selections must leave the write count at one.
 
+### Add a machine to the same part
+
+In the hosted [machine comparison](../../../../frontend/scripts/machine-compare.mjs), start with the saved aluminum part and no machines. On pull requests the catalog fixture adds Chinese and Arabic text and a long asset number to one mill’s name. On main use its ordinary catalog name. Its capabilities and rates stay unchanged. Save the mill once. If the first response has no saved result, keep the old record and offer a retry. The retry uses the stored file and no additional check.
+
+Open `finished-price.json`. Under `machineComparisons`, check the button positions before selecting a quantity and again in **Before** and **Now**. All six order sizes must fit inside the panel. Each button must be at least 44 pixels high and receive a click at its center. A page that fits the window can still hide the last quantity inside a panel.
+
+* At 320 pixels, select 10,000. In `machine-now-320.png`, read the entire quantity and the machine name. In `machine-lines-320.png`, compare $37.4319 outside with $28.716 in-house. The navigation must leave the figures clear.
+* At 390 and 1280 pixels, select 100. The same rates give $46.7115 outside and $37.9956 in-house. Compare `machine-before-1280.png` with `machine-now-1280.png`. Both button labels must stay on one line. Check that the price sits clear of all three machine dimensions, including the 508 mm height. Compare the same price in `machine-card-1181.png` and `machine-card-1440.png`. The word **each** can wrap. All digits of $37.9956 must stay together.
+* At 1181, 1280 and 1440 pixels, read **Desk organizer — T-slot.stl** in full. Check `heading` in the saved comparison. Leave at least 8 pixels between the name and the tools (`toolGap`). Check the center of all six actions from **X-ray** through **Delete** without activating them. Each must receive the pointer. The tools must clear the enlarged model (`modelGap` greater than zero).
+* Open **Next steps**, go back and choose **Decide**. Refresh. Verify that the decision belongs to the same part and the new saved record. The [control tests](../../../../frontend/scripts/machine-compare.test.mjs) reject clipped or blocked controls and a different machine name.
+
 ### Compare your machine with a job shop
 
-Use the browser’s disposable response for the same 3-axis operation, material and 100 parts. The job shop should show $19.73 each and 7 to 10 days. Switch to the existing supplier and back. The job shop must keep its own amount and dates. Its card must leave out machine time, confidence and cost lines from the $46.71 in-house estimate. Check `finished-job-shop-320.png` and `finished-job-shop-1440.png`. Confirm zero writes to the decision, then compare the saved recommendation and estimates with the originals.
+Use the browser’s disposable response for the same 3-axis operation, material and 100 parts. The job shop should show $19.73 each and 7 to 10 days. Switch to the existing supplier and back. The job shop must keep its own amount and dates. Its card must leave out machine time, confidence and cost lines from the in-house estimate for that record. Check `finished-job-shop-320.png` and `finished-job-shop-1440.png`. Reopen Make with the practice response set to an outside decision at $19.7301. The summary and 3-axis row must agree. Expand the row and check for the job shop’s 7 to 10 days. Remove just the outside offer from the response and reload. Both amounts should say “Not priced” and the choice should still say “outside”. Inspect `finished-job-saved-*.png` and `finished-job-withdrawn-*.png`, including the row captures at 320 and 1440. Confirm zero writes to the decision, then compare the saved recommendation and estimates with the originals.
+
+In a separate response keep the price of 10,000 pieces and reduce its input total to $0.0040. Compare the warning and unchanged price on the part and its saved record. Neither view should add a rounding line for the missing cost. Check `finished-gap-part-*.png` and `finished-gap-record-*.png` at both widths.
 
 Repeat the comparison in the Node tests with equal prices, a missing operation and a duplicate row. Opening History, copying the decision or inspecting saved costs must preserve which side supplied the figure.
 
-### Recheck a saved machine and approve an order
+In the adjusted case, the saved manufacturing recommendation costs more than the shop offer. Check **Review the saved pick** in `finished-job-review-320.png` and `finished-job-review-1440.png`. The test verifies the wording without writing a new decision.
 
-In the hosted conversion job, add a machine with a long multilingual label on the pull request. On the main push, use the unchanged catalog name. Use the retained aluminum file. Simulate a missing save receipt. Retry without uploading or using another check. Match the returned file hash and saved result. At 320, 390 and 1280 pixels, compare the same quantity before and after. Inspect `machine-before-*`, `machine-now-*` and `machine-lines-*`. At 1181 and 1440 pixels check the price, all three dimensions and the complete quantity picker in `machine-card-*`.
+### Match saved prices and annual spend
+
+Use the same revision in both hosted jobs. The classic runner serves the earlier Programs page. The signed [coverage journey](../../../../scripts/enterprise/coverage-browser.mjs) serves the current one.
+
+* In the classic runner, open the saved steel and polymer estimates at 100 pieces. Check $7.2657 against $5.193 and a difference of −$2.0727. At 5,000 and 12,000, only one side has a price. Look for the missing comparisons in `saved-prices-320.png` and `saved-prices-1440.png`. Check $85,963.20 a year for 12,000 steel parts at $7.1636.
+* In the signed journey, open the program after rechecking the desk organizer. Compare the program card, total and member row in `programs-v4-320.png` and `programs-v4-1440.png`. At 25 parts and $51.4365 each, all three should say $1,285.91 a year.
+
+### Approve the order you compared
 
 Follow **Decide** and reload the saved result. At 320 and 390 pixels the five controls must sit above the decision with room for each label. Inspect both `machine-decision-*` frames.
 
@@ -144,10 +189,6 @@ Download the conversion job artifact and inspect the frames and `evidence.json` 
 
 ## Classic Verify
 
-After approval in the P7 journey, preview a changed supplier and changed rates on the two list reads. Check **Stale** in history and **Previously approved** in RFQ selection. The supplier change requires a draft. The rates warning asks for review. Remove both previews and verify that the saved approval and its timestamps remain unchanged. These display checks do not exercise release authorization.
-
-At 12,000 units the synthetic stainless part should show $7.1636 each in Verify and $85,963.20 per year in Programs. A result of $85,920 used the rounded unit price. In the copied comparison, keep a $0.00245 job shop price distinct from the in-house estimate.
-
 Run the human and enterprise browser jobs with disposable accounts. After signup, wait for the enabled **Check your first CAD part** control and the empty account’s upload prompt. A change to the Verify URL can precede the records response.
 
 The STEP checks wait for both the stage preview and the cost result. A failed response, aborted body, missing GLB header or truncated payload must fail the journey. In the repeated verification case, navigate to Records while the cost response is pending. Let the preview finish before loading another document. Run `scripts/e2e/verify-ready.test.mjs` for the ordering and failure controls.
@@ -175,9 +216,18 @@ For a seven-day cohort, start with each consenting visitor’s first homepage `$
 * Run `analytics.test.ts` and `signup-click.test.ts` with synthetic account changes. Test a fresh tab with a prior identity, delayed analytics startup and a late profile response. Confirm each anonymous visit keeps its own identity. Verify that the homepage label survives event filtering. These checks cannot confirm vendor delivery.
 * `site_demo_started` and `site_order_size_changed` describe optional exploration. Neither is required for signup. Compare visitors with and without those steps without assuming the demo caused the difference.
 * Count `pilot_request_received` separately. It records a request with a receipt, not a booked meeting. No form fields or receipt values go in this event.
+* Open a decision with analytics previously enabled. In the decision browser test, require no automatic write to the account profile. Then withdraw consent. Only one denial without attribution can reach the profile endpoint. Check a second tab with `analytics.test.ts`.
 * Refuse analytics on Do Not Track and before consent. The visitor tool and session replay stay off the homepage, signup, workspace and supplier links. Never append file or part metadata, prices, email, receipt IDs or other user fields to the new event calls.
 
 Run `lib/site/activation.test.ts` and `components/v4/part/stored-check.test.ts` for result outcomes. Run `components/site/signup-click.test.ts` with the consent and analytics tests. It uses the real signup link and click handlers with inert substitutes for the analytics services. With analytics consent, count one click even if visitor identification also forces a full page change. Require zero after consent withdrawal. These checks do not verify vendor delivery.
+
+### Verify one consented conversion
+
+Read `measurement/receipt.json` from the hosted conversion job. `frontend/scripts/activation-path.mjs` starts the same production web build in an isolated process. It uses a new disposable account and a random analytics project key. The browser intercepts requests before they can reach an external service. Leave recording and visitor identification off. Only the loopback process with the disposable test key accepts automated analytics events. The live project keeps its user agent filter.
+
+Check that zero requests precede consent, including while the dialog is open. Verify that both the signup and the authenticated profile request retain the choice. The homepage view and signup click must have the same visitor. The SDK’s identity event must connect that visitor to the account that opens the result. Look for exactly one identity link and one password signup. Wait for `saved_part_result_ready` while the answer is still closed. Then choose **Open result**. The same account must report one ready event and one opening, both from the same site. Record the file selection and the tap on **Open result** in the browser before the page handles each action. Check that signup precedes file selection, then the result becomes ready, the visitor taps, the answer receives focus and the app counts the opening. Earlier focus fails the check even if the SDK delivers that event later. Profile synchronization and delivery can finish later. A saved price alone must count zero. A recording or any tested private value in the captured event bodies fails the run. The receipt contains counts and statuses only.
+
+`activation-events.test.mjs` exercises missing, duplicate, cross-account and private events plus the request encodings. These checks prove what the browser attempted to send in the isolated configuration. The vendor’s ingestion, identity resolution and production conversion rate remain unverified.
 
 ## Revoke consent with limited browser storage
 

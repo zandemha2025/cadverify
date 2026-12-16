@@ -20,6 +20,7 @@ function compile(path: string) {
 const shell = compile("./site-shell.tsx");
 const analytics = compile("../analytics.tsx");
 const client = compile("../../lib/analytics.ts");
+const processors = compile("../../lib/processors.ts");
 
 function capturePhase() {
   const clicks = new Set<(event: MouseEvent) => void>();
@@ -42,13 +43,13 @@ function capturePhase() {
 
 // Deliver one nested icon click in browser order. The visitor script and analytics
 // provider are inert substitutes. Navigation and measurement use the real handlers.
-type Visit = { path?: string; user?: number | null; identity?: string };
-function visit(choices: privacy.PrivacyChoices | null, dnt = false, { path = "/platform", user, identity = "anonymous" }: Visit = {}) {
+type Visit = { path?: string; user?: number | null; identity?: string; blocked?: boolean };
+function visit(choices: privacy.PrivacyChoices | null, dnt = false, { path = "/platform", user, identity = "anonymous", blocked = false }: Visit = {}) {
   const events: unknown[][] = [];
   const jumps: string[] = [];
   const location = Object.assign(new URL(path, "https://scalecad.ai"), { assign: (url: string) => jumps.push(url) });
   const window = capturePhase();
-  const document = capturePhase();
+  const document = Object.assign(capturePhase(), { documentElement: { dataset: { processors: blocked ? "off" : "on" } } });
   const session = { user: user ?? null, passwordSignup: true };
   const state: unknown[] = [];
   let index = 0;
@@ -56,6 +57,7 @@ function visit(choices: privacy.PrivacyChoices | null, dnt = false, { path = "/p
   const react = {
     createContext: () => ({}), useContext: () => session, useRef: (current: unknown) => ({ current }),
     useEffect: (effect: () => void) => effects.push(effect),
+    useSyncExternalStore: (_subscribe: unknown, snapshot: () => boolean) => snapshot(),
     useState(initial: unknown) {
       const i = index++;
       if (i === state.length) state.push(initial);
@@ -106,6 +108,8 @@ function visit(choices: privacy.PrivacyChoices | null, dnt = false, { path = "/p
     runInNewContext(source, { exports, require: (name: string) => modules[name] ?? {}, window, document, location, HTMLAnchorElement: Anchor, Element: Icon, URL, Event });
     return exports;
   }
+  const policy = load(processors) as typeof import("../../lib/processors");
+  modules["./processors.ts"] = modules["@/lib/processors"] = policy;
   const lib = load(client) as typeof import("../../lib/analytics");
   modules["@/lib/analytics"] = lib;
   const release = user === undefined ? undefined : lib.bindAccountAnalytics(user ?? undefined, "site");
@@ -113,7 +117,7 @@ function visit(choices: privacy.PrivacyChoices | null, dnt = false, { path = "/p
   const { SiteCta } = load(shell) as typeof import("./site-shell");
   function mount() {
     index = 0;
-    Analytics({ token: "fixture" });
+    Analytics({ token: "fixture", blocked });
     const cleanups = effects.splice(0).map(run => run());
     return () => cleanups.forEach(cleanup => cleanup?.());
   }
@@ -132,7 +136,7 @@ function visit(choices: privacy.PrivacyChoices | null, dnt = false, { path = "/p
     if (!event.cancelBubble) props.onClick?.(event);
     return structuredClone(events);
   }
-  return { click, jumps, session, unmount, initialEvents, beforeSend, withdraw: () => { choices = null; } };
+  return { click, jumps, session, unmount, initialEvents, beforeSend, restrict: policy.restrictDocument, withdraw: () => { choices = null; } };
 }
 
 test("a restored identity is replaced before the first view and stale SDK events are dropped", () => {
@@ -166,12 +170,30 @@ test("only a known signed-out homepage visit enters the opt-in cohort", () => {
   }
 });
 
+test("a restricted document records neither a visit nor a signup action despite browser preferences", () => {
+  const page = visit({ ...privacy.NONE, analytics: true, visitors: true }, false, { path: "/", user: null, blocked: true });
+  assert.deepEqual(page.initialEvents, []);
+  assert.deepEqual(page.click(), []);
+  assert.deepEqual(page.jumps, []);
+  page.unmount();
+});
+
+test("once a refresh restricts this document even a pending SDK callback drops the event", () => {
+  const page = visit({ ...privacy.NONE, analytics: true }, false, { path: "/", user: null });
+  const capture = () => page.beforeSend({ event: "$autocapture", properties: { distinct_id: "anonymous" } });
+  assert(capture());
+  page.restrict();
+  assert.equal(capture(), null);
+  assert.deepEqual(page.click(), []);
+  page.unmount();
+});
+
 test("one create-account click survives the public visitor tool's required document change", () => {
   for (const visitors of [false, true]) {
     const page = visit({ ...privacy.NONE, analytics: true, visitors });
     const measured = page.click();
     assert.deepEqual(page.jumps, visitors ? ["https://scalecad.ai/signup"] : []);
-    assert.deepEqual(measured, [["site_create_account_clicked", {}]], `visitors=${visitors}`);
+    assert.deepEqual(measured, [["site_create_account_clicked", {}, { send_instantly: true }]], `visitors=${visitors}`);
     page.session.user = 3;
     assert.deepEqual(page.click(), []);
     page.session.user = null;

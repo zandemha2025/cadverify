@@ -19,12 +19,13 @@ export function checkInvoiceLabel(label, line) {
 }
 
 async function checkSource(dialog, center, unobstructed) {
-  const group = dialog.getByRole("radiogroup", { name: "What these numbers are" });
-  await group.getByRole("radio", { name: "What we paid a supplier", checked: true }).waitFor();
-  await center(group);
-  const choices = group.getByRole("radio");
-  assert.equal(await choices.count(), 2);
-  for (const choice of await choices.all()) assert(await unobstructed(choice), "Invoice source choice is covered");
+  const source = dialog.getByRole("combobox", { name: "Source for rows without a kind", exact: true });
+  await source.waitFor();
+  assert.equal(await source.inputValue(), "bought");
+  assert.deepEqual(await source.locator("option").allTextContents(),
+    ["In-house job", "Supplier invoice or PO receipt", "Supplier quote"]);
+  await center(source);
+  assert(await unobstructed(source), "Invoice source is covered");
 }
 
 /** Read the real preview for the checked organizer, then cancel without importing any rows. */
@@ -81,6 +82,7 @@ export async function checkInvoicePreview({ page, base, metal, proof, frame, sel
       }));
       labels.forEach((label, i) => checkInvoiceLabel(label, lines[i]));
       for (const [i, invoice] of invoices.entries()) {
+        await rows.nth(i).getByText("Invoice or PO receipt", { exact: true }).waitFor();
         const price = rows.nth(i).getByText(invoice.label, { exact: false });
         await center(price);
         assert(await unobstructed(price), "Invoice price is covered");

@@ -29,7 +29,7 @@ export function useMachineFacts(): MachineFacts | null {
     const rot = cost?.routing?.drivers?.rotational;
     return machineFacts({
       features: v?.features ?? null,
-      size: v?.geometry.bounding_box_mm ?? cost?.geometry.bbox_mm ?? null,
+      size: v?.geometry.bounding_box_mm ?? cost?.geometry?.bbox_mm ?? null,
       rotational: typeof rot === "boolean" ? rot : null,
       estimate,
       machine,

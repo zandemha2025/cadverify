@@ -274,30 +274,31 @@ function HallmarkPanel() {
     void refresh();
   }, [refresh]);
 
-  const nReal = (records ?? []).filter((r) => !r.stand_in).length;
-  const nStandin = (records ?? []).filter((r) => r.stand_in).length;
+  const nReal = (records ?? []).filter((r) => r.calibration_eligible === true).length;
+  const excluded = (records?.length ?? 0) - nReal;
   const validated = !!result?.validated;
 
   const onRecalibrate = useCallback(async () => {
     setBusy(true);
     setShortfall(null);
+    setResult(null);
     try {
       const r = await recalibrate();
       setResult(r);
       if (r.validated) {
-        toast.success(`Bands flipped: measured · ${r.claim ?? "held-out residuals"}`);
+        toast.success(r.claim ?? "Measured ranges are available for eligible methods.");
       } else {
-        toast.message("Recalibrated — bands stay hatched", {
-          description: "no REAL held-out residuals yet; 'validated' only ever means measured",
+        toast.message("No measured range yet", {
+          description: "Each method needs at least three usable held-out results.",
         });
       }
     } catch (err) {
       if (err instanceof ApiError && err.status === 422) {
         const body = err.body as { detail?: InsufficientGroundTruth } | null;
         if (body?.detail) setShortfall(body.detail);
-        toast.message("Recalibration refused — below the floor", {
+        toast.message("More eligible jobs needed", {
           description: body?.detail
-            ? `${body.detail.n_real} real of ${body.detail.min_real} needed · band stays hatched`
+            ? `${body.detail.n_real} of ${body.detail.min_real} jobs available for recalibration.`
             : "insufficient real ground truth",
         });
       } else {
@@ -316,6 +317,8 @@ function HallmarkPanel() {
       try {
         const s = await importGroundTruthCsv(file);
         setCsvResult(s);
+        setResult(null);
+        setShortfall(null);
         toast.success(`Sent reality back: ${s.imported} imported · skipped ${s.skipped}`);
         if (s.errors.length) {
           toast.message(`${s.errors.length} row error(s)`, {
@@ -333,9 +336,9 @@ function HallmarkPanel() {
     [refresh]
   );
 
-  const statusText = validated
-    ? `validated (measured)${result?.claim ? ` · ${result.claim}` : ""} · from ${result?.n_real} real held-out records`
-    : `validation status: n=${nReal} real · every band hatched · 'validated' here will only ever mean measured`;
+  const statusText = result
+    ? `${result.n_records - result.n_skipped} jobs with estimates · ${result.n_real} held out. ${result.claim ?? ""}`
+    : "The pool counts eligible records before costing and splitting. Recalibration needs eight jobs with estimates and three held-out observations per measured method.";
 
   return (
     <section style={{ border: `1.5px solid ${C.ink}`, borderRadius: 16, background: C.panel, padding: "20px 22px" }}>
@@ -344,7 +347,7 @@ function HallmarkPanel() {
       <div style={{ marginTop: 12, border: `1.5px dashed #c9cbd0`, borderRadius: 12, padding: 18, textAlign: "center" }}>
         <p style={{ margin: 0, fontSize: 13.5, fontWeight: 500 }}>Send reality back</p>
         <p style={{ margin: "6px 0 0", fontSize: 11.5, color: C.ink45 }}>
-          drop actual hours &amp; invoiced costs (CSV) — the engine validates on parts it never saw
+          Import in-house jobs as CSV. Supplier prices stay outside the study. Recalibration marks earlier cost decisions stale.
         </p>
         <p style={{ margin: "6px 0 0", fontSize: 11.5, color: C.ink45 }}>
           STL coordinates default to mm. For inch-authored STL, include a source_units column set to inch.
@@ -407,8 +410,8 @@ function HallmarkPanel() {
         ) : (
           <>
             <RowKV k="real records (held-out pool)" v={String(nReal)} vColor={nReal > 0 ? C.ink : C.ink45} />
-            <RowKV k="stand-ins (never validate)" v={String(nStandin)} vColor={C.ink45} />
-            <RowKV k="floor to validate" v="8 real" vColor={C.ink45} />
+            <RowKV k="excluded records" v={String(excluded)} vColor={C.ink45} />
+            <RowKV k="floor to validate" v="8 real jobs with estimates" vColor={C.ink45} />
           </>
         )}
       </div>
@@ -435,7 +438,6 @@ function HallmarkPanel() {
 
       {shortfall && (
         <p style={{ margin: "8px 0 0", fontFamily: MONO, fontSize: 10.5, color: C.cond }}>
-          recalibration refused: {shortfall.n_real} real of {shortfall.min_real} needed —{" "}
           {shortfall.reason}
         </p>
       )}
@@ -459,9 +461,8 @@ function HallmarkPanel() {
 
       <div style={{ marginTop: 14, borderTop: `1px solid #efeff2`, paddingTop: 10 }}>
         <p style={{ margin: 0, fontFamily: MONO, fontSize: 10, color: C.ink40, lineHeight: 1.7 }}>
-          what happens when enough actuals arrive: received → residuals on held-out parts the model
-          never saw → the flip (hatched → solid, the word becomes &ldquo;measured&rdquo;) → the org
-          ripple across records.
+          Only eligible in-house USD costs count. Eight records allow a private fit.
+          The held-out subset may be smaller. This check cannot establish supplier accuracy.
         </p>
       </div>
       {error && (

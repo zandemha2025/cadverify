@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { UI_V4 } from "./ui-v4-flag.ts";
-import { billingStatus, formatProPrice, isStripeUrl, parsePlans, FALLBACK_PLANS, requestCheckout, requestPortal, resetBillingStatusCache, PRO_SIGN_IN_HREF } from "./billing.ts";
+import { billingStatus, formatProPrice, publicProPrice, isStripeUrl, parsePlans, FALLBACK_PLANS, requestCheckout, requestPortal, resetBillingStatusCache, PRO_SIGN_IN_HREF } from "./billing.ts";
 
 function fake(status: number, body: unknown, calls: Array<{ url: string; init?: RequestInit }> = []) {
   return (async (url: string, init?: RequestInit) => {
@@ -82,4 +82,15 @@ test("plan facts fall back to documented defaults when the API is partial", () =
   });
   assert.deepEqual(parsePlans(null), FALLBACK_PLANS);
   assert.equal(parsePlans({ pro: { checkout_available: "yes", price: { unit_amount: "149" } } }).pro.checkout_available, false);
+});
+
+test("home and pricing use a real checkout interval or switch to inquiry", () => {
+  const offer = { checkout_available: true, monthly_checks: 60, price: { unit_amount: 14900, currency: "usd", interval: "month" } };
+  assert.equal(publicProPrice(offer), "$149/mo");
+  assert.equal(publicProPrice({ ...offer, price: { ...offer.price, interval: "year" } }), "$149/yr");
+  assert.equal(publicProPrice(FALLBACK_PLANS.pro), null);
+  assert.equal(publicProPrice({ ...offer, checkout_available: false }), null);
+  for (const invalid of [{ currency: "eur" }, { interval: "unknown" }, { unit_amount: -10 }, { unit_amount: 1.34 }]) {
+    assert.equal(publicProPrice({ ...offer, price: { ...offer.price, ...invalid } }), null);
+  }
 });

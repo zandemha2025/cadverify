@@ -16,6 +16,7 @@ import { R } from "../routes";
 import { cx } from "../ui";
 import { usePart, type ShopUpdate } from "../part/ctx";
 import { setPanel } from "../part/store";
+import { declaredMaterial } from "../part/material-choice";
 import { qtyWord } from "../part/model";
 import { ahaModel, ranOnMachines } from "./first-run";
 import "./onboard.css";
@@ -145,7 +146,7 @@ export function Aha({ rc }: { rc: ShopComparison }) {
           <div style={{ display: "flex", gap: 8, padding: "6px 12px" }}>
             {p.canRecheck || rc.file ? (
               <button className="btn ink sm" type="button" onClick={() => p.recheck({
-                materialClass: rc.before.material_class,
+                materialClass: declaredMaterial(rc.before) ?? null,
                 shop: { before: rc.before, machines: rc.machines, file: rc.file },
               })}>
                 Re-check again

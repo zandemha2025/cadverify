@@ -126,6 +126,42 @@ function report(extra: Partial<CostReport> = {}): CostReport {
   };
 }
 
+test("Workbench leaves incomplete prices out of comparisons, the chart and copied text", () => {
+  const hidden = est("binder_jetting", 10, 15, { missing_operations: ["inspection"] });
+  const clear = est("wire_edm", 10, 31);
+  const r = report({ estimates: [hidden, clear, est("forging", 100, 1, { spec_excluded: true })] });
+  assert.deepEqual(costedQtys(r), [10]);
+  assert.deepEqual(methodsAt(r, 10).map((m) => m.unit), [31]);
+  assert.deepEqual(compareByQty(r).rows.map((m) => m.process), ["wire_edm"]);
+  assert.deepEqual(compareByRates([{ id: "base", report: r }], 10).map((m) => m.process), ["wire_edm"]);
+  assert.deepEqual(deriveBreakeven(r)?.curves.map((c) => c.process), ["wire_edm"]);
+  assert.doesNotMatch(decisionSummary(r, null, 10), /\$15\.00/);
+  r.decision!.crossover_qty = 50;
+  assert.equal(crossText(r), "No tooling crossover");
+  assert.equal(redesignNote(r)?.text, "No finished price is available.");
+  assert.doesNotMatch(decisionSummary(r, null, 10), /pays off/);
+});
+
+test("a valid lot cannot price a different lot with a missing operation", () => {
+  const r = report({
+    estimates: [
+      est("wire_edm", 10, 1, { route_complete: false }),
+      est("wire_edm", 100, 10),
+      est("binder_jetting", 10, 15),
+    ],
+  });
+  const be = deriveBreakeven(r)!;
+  assert.equal(estimateFor(r, "wire_edm", 10), null);
+  assert.equal(decisionAt(r, be, 10)?.unit, 15);
+  assert.equal(decisionAt(r, be, 100)?.unit, 10);
+  assert.deepEqual(costsAt(be, 10).map((c) => c.process), ["binder_jetting"]);
+  r.estimates.pop();
+  const matrix = methodMatrix(validation(), r, 10, []);
+  assert.equal(matrix.qty, 10);
+  assert.equal(matrix.rows.find((e) => e.process === "wire_edm")?.cost, null);
+  assert.doesNotMatch(chartModel(be, 10, "wire_edm", 10000).aria, /At 10:/);
+});
+
 const issue = (code: string, severity: "error" | "warning" | "info", faces: number[] = [], extra = {}) => ({
   code, severity, message: `${code} message.`, fix_suggestion: null, affected_faces_sample: faces, ...extra,
 });
@@ -174,12 +210,44 @@ test("form round trip keeps the shop and overrides; sameForm ignores spacing", (
   assert.ok(!sameForm(optionsToForm(opts), { ...DEFAULT_FORM, qty: "50,5000", cav: "2" }));
 });
 
+test("automatic, explicit polymer and returning to automatic are distinct edits", () => {
+  const automatic = formToOptions(DEFAULT_FORM);
+  assert.equal(automatic.material_class, null);
+  const polymer = { ...DEFAULT_FORM, mat: "polymer" };
+  assert.ok(!sameForm(DEFAULT_FORM, polymer));
+  const declared = formToOptions(polymer, automatic);
+  assert.equal(declared.material_class, "polymer");
+  assert.ok(sameForm(optionsToForm(declared), polymer));
+  assert.equal(formToOptions(DEFAULT_FORM, declared).material_class, null);
+});
+
+test("changing quantity on a reopened part carries only a user-declared material", () => {
+  for (const [material, source, expected] of [
+    ["steel", "CAD", null],
+    ["polymer", "DEFAULT", null],
+    ["stainless", null, null],
+    ["polymer", "USER", "polymer"],
+    ["steel", "USER", "steel"],
+  ] as const) {
+    const saved = report({ material_class: material });
+    if (source) saved.assumptions.push({
+      name: "material_class", unit: material, value: 0, source: "material",
+      provenance: source,
+    });
+    const opts = optionsFromReport(saved, []);
+    assert.equal(opts.material_class, expected, `${source} ${material}`);
+    const next = formToOptions({ ...optionsToForm(opts), qty: "120" }, opts);
+    assert.equal(next.material_class, expected);
+    assert.equal(next.qty, "120");
+  }
+});
+
 test("options read back off a saved report", () => {
   const o = optionsFromReport(report({ notes: ["Calibrated to shop 'Midwest Precision CNC' (region US): 19 rate(s). Source: export."] }), [
     { id: "midwest-precision-cnc", name: "Midwest Precision CNC", region: "US", source: null },
   ]);
   assert.equal(o.qty, "1,10,100");
-  assert.equal(o.material_class, "stainless");
+  assert.equal(o.material_class, null, "the saved result has no material declaration");
   assert.equal(o.complexity, "complex");
   assert.equal(o.cavities, 2);
   assert.equal(o.shop, "midwest-precision-cnc");
@@ -367,6 +435,13 @@ test("history rows and the copied summary use the engine's own numbers", () => {
   assert.equal(rows[1].title, "No make-now pick");
   assert.equal(rows[1].sub, "10 and 100 · tooling pays off near 4,018");
   assert.equal(rows[1].tag, "Approved");
+  const [changed] = historyRows([{
+    id: "c", filename: "x", file_type: "iges", label: null, make_now_process: null, crossover_qty: null,
+    quantities: [100], created_at: "2026-10-18T05:00:22Z", is_public: false, share_url: null,
+    approval_status: "approved", user_disposition: "supplier", supplier_basis_changed: true,
+  }], null);
+  assert.equal(changed.tag, "Out of date");
+  assert.equal(changed.chip, "c-warn");
   assert.equal(rows[1].share, "Shared");
   const s = decisionSummary(report(), validation(), 10).split("\n");
   assert.equal(s[0], "ScaleCAD — bored-block-mm.iges");

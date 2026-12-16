@@ -31,6 +31,7 @@ import { completedCheck, openSavedAnswer, type CheckReceipt } from "./checked-re
 import { invalidateSavedParts } from "../home/cache";
 import { trackLocalWork } from "./store-activity";
 import { WAITING_FOR_ROOM_ON_CHECKER, type StoredPhaseName } from "./stored-check-model";
+import { canPickStoredMaterial, storedOptions } from "./material-choice";
 
 export type StoredPhase = StoredPhaseName;
 
@@ -49,7 +50,7 @@ export interface StoredCheck {
   file: File | null;
   name: string;
   size: number;
-  materialClass: string;
+  materialClass?: string;
   orientation: string | null;
   phase: StoredPhase;
   /** Bytes hashed or uploaded (of ``size``) while in the browser phases. */
@@ -208,6 +209,7 @@ const SERVER_FAILURE: Record<string, string> = {
 
 interface ServerCheck extends CheckReceipt {
   check_id: string;
+  material_class?: string | null;
   upload_id: string | null;
   status: "queued" | "running" | "done" | "failed";
   stage: StoredPhase;
@@ -235,6 +237,7 @@ function fromServer(s: ServerCheck): Partial<StoredCheck> {
   const phase: StoredPhase = s.status === "done" ? "done" : s.status === "failed" ? "failed" : (s.stage ?? "queued");
   const link = s.source === "link" && s.link ? s.link : null;
   return {
+    ...("material_class" in s ? { materialClass: s.material_class ?? undefined } : {}),
     // A link's name is known once fetched (or from the link itself).
     ...(link ? { linkLabel: link.label, fetchedBytes: s.fetched_bytes ?? null, ...(s.filename ? { name: s.filename } : {}), ...(s.size_bytes ? { size: s.size_bytes } : {}) } : {}),
     phase,
@@ -325,7 +328,7 @@ async function run(id: number) {
     const res = await workspaceFetchRequired(`${API_BASE}/checks`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ direct_upload_id: uploadId, material_class: checks.get(id)?.materialClass ?? c0.materialClass, orientation: c0.orientation ?? undefined }),
+      body: JSON.stringify({ direct_upload_id: uploadId, ...storedOptions(checks.get(id) ?? c0) }),
     });
     const body = (await res.json().catch(() => null)) as ServerCheck & { detail?: { code?: string; message?: string }; code?: string; message?: string };
     if (!res.ok) {
@@ -369,7 +372,7 @@ async function runLink(id: number) {
     const res = await workspaceFetchRequired(`${API_BASE}/uploads/from-link`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ url: c0.link.url, filename: c0.link.filename ?? undefined, material_class: c0.materialClass, orientation: c0.orientation ?? undefined }),
+      body: JSON.stringify({ url: c0.link.url, filename: c0.link.filename ?? undefined, ...storedOptions(c0) }),
     });
     const body = (await res.json().catch(() => null)) as ServerCheck & { detail?: { code?: string; message?: string }; code?: string; message?: string };
     if (res.status >= 500 || (res.ok && !body?.check_id)) return unconfirmed(id);
@@ -399,7 +402,7 @@ export function startLinkCheck(url: string, opts: { filename?: string | null; ma
     file: null,
     name,
     size: 0,
-    materialClass: opts.materialClass ?? "polymer",
+    materialClass: opts.materialClass,
     orientation: opts.orientation ?? null,
     phase: "starting",
     sent: 0,
@@ -433,7 +436,7 @@ export function startStoredCheck(file: File, opts: { materialClass?: string; ori
     file,
     name: file.name,
     size: file.size,
-    materialClass: opts.materialClass ?? "polymer",
+    materialClass: opts.materialClass,
     orientation: opts.orientation ?? null,
     phase: "hashing",
     sent: 0,
@@ -469,7 +472,6 @@ export function followServerCheck(checkId: string): number {
     file: null,
     name: "Part",
     size: 0,
-    materialClass: "polymer",
     orientation: null,
     phase: "queued",
     sent: 0,
@@ -505,9 +507,9 @@ export function retryStoredCheck(id: number, file?: File, filename?: string | nu
 }
 
 /** The material the check prices in; it can change until the check starts (the upload runs first). */
-export function setStoredMaterial(id: number, materialClass: string): boolean {
+export function setStoredMaterial(id: number, materialClass?: string): boolean {
   const c = checks.get(id);
-  if (!c?.file || !["hashing", "uploading", "finishing"].includes(c.phase)) return false;
+  if (!c?.file || !canPickStoredMaterial(c.phase)) return false;
   patch(id, { materialClass });
   return true;
 }

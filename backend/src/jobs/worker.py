@@ -24,6 +24,7 @@ from src.jobs.batch_tasks import (
     sweep_orphaned_batches,
 )
 from src.jobs.heartbeat import worker_heartbeat, write_heartbeat
+from src.jobs.release_tasks import sweep_release_alerts
 from src.jobs.arq_backend import job_deserializer, job_serializer, reconcile_queued_jobs
 from src.jobs.reconstruction_tasks import run_reconstruction_job
 from src.jobs.design_tasks import run_design_generation_job
@@ -164,6 +165,7 @@ class WorkerSettings:
     # Runs every 5 minutes and once at worker startup as a backstop.
     cron_jobs = [
         cron(sync_customer_accounts, minute=set(range(60)), second={40}, run_at_startup=True),
+        cron(sweep_release_alerts, minute=set(range(60)), second={25}, run_at_startup=True),
         # Durable DB job rows are publication intent. Re-offer queued SAM and
         # reconstruction rows in case Redis accepted a request whose response
         # was lost, or Redis was unavailable when the API committed the row.

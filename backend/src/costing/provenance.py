@@ -103,6 +103,9 @@ class CostEstimate:
     # ce-07: a casting's or forging's finish machining, not in its price: {per_part_usd,
     # once_usd, source}. None for routes whose price is a finished part.
     finish_excluded: Optional[dict] = None
+    operation_scope: dict = field(default_factory=dict)
+    route_complete: bool = True
+    missing_operations: list[str] = field(default_factory=list)
 
     def assert_sums(self, tol: float = 0.01) -> None:
         """Hard invariant (gate G3): unit cost == sum of line items, or it is a bug."""

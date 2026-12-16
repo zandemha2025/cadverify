@@ -184,7 +184,7 @@ export function RepairView({ session, onPick, onBack }: { session: CheckSession;
     setDownload("ready");
     setOut({ s: "running" });
     const onWorker = (stage: string) => setOut((cur) => (cur.s === "running" ? { s: "running", worker: stage } : cur));
-    setOut(await repairPart(session.key, session.file, { materialClass: session.materialClass, onWorker }));
+    setOut(await repairPart(session.key, session.file, { materialClass: session.materialChosen ? session.materialClass : undefined, onWorker }));
   };
 
   const retryDownload = async (saved: SavedCopy) => {

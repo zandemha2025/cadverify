@@ -137,6 +137,17 @@ async def read_costable_mesh_artifact(
     return stl
 
 
+async def _protected(org_id: str, digest: str) -> bool:
+    # Local offline geometry tests have no tenant database.
+    if not os.getenv("DATABASE_URL"):
+        return False
+    from src.db.engine import get_session_factory
+    from src.services.usage_access import is_controlled
+
+    async with get_session_factory()() as session:
+        return await is_controlled(session, org_id, digest)
+
+
 async def find_source_artifact_suffix(org_id: str, mesh_hash: str) -> str | None:
     """Return the stored source's suffix for this tenant and SHA-256, else None.
 
@@ -147,6 +158,8 @@ async def find_source_artifact_suffix(org_id: str, mesh_hash: str) -> str | None
     digest = str(mesh_hash or "").lower()
     if not _SAFE_ORG.fullmatch(org) or not _SHA256.fullmatch(digest):
         return None
+    if await _protected(org, digest):
+        return None
     keys = [
         item
         for item in await asyncio.to_thread(_store().list_keys, f"{org}/{digest}/")
@@ -156,6 +169,17 @@ async def find_source_artifact_suffix(org_id: str, mesh_hash: str) -> str | None
 
 
 async def read_source_artifact(
+    org_id: str,
+    mesh_hash: str,
+    filename_or_suffix: str | None = None,
+) -> tuple[bytes, str]:
+    """The legacy hash-only reader cannot serve controlled files."""
+    if await _protected(org_id, mesh_hash):
+        raise ObjectNotFoundError("Source unavailable")
+    return await _read_source_bytes(org_id, mesh_hash, filename_or_suffix)
+
+
+async def _read_source_bytes(
     org_id: str,
     mesh_hash: str,
     filename_or_suffix: str | None = None,
@@ -218,6 +242,8 @@ async def read_preview_glb(org_id: str, mesh_hash: str, *, source_units: str = "
     import json
 
     key = preview_key(org_id, mesh_hash, source_units)
+    if await _protected(org_id, mesh_hash):
+        return None
     store = _store()
     try:
         glb = await asyncio.to_thread(store.get, key)

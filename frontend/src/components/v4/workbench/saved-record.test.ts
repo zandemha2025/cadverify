@@ -11,11 +11,14 @@ const hooks = registerHooks({ resolve(name, ctx, next) {
   return next(name, ctx);
 } });
 const { addScenario, getWb, loadSaved, matchesLocal, onRepriced, recost } = await import("./session.ts");
+const { rememberGovernance } = await import("../records/api.ts");
 hooks.deregister();
 
-function prices(t: TestContext, key: string, save = true) {
+const shared = { is_public: true, share_url: "/synthetic", approval_status: "approved" };
+
+function prices(t: TestContext, key: string, save = true, link = {}) {
   const reads: string[] = [];
-  const history = Array.from({ length: 50 }, (_, i) => ({ id: `newer-${i}`, filename: "new.step", what_if: i ? null : "Other rates" }));
+  const history = Array.from({ length: 50 }, (_, i) => ({ ...link, id: `newer-${i}`, filename: "new.step", what_if: i ? null : "Other rates" }));
   Object.defineProperty(globalThis, "window", { configurable: true, value: Object.assign(new EventTarget(), { location: { origin: "https://test.invalid" } }) });
   t.after(() => Reflect.deleteProperty(globalThis, "window"));
   assert.ok(browserWorkspace.bind(1, "test"));
@@ -31,7 +34,7 @@ function prices(t: TestContext, key: string, save = true) {
     reads.push(id);
     if (id === "missing" || (id === "retry" && reads.length === 1)) return Response.json({}, { status: 404 });
     return Response.json({
-      id: id === "wrong-id" ? "other" : id,
+      ...link, id: id === "wrong-id" ? "other" : id,
       mesh_hash: id === "wrong-part" ? "f".repeat(64) : key,
       filename: id + ".step",
       result: { quantities: [5], what_if: id === "what-if" ? { label: "More overhead" } : null },
@@ -132,4 +135,40 @@ test("unsaved estimates belong to one calculation in one tab and never read a fa
   await loadSaved(key, "base");
   assert.equal(getWb().localId, null);
   assert.equal(matchesLocal(getWb(), key, null, second), false);
+});
+
+test("editing a signed record clears the Workbench copy and history while preserving the draft scenario", async t => {
+  const key = "7".repeat(64);
+  const reads = prices(t, key, true, shared);
+  const id = "newer-1";
+  await loadSaved(key, id);
+  addScenario({ label: "試作", unit: 10, qty: 5, process: "fdm", material: "ABS", opts: getWb().opts });
+  const { scenarios, report } = getWb();
+  assert.equal(getWb().decision?.share_url, shared.share_url);
+  rememberGovernance(id, { is_public: false, share_url: null, approval_status: "unreviewed" });
+  await loadSaved(key, id);
+  assert.equal(getWb().decision?.share_url, null);
+  assert.equal(getWb().decision?.is_public, false);
+  assert.equal(getWb().decision?.approval_status, "unreviewed");
+  assert.equal(getWb().decisions?.[1].is_public, false);
+  assert.equal(getWb().decisions?.[1].share_url, null);
+  assert.equal(getWb().decisions?.[2].share_url, shared.share_url);
+  rememberGovernance("newer-2", { ...shared, share_url: "/replacement" });
+  assert.equal(getWb().decisions?.[2].share_url, "/replacement");
+  assert.equal(getWb().decision?.share_url, null);
+  assert.equal(getWb().scenarios, scenarios);
+  assert.equal(getWb().report, report);
+  assert.deepEqual(reads, [id]);
+});
+
+test("a review retired during a slow Workbench read stays private when the tab is revisited", async t => {
+  const key = "8".repeat(64);
+  prices(t, key, true, shared);
+  const opening = loadSaved(key, "newer-1");
+  rememberGovernance("newer-1", { is_public: false, share_url: null, approval_status: "unreviewed" });
+  await opening;
+  await loadSaved(key, "newer-1");
+  assert.equal(getWb().decision?.share_url, null);
+  assert.equal(getWb().decisions?.[1].is_public, false);
+  assert.equal(getWb().decision?.approval_status, "unreviewed");
 });

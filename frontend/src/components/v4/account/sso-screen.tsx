@@ -111,13 +111,17 @@ export function SsoScreen({ sso, authMode, magicLink }: { sso: SsoStatus; authMo
     await loadMappings();
   }
 
-  const urls: { k: string; label: string; url: string; hint?: string; group: "saml" | "oidc" | "scim" }[] = [
+  const urls: { k: string; label: string; url: string; hint?: React.ReactNode; group: "saml" | "oidc" | "scim" }[] = [
     { k: "acs", label: "SAML ACS", url: sso.urls.samlAcs, group: "saml" },
     { k: "meta", label: "SAML SP metadata", url: sso.urls.samlMetadata, group: "saml" },
     { k: "slog", label: "SAML login", url: sso.urls.samlLogin, group: "saml" },
     { k: "olog", label: "OIDC login", url: sso.urls.oidcLogin, group: "oidc", hint: sso.oidc.state === "reachable" ? undefined : "Works after OIDC is turned on." },
     { k: "ocb", label: "OIDC callback", url: sso.urls.oidcCallback, group: "oidc", hint: sso.oidc.state === "reachable" ? undefined : "Register it with your provider first." },
-    { k: "scim", label: "SCIM base URL", url: sso.urls.scimBase, group: "scim", hint: "Once ScaleCAD support turns directory sync on for your organization, it authenticates with a read-and-write API key an org admin makes in API and keys." },
+    {
+      k: "scim", label: "SCIM base URL", url: sso.urls.scimBase, group: "scim",
+      hint: <>After support enables sync, an administrator must create a key in <Link href={R.api}>API and keys</Link>.{" "}
+        Select <b>Read and write</b> and set an expiry date. Rotate the key before it expires.</>,
+    },
   ];
   const row = (u: (typeof urls)[number]) => (
     <div className="a-url" key={u.k}>

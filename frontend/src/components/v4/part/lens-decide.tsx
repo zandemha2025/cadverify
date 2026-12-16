@@ -6,23 +6,23 @@ import Link from "next/link";
 import { useAuth } from "@/components/ui/auth-provider";
 import { createRfqPackage, downloadRfqPackage, type CostDecisionGovernance } from "@/lib/api";
 import { fetchPartContext } from "@/lib/verify/part-context-read";
-import { resolvedAnnualVolume } from "@/lib/verify/program-rollup";
-import { afterSupplierPrice } from "@/lib/decision-review";
 import { recordedSupplierPrice } from "@/lib/cost-disposition";
-import { quotedDollars, unitDollars } from "../measurements";
-import { partFacts, rememberSupplierPrice, setOutcome, shareRecord } from "../records/api";
-import { outOfDate } from "../records/facts";
+import { partFacts, rememberSupplierPrice, shareRecord } from "../records/api";
+import { cadNotice, draftNext, isDraft, offerPackageDownload, singlePartPackage } from "../records/package-cad";
+import { resolvedAnnualVolume } from "@/lib/verify/program-rollup";
+import { afterSupplierPrice, approvalWarning } from "../records/standing";
 import { supplierOrder } from "../records/supplier-order";
-import { cadNotice, draftNext, isDraft, singlePartPackage } from "../records/package-cad";
 import { ShareDialog } from "../share/share-dialog";
 import { R } from "../routes";
+import { stampUtc } from "../records/words";
 import { cx } from "../ui";
 import { usePart } from "./ctx";
 import { toolingCrossover } from "./operation-coverage";
 import { estimateFor } from "./cost-selection";
 import { decisionEstimate, matchDecision, pricedDecisions } from "./decision-selection";
+import { quotedDollars, unitDollars } from "../measurements";
 import { days, methodName, qtyWord, shortId, type DecideOption } from "./model";
-import { reloadDecision } from "./api";
+import { putDisposition, reloadDecision } from "./api";
 import { RunNotice, SheetTop, type FigItem } from "./sheet-bits";
 import { decisionBody, enginePick, isRecordedOption, pairAt, pickWhy, recordedChoice } from "./choice";
 import { SignOff } from "./signoff";
@@ -31,7 +31,7 @@ import { hoursText, massText, routeResources, runLine } from "./resources";
 import { inText } from "../units/units";
 import { useUnits } from "../units/use-units";
 import { ReadOnlyLine, useReadOnly } from "../read-only";
-import { buyCompareText, buyPriceText, keepBuyingWhy, makeOrBuy, readTypedPrice, saveBuyPrice } from "./buy-price";
+import { buyCompareText, buyPriceText, keepBuyingWhy, makeOrBuy, purchaseBasis, readTypedPrice, saveBuyPrice } from "./buy-price";
 
 const LABEL: Record<string, string> = { inhouse: "Make in-house", outside: "Make outside", acquire: "Acquire capability", redesign: "Redesign", supplier: "Keep buying from our supplier" };
 
@@ -76,7 +76,7 @@ function useOptions() {
       id: "supplier",
       kind: "supplier",
       label: "Keep buying from our supplier",
-      sub: unavailable ? "Current price unavailable" : price ? `What you pay today · ${buyPriceText(price)}` : "At what you pay today · no price entered yet",
+      sub: unavailable ? "Current price unavailable" : price ? `${price.source === "parts_list" ? "Saved price" : "What you pay today"} · ${buyPriceText(price)}` : "At what you pay today · no price entered yet",
       cost: price?.usd_each ?? null,
       priceSource: price?.source ?? null,
       off: unavailable,
@@ -141,7 +141,7 @@ export function DecideTicket() {
   const resOf = useRouteRes();
   const { unit } = useUnits();
   if (p.lens !== "decide" || p.interrupted) return null;
-  const stale = gov && outOfDate(gov);
+  const stale = gov && approvalWarning(gov);
   const env = p.data.runEnvironment;
   const lead = !isSaved && chosen && chosen.id === picked?.id && !p.decidePick ? "ScaleCAD’s pick · " : "";
   // On your machine the run's machine time leads and the running cost follows; outside, the price leads.
@@ -199,7 +199,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
     setErr(null);
     try {
       const wasSaved = isSaved;
-      const res = await setOutcome(id, decisionBody(gov, chosen, p.q, note), gov);
+      const res = await putDisposition(id, decisionBody(gov, chosen, p.q, note), gov);
       p.patchData({ decision: p.data.decision ? { ...p.data.decision, ...res } : ({ ...res } as never) });
       if (!wasSaved) p.setCostPick(null);
       onNoteSaved(note);
@@ -215,7 +215,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
     setBusy("withdraw");
     setErr(null);
     try {
-      const res = await setOutcome(id, { disposition: null }, gov);
+      const res = await putDisposition(id, { disposition: null }, gov);
       p.patchData({ decision: p.data.decision ? { ...p.data.decision, ...res } : ({ ...res } as never) });
       onNoteSaved(note);
       setPick(null);
@@ -240,7 +240,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
   const [sharing, setSharing] = React.useState(false);
   const [cadFor, setCadFor] = React.useState<string | null>(null);
   const [receipt, setReceipt] = React.useState<{ record: string; id: string; text: string } | null>(null);
-  const download = isSaved && !noteDirty && !priceDraft && !offAt && gov?.approval_status === "approved" && gov.is_stale === false && !gov.rates?.out_of_date;
+  const download = !noteDirty && !priceDraft && !offAt && offerPackageDownload(gov, isSaved);
   const pkg = async () => {
     if (!id || busy || readOnly) return;
     setBusy("zip");
@@ -290,7 +290,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
     figs.push({
       k: "Supplier price each",
       v: optionDollars(chosen),
-      s: p.data.context?.buy_price?.source === "you" ? "You entered it" : "From your parts list",
+      s: p.data.context?.buy_price?.source === "you" ? "You entered it" : "Saved from a parts list",
     });
   }
   const owner = user?.email ?? "you";
@@ -439,9 +439,13 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
                   </button>
                 </div>
               ) : null}
-              {!askW && !loadErr && gov?.supplier_basis_changed && (
-                <p className="gate" role="status">The supplier price or source changed. Review the current terms and record the decision again before signing off.</p>
-              )}
+              {!askW && !loadErr && gov?.supplier_basis_changed ? (
+                <div className="supplier-warning" role="note" dir="auto">
+                  <b>{gov.approval_status === "approved" ? "Prior approval" : "Supplier decision out of date"}</b>
+                  {gov.signoff?.by ? <span>Signed by <bdi>{gov.signoff.by}</bdi></span> : null}
+                  <span>Review the supplier price and quantity. Record the current decision before signing off.</span>
+                </div>
+              ) : null}
               {!askW && !loadErr && isSaved && noteDirty && <p className="gate" role="status">Save your outcome note before signing off.</p>}
               {priceDraft && <p className="gate" role="status">Save or cancel the supplier price edit before recording or signing off.</p>}
               {!askW && !loadErr && isSaved && !noteDirty && !priceDraft && !offAt && !busy ? (
@@ -518,8 +522,8 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
             </div>
             <div className="note" style={{ marginTop: 2 }}>
               <span>
-                The ZIP includes the saved requirements. Your cost estimate stays private. You send the request yourself.
-                {!download && <span style={{ display: "block", marginTop: 4 }}>Open the saved choice on a current, approved record to download the ZIP.</span>}
+                The ZIP uses the requirements on the saved record. It leaves out your costs and supplier price. You send the request yourself.
+                {!download && <span style={{ display: "block", marginTop: 4 }}>To download here, open the current approved record and its saved choice.</span>}
                 {specsMust.length ? <b style={{ display: "block", fontWeight: 600, marginTop: 4 }}>The supplier must hold {specsMust.join(", ")}.</b> : null}
                 <label style={{ display: "flex", gap: 6, marginTop: 6 }}>
                   <input type="checkbox" checked={!!id && cadFor === id} disabled={!id || !!busy || !!readOnly} onChange={e => setCadFor(e.target.checked ? id : null)} />
@@ -572,7 +576,7 @@ export function DecideSheet({ note, onNoteChange, onNoteSaved }: { note: string;
 /**
  * What you pay today for this part: shown with where it came from, typed or
  * cleared here (a typed price wins over a parts list's), and set against making
- * it on your machine. A changed price can put a supplier decision out of date.
+ * it on your machine. A changed price can put a supplier sign-off out of date.
  */
 function BuyPriceBlock({ compare, editing, setEditing }: {
   compare: string | null;
@@ -594,16 +598,15 @@ function BuyPriceBlock({ compare, editing, setEditing }: {
     const retry = async () => {
       if (!key || busy) return;
       setBusy(true);
+      setErr(null);
       try {
         const { context, error } = await fetchPartContext(key);
         if (error) {
           setErr("Still unavailable. Try again in a moment.");
           return;
         }
-        const price = context?.buy_price ?? null;
-        rememberSupplierPrice(key, price);
-        p.patchData({ context, contextError: null, decision: p.data.decision && afterSupplierPrice(p.data.decision, key, price) });
-        setErr(null);
+        rememberSupplierPrice(key, context?.buy_price ?? null);
+        p.patchData({ context, contextError: null });
       } catch {
         setErr("Still unavailable. Try again in a moment.");
       } finally {
@@ -611,21 +614,37 @@ function BuyPriceBlock({ compare, editing, setEditing }: {
       }
     };
     return (
-      <div className="bp">
-        <div className="bp-head">
-          <span><b>Current price unavailable</b><small>Check the supplier price before recording a supplier choice.</small></span>
-          <button className="btn sm" type="button" disabled={busy} onClick={() => void retry()}>{busy ? "Checking…" : "Retry price"}</button>
-        </div>
-        {err && <span role="alert" className="bp-err">{err}</span>}
+      <div className="note" role="status">
+        <span>
+          Couldn’t read the current supplier price. Retry before comparing it or recording a supplier decision.{" "}
+          {key ? (
+            <button className="btn sm" type="button" disabled={busy} onClick={retry}>
+              {busy ? "Checking…" : "Retry supplier price"}
+            </button>
+          ) : null}
+          {err ? <span> {err}</span> : null}
+        </span>
       </div>
     );
   }
-
+  const basis = stored ? purchaseBasis(stored) : null;
+  const savedAt = stampUtc(stored?.updated_at);
+  const edit = () => {
+    setPrice(basis ? String(basis.price) : "");
+    setPer(basis ? String(basis.per) : "");
+    setErr(null);
+    setEditing(true);
+  };
   const save = async (clear: boolean) => {
     if (!key || busy) return;
     const value = clear ? null : readTypedPrice(price, per);
     if (typeof value === "string") {
       setErr(value);
+      return;
+    }
+    // Opening a parts-list price and saving it unchanged must not relabel its source.
+    if (value && basis && value.price_usd === basis.price && value.per === basis.per) {
+      setEditing(false);
       return;
     }
     if (!clear && value == null) {
@@ -638,9 +657,9 @@ function BuyPriceBlock({ compare, editing, setEditing }: {
       const saved = await saveBuyPrice(key, value);
       const base = p.data.context ?? { mesh_hash: key, program: null, parent_assembly: null, units_per_parent: null, annual_volume: null, provenance: "user" as const };
       rememberSupplierPrice(key, saved);
-      const decision = p.data.decision && afterSupplierPrice(p.data.decision, key, saved);
-      p.patchData({ context: { ...base, buy_price: saved }, decision });
+      p.patchData({ context: { ...base, buy_price: saved } });
       setEditing(false);
+      const decision = p.data.decision && afterSupplierPrice(p.data.decision, key, saved);
       const message = clear ? "Current price cleared." : "Current price saved on the part.";
       p.toast({ text: decision?.supplier_basis_changed ? `${message} Review the supplier decision again.` : `${message} The record is unchanged.` });
     } catch (e) {
@@ -653,11 +672,17 @@ function BuyPriceBlock({ compare, editing, setEditing }: {
     <div className="bp">
       <div className="bp-head">
         <span>
-          <b>What you pay today</b>
+          <b>{stored?.source === "parts_list" ? "Price saved on this part" : "What you pay today"}</b>
           <small>{buyPriceText(stored) ?? "No price yet. With one, make or buy and the saving use it instead of an outside model price."}</small>
+          {stored?.source === "parts_list" && (stored.run_id || savedAt !== "—") ? (
+            <small>
+              {savedAt !== "—" ? <>Saved {savedAt} </> : null}
+              {stored.run_id ? <Link href={R.batch(stored.run_id)}>View original run</Link> : null}
+            </small>
+          ) : null}
         </span>
         {key && !editing && !viewer ? (
-          <button className="btn sm" type="button" onClick={() => setEditing(true)}>
+          <button className="btn sm" type="button" onClick={edit}>
             {stored ? "Change" : "Add a price"}
           </button>
         ) : null}

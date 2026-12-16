@@ -22,6 +22,18 @@ def test_body_quantity_ladders_are_per_file():
     assert body_filename("as1.step", 5, "bolt") == "as1 - bolt.stl"
 
 
+def test_a_plastic_plate_uses_plastic_stock_even_when_metal_is_available():
+    from types import SimpleNamespace
+
+    from src.costing.rates import MATERIAL_FAMILY, build_rate_card
+    from src.services.body_check_service import _stock_material
+
+    plate = SimpleNamespace(stock={"kind": "plate"}, volume=1000)
+    for choice in ("polymer", "aluminum", "steel"):
+        stock = _stock_material(plate, choice, build_rate_card())
+        assert stock and MATERIAL_FAMILY[stock["material"]] == choice
+
+
 def _entry(kind: str, designs: list[dict]) -> dict:
     return {"kind": kind, "body_count": sum(d["copies"] for d in designs), "shapes": len(designs),
             "parent_mesh_hash": "f" * 64, "designs": designs, "summary": "This file holds …"}
@@ -98,3 +110,54 @@ async def test_a_catalog_run_puts_each_body_shape_on_the_board(world):
     assert (usage["used"], usage["reserved"]) == (3, 0)
     csv = (await _get(app, f"/api/v1/batch/{body['batch_id']}/catalog.csv")).text.strip().splitlines()
     assert len(csv) == 1 + 4
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not _PG, reason="requires PostgreSQL at schema head (DATABASE_URL=postgresql://...)")
+async def test_unknown_and_parent_prices_stay_off_the_current_orders(world):
+    import csv
+    import io
+
+    import src.db.engine as eng
+    from src.jobs.batch_tasks import _declare_list_facts
+    from src.services.analysis_service import compute_mesh_hash
+    from src.services.part_context_service import buy_prices_for, upsert_context
+    from tests.test_catalog_run_e2e import _stl
+
+    app, uid, org = world["app"], world["users"]["pilot"], world["org"]
+    _as(app, uid)
+    block = _stl((60, 40, 30), seed=81)
+    pair = cases.two_cubes()
+    key, parent = compute_mesh_hash(block), compute_mesh_hash(pair)
+    async with eng.get_session_factory()() as session:
+        await _declare_list_facts(session, org, uid, "earlier", block, {"current_price_usd": 5000})
+    listing = ("file,quantity,material,current_price,per\n"
+               "block.stl,100,6061-T6 aluminum,unknown,1\n"
+               "pair.stl,10,,1000,10\n")
+    response = await _post(app, {"block.stl": block, "pair.stl": pair}, parts_list=listing, quantity=10)
+    assert response.status_code == 202, response.text
+    batch = response.json()["batch_id"]
+    await _run_all(batch)
+    url = f"/api/v1/batch/{batch}/catalog"
+    board = (await _get(app, url)).json()
+    rows = {r["quantity"]: r for r in board["rows"]}
+    assert len(board["rows"]) == 2 and set(rows) == {20, 100}
+    assert rows[100]["part_key"] == key and rows[20]["body"]["file_key"] == parent
+    assert rows[100]["saved_list_price_differs"] and not rows[20].get("saved_list_price_differs")
+    assert all(r["listed"] and r["cost_decision_id"] and r["current_price"] is None for r in rows.values())
+    assert board["answer"]["with_price"] == 0 and board["answer"]["saving_usd"] is None
+    lines = list(csv.DictReader(io.StringIO((await _get(app, url + ".csv")).text)))
+    assert len(lines) == 2
+    assert all(not r["current_price_usd_each"] and not r["saving_usd_total"] for r in lines)
+
+    async with eng.get_session_factory()() as session, session.begin():
+        saved = await buy_prices_for(session, org, (key, parent))
+        assert saved[key]["run_id"] == "earlier" and saved[key]["usd_each"] == 5000
+        assert saved[parent]["run_id"] == batch and saved[parent]["usd_each"] == 100
+        await upsert_context(session, org, key, {"buy_price": {"usd_each": 4800}}, created_by=uid)
+    after = (await _get(app, url)).json()
+    assert after["answer"]["with_price"] == 1
+    block_row = next(r for r in after["rows"] if r["part_key"] == key)
+    assert not block_row.get("saved_list_price_differs")
+    assert block_row["current_price"]["source"] == "you"
+    assert block_row["current_price"]["usd_each"] == 4800

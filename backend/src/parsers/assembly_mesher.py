@@ -53,17 +53,14 @@ import trimesh
 
 from src.parsers.sigpipe import ignore_sigpipe
 from src.parsers.step_mesher import (
-    _CURVATURE_PTS,
     _GMSH_LOCK,
     _MAX_SIZE_MM,
     _MESH_RUNGS,
     _MIN_SIZE_MM,
-    _OCC_HEAL_OPTS,
     _TARGET_DIAG_SEGMENTS,
-    _EmptyMeshError,
-    _StepReadError,
-    _configure_cad_import,
+    _configure_surface_mesh,
     _import_cad_shapes,
+    _StepReadError,
     is_step_supported,
 )
 
@@ -160,6 +157,8 @@ class WorldPose:
     bbox_size: list[float]
     centroid: list[float]  # occ.getCenterOfMass
     volume: float          # occ.getMass, mm^3
+    # Only used for comparing shapes in the current file. Keep out of the pose API.
+    principal_moments: tuple[float, ...] | None = field(default=None, repr=False)
 
     def to_dict(self) -> dict:
         return {
@@ -454,17 +453,6 @@ def _build_tree(root_name: str, parsed: list[tuple[list[tuple[str, int, str]], s
 
 
 # ── Extraction ──────────────────────────────────────────────────────────────
-def _configure_mesh(curvature_pts: float, heal: bool) -> None:
-    """Apply the SAME pre-import option policy as step_mesher._tessellate_once, so
-    the assembly mesh shares the single-part fidelity/robustness story. (MeshSizeMax
-    + Mesh.Algorithm are set post-import in _extract_once, once the bbox is known.)"""
-    gmsh.option.setNumber("General.Terminal", 0)
-    if heal:
-        for opt in _OCC_HEAL_OPTS:
-            gmsh.option.setNumber(opt, 1)
-    gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", curvature_pts)
-
-
 def _solid_metadata(dim: int, tag: int) -> tuple[WorldPose, int, str]:
     """Per-solid world position (bbox + centroid + mass) and boundary-face count,
     computed BEFORE meshing (occ mass/COM are B-rep queries). Returns
@@ -482,7 +470,19 @@ def _solid_metadata(dim: int, tag: int) -> tuple[WorldPose, int, str]:
         cy = (y0 + y1) / 2.0
         cz = (z0 + z1) / 2.0
     bnd = gmsh.model.getBoundary([(dim, tag)], oriented=False, recursive=False)
+    # Eigenvalues of the central inertia tensor survive rigid placement. Body
+    # volume and face count alone cannot distinguish 10×12×5 from 6×10×10.
+    moments = None
+    try:
+        tensor = np.asarray(gmsh.model.occ.getMatrixOfInertia(dim, tag), dtype=float).reshape(3, 3)
+        if np.all(np.isfinite(tensor)):
+            eigenvalues = np.linalg.eigvalsh(tensor)
+            if np.all(np.isfinite(eigenvalues)) and np.all(eigenvalues > 0):
+                moments = tuple(float(v) for v in eigenvalues)
+    except Exception:  # Gmsh can raise plain Exception for missing CAD properties.
+        moments = None
     pose = WorldPose(
+        principal_moments=moments,
         bbox_min=[x0, y0, z0],
         bbox_max=[x1, y1, z1],
         bbox_size=[x1 - x0, y1 - y0, z1 - z0],
@@ -535,8 +535,7 @@ def _extract_once(path: str, algorithm, curvature_pts: float, heal: bool,
     gmsh.initialize(interruptible=False)
     ignore_sigpipe()  # gmsh just reset it to terminate the process
     try:
-        _configure_cad_import(path)
-        _configure_mesh(curvature_pts, heal)
+        _configure_surface_mesh(path, curvature_pts, heal)
         gmsh.model.add("assembly")
         try:
             _import_cad_shapes(path)

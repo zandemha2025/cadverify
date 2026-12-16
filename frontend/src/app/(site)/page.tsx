@@ -90,7 +90,7 @@ export default function HomePage() {
             </div>
             <div>
               <dt>Can I delete a part?</dt>
-              <dd>Admins can delete any part. Members can delete a part only if no one else checked or priced it. Viewers can’t delete parts. File cleanup can take longer. Backups, audit records and downloaded copies have separate limits.</dd>
+              <dd>Holds and retention rules can block deletion. Admins can delete eligible parts. Members can delete a part only if no one else checked or priced it. Viewers can’t delete parts. File cleanup can take longer. Backups, audit records and downloaded copies have separate limits.</dd>
             </div>
           </dl>
         </div>

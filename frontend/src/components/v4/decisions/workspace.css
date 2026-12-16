@@ -1,0 +1,172 @@
+/* The decision record owns document scroll, including focus restoration from the queue. */
+.ob:has(> .desk) { min-height: 100dvh; overflow: visible; }
+.ob:has(> .desk) .bar { height: auto; min-height: 56px; }
+.ob .desk {
+  --pad: clamp(14px, 2vw, 26px);
+  max-width: 1472px;
+  margin: 0 auto;
+  padding: 0 clamp(16px, 3.6vw, 56px) 80px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.ob .desk :where(section, aside, article, details, header, fieldset, nav, label, form, div, input, button, span, a, select, p, pre, h1, h2, h3) { min-width: 0; }
+.ob .desk [hidden] { display: none; }
+.ob .desk :where(h1,h2,h3,h4,p,ul,ol,dl,dd,fieldset,pre,legend) { margin: 0; padding: 0; border: 0; }
+.ob .desk :where(h1,h2) { font-family: var(--v4-disp); font-weight: 600; letter-spacing: -.025em; line-height: 1.18; text-wrap: pretty; }
+.ob .desk h1 { font-size: clamp(25px, 2.75vw, 36px); }
+.ob .desk h2, .ob .desk legend { font: 600 20px/1.25 var(--v4-disp); letter-spacing: -.018em; }
+.ob .desk h3, .ob .desk .desk-options legend { font: 600 15px/1.4 var(--v4-sans); letter-spacing: -.005em; }
+.ob .desk h3:not(:first-child) { margin-block-start: 20px; }
+.ob .desk :where(small,.desk-label) { font-size: 12.5px; font-weight: 450; line-height: 1.42; color: var(--ink3); }
+.ob .desk p { color: var(--ink2); }
+.ob .desk p + p, .ob .desk p + small, .ob .desk :where(h1,h2,h3) + p { margin-block-start: 5px; }
+.ob .desk :where(.desk-note,.desk-warning,.desk-problem) p { color: inherit; }
+.ob .desk svg { flex-shrink: 0; }
+.ob .desk .btn { white-space: normal; height: auto; padding-block: 7px; min-height: 40px; max-width: 100%; line-height: 1.3; text-align: center; }
+.ob .desk .btn.sm { min-height: 34px; }
+.ob .desk .btn[aria-pressed="true"]:not(.ink) { color: var(--file); background: var(--file-bg); border-color: var(--file); }
+.ob .desk :is(.desk-spread,.desk-actions,.desk-bar,.desk-title,.desk-selector) {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+}
+.ob .desk :is(.desk-spread,.desk-title,.desk-bar) { justify-content: space-between; }
+.ob .desk .desk-bar { min-height: 60px; padding-block: 10px; border-bottom: 1px solid var(--rule2); }
+.ob .desk .desk-org { display: flex; align-items: baseline; gap: 9px; max-width: 100%; flex-wrap: wrap; }
+.ob .desk .desk-org b { font-weight: 600; }
+.ob .desk .desk-bar nav { display: flex; flex-wrap: wrap; gap: 3px 6px; }
+.ob .desk .desk-bar a, .ob .desk .desk-selector button {
+  background: transparent; color: var(--ink2); padding: 8px 12px; border-radius: 9px; text-decoration: none;
+  line-height: 1.35; font-weight: 550; cursor: pointer; border: 1px solid transparent;
+}
+.ob .desk :where(.desk-bar a,.desk-selector button):hover { background: var(--hi); }
+.ob .desk .desk-bar a[aria-current], .ob .desk .desk-selector button[aria-pressed=true] {
+  background: var(--solid); color: var(--ink); box-shadow: 0 1px 4px #14181f0d; border-color: var(--rule);
+}
+.ob .desk .desk-title { padding-block: clamp(20px, 3vw, 38px) 22px; gap: 16px; }
+.ob .desk .desk-title>div:first-child { flex: 1 1 320px; }
+.ob .desk .desk-title p { max-width: 68ch; font-size: 15px; }
+.ob .desk .desk-reading { max-width: 840px; margin: 20px auto 0; }
+.ob .desk .desk-back { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; text-decoration: none; font-weight: 550; }
+.ob .desk .desk-back:hover { text-decoration: underline; }
+.ob .desk :where(.desk-panel,.desk-empty,.desk-filters) {
+  background: var(--solid); padding: var(--pad); border: 1px solid var(--rule); border-radius: 18px; box-shadow: 0 2px 4px #10182603;
+}
+.ob .desk .desk-panel > :where(.desk-source,.desk-actions,.desk-form,.desk-facts,.desk-fold,.desk-list,p,ol,dl,.desk-grid):not(:first-child) { margin-block-start: 14px; }
+.ob .desk .desk-empty { display: grid; justify-items: start; gap: 9px; padding: clamp(22px, 5vw, 78px); }
+.ob .desk .desk-empty p { max-width: 62ch; }
+.ob .desk .desk-empty .desk-actions { margin-block-start: 12px; }
+.ob .desk .desk-badge { padding: 3px 10px; font-size: 12.5px; background: var(--typ-bg); color: var(--ink2); font-weight: 600; display: inline-block; border-radius: 12px; }
+.ob .desk .desk-badge:is([data-state=blocked],[data-state=hold],[data-state=required],[data-state=needs_evidence],[data-state=unverified]) { color: var(--warn); background: var(--warn-bg); }
+.ob .desk .desk-badge:is([data-state=reviewed],[data-state=approved],[data-state=ready],[data-state=accepted],[data-state=published]) { color: var(--ok); background: var(--ok-bg); }
+.ob .desk .desk-badge:is([data-state=expired],[data-state=revoked],[data-state=rejected],[data-state=disputed],[data-state=withdrawn]) { color: var(--bad); background: var(--bad-bg); }
+.ob .desk :is(.desk-wait,.desk-problem,.desk-note,.desk-warning) { margin-block: 14px; padding: 13px 16px; border-radius: 12px; }
+.ob .desk .desk-wait { color: var(--ink3); text-align: center; }
+.ob .desk .desk-problem, .ob .desk .desk-note { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
+.ob .desk .desk-problem { color: var(--bad); background: var(--bad-bg); }
+.ob .desk .desk-problem span { flex: 1 1 190px; }
+.ob .desk .desk-note { color: var(--ink2); background: var(--file-bg); }
+.ob .desk .desk-warning { color: #734200; background: var(--warn-bg); }
+.ob .desk .desk-warning li { margin-inline-start: 18px; list-style: disc; }
+.ob .desk .desk-source { color: var(--ink3); display: flex; gap: 4px; flex-direction: column; font-size: 12.5px; }
+.ob .desk code { font: 12px/1.5 ui-monospace, monospace; color: var(--ink2); word-break: break-all; }
+.ob .desk pre { color: var(--ink2); font: 12px/1.6 ui-monospace, monospace; white-space: pre-wrap; word-break: break-word; padding: 12px; background: var(--hi); margin-block: 8px; }
+.ob .desk summary { color: var(--file); cursor: pointer; line-height: 1.4; font-weight: 550; padding-block: 9px; }
+.ob .desk summary svg { display: inline-block; vertical-align: -.16em; margin-inline-end: 5px; }
+.ob .desk .desk-filters { padding: 2px 18px; margin-block-end: 12px; border-radius: 14px; }
+.ob .desk .desk-filters>summary { color: var(--ink2); }
+.ob .desk .desk-filters form { padding: 8px 0 14px; }
+.ob .desk .desk-filters .desk-actions { margin-top: 16px; }
+.ob .desk .desk-fold { border-top: 1px solid var(--rule); }
+.ob .desk .desk-fold[open] { padding-block-end: 12px; }
+.ob .desk .desk-fold>p:last-child { margin-bottom: 6px; }
+.ob .desk .desk-form { display: flex; flex-direction: column; align-items: stretch; gap: 18px; }
+.ob .desk .desk-form > :is(.desk-actions,.desk-warning,.desk-problem,.desk-source,.desk-note,p) { margin-block: 0; }
+.ob .desk fieldset + fieldset { border-top: 1px solid var(--rule); }
+.ob .desk legend { padding-block: 12px; }
+.ob .desk .desk-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%,235px), 1fr)); gap: 16px; align-items: start; }
+.ob .desk .desk-reading .desk-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%,290px), 1fr)); }
+.ob .desk :where(legend,p,.desk-grid) + :where(.desk-grid,.desk-fold) { margin-top: 15px; }
+.ob .desk .desk-full { grid-column: 1/-1; }
+.ob .desk .desk-field { display: flex; flex-direction: column; gap: 5px; color: var(--ink2); }
+.ob .desk .desk-field>span { font-weight: 550; }
+.ob .desk :where(input:not([type=checkbox],[type=radio]),select,textarea) {
+  display: block; width: 100%; max-width: 100%; min-height: 42px; padding: 9px 11px; border: 1px solid #939aa2;
+  background: var(--solid); color: var(--ink); border-radius: 9px; line-height: 1.35;
+}
+.ob .desk :where(input,textarea)::placeholder { color: var(--ink3); }
+.ob .desk textarea { resize: vertical; }
+.ob .desk .desk-check { display: flex; align-items: flex-start; gap: 9px; padding-block: 7px; color: var(--ink2); cursor: pointer; }
+.ob .desk .desk-check input { accent-color: var(--file); flex: 0 0 auto; width: 17px; height: 17px; margin-top: 2px; }
+.ob .desk .desk-options { border: 0; }
+.ob .desk .desk-table { padding: 5px; }
+.ob .desk .desk-row { display: grid; grid-template-columns: 1.25fr 1.1fr 1fr .85fr 1fr; gap: 14px; padding: 16px; border-radius: 12px; color: var(--ink); align-items: center; text-decoration: none; }
+.ob .desk .desk-row + .desk-row { border-top: 1px solid var(--rule); }
+.ob .desk a.desk-row:is(:hover,:focus-visible) { background: var(--file-bg); }
+.ob .desk .desk-row b { font-weight: 600; }
+.ob .desk .desk-table-head { color: var(--ink3); font-size: 12.5px; font-weight: 550; padding-block: 10px; }
+.ob .desk .desk-amount small, .ob .desk .desk-sub { display: block; margin-top: 3px; color: var(--ink3); line-height: 1.4; }
+.ob .desk .desk-next { display: flex; align-items: center; justify-content: space-between; color: var(--file); gap: 6px; }
+.ob .desk .desk-table + nav { margin-block-start: 15px; }
+.ob .desk .desk-context { margin-block: 5px 18px; }
+.ob .desk .desk-record-head { position: sticky; top: 0; z-index: 4; background: var(--ground); padding: 9px 0; }
+.ob .desk .desk-record-head h1 { font-size: clamp(21px,2.25vw,28px); }
+.ob .desk .desk-record-head h1:focus { outline: none; }
+.ob .desk .desk-record-head h1 small { font-family: var(--v4-sans); font-size: 16px; letter-spacing: 0; }
+.ob .desk .desk-record-head .desk-label { margin-inline-end: auto; color: var(--ink2); }
+.ob .desk .desk-record-head+.desk-context { margin-block-start: 0; }
+.ob .desk .desk-split { display: grid; gap: 20px; grid-template-columns: minmax(0, .86fr) minmax(0, 1.14fr); align-items: start; }
+.ob .desk .desk-split :where(a,button,select,input,summary,textarea) { scroll-margin-block: 130px 35px; }
+.ob .desk .desk-drawing { position: sticky; top: 108px; background: var(--hi); }
+.ob .desk .desk-geometry { display: grid; place-content: center; position: relative; height: clamp(210px,34dvh,440px); isolation: isolate; background: radial-gradient(ellipse,var(--solid),transparent 75%); cursor: grab; }
+.ob .desk .desk-geometry:active { cursor: grabbing; }
+.ob .desk .desk-geometry p { max-width: 38ch; text-align: center; }
+.ob .desk .desk-drawing .desk-facts { grid-template-columns: repeat(auto-fit,minmax(min(100%,180px),1fr)); }
+.ob .desk .desk-show-drawing { display: none; }
+.ob .desk .desk-stack { display: flex; flex-direction: column; gap: 14px; }
+.ob .desk .desk-selector { gap: 4px; }
+.ob .desk .desk-cost { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; padding: 10px 0; }
+.ob .desk .desk-cost strong { font: 600 clamp(32px,3.2vw,46px)/1.05 var(--v4-disp); letter-spacing: -.04em; }
+.ob .desk .desk-cost span { color: var(--ink2); }
+.ob .desk .desk-facts { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,196px),1fr)); gap: 14px 18px; margin: 12px 0; }
+.ob .desk .desk-facts dt { color: var(--ink3); font-size: 12.5px; }
+.ob .desk .desk-facts dd { margin-block-start: 2px; font-weight: 550; }
+.ob .desk .desk-old { color: var(--ink3); font-weight: 400; }
+.ob .desk .desk-list { list-style: none; }
+.ob .desk .desk-list > li { padding-block: 14px; border-top: 1px solid var(--rule); }
+.ob .desk .desk-list > li:last-child { padding-bottom: 0; }
+.ob .desk .desk-event { margin-block-start: 9px; padding: 12px; background: var(--hi); border-radius: 10px; }
+.ob .desk .desk-event :is(small,p) { display: block; margin-top: 4px; }
+@media (max-height: 780px) { .ob .desk .desk-drawing { position: static; } }
+@media (max-width: 990px) {
+  .ob .desk .desk-row { grid-template-columns: 1fr 1fr; gap: 12px 24px; align-items: start; }
+  .ob .desk .desk-table-head { display: none; }
+  .ob .desk .desk-next { grid-column: 1/-1; }
+  .ob .desk .desk-split { gap: 12px; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); }
+}
+@media (max-width: 900px) {
+  .ob .desk .desk-split { display: block; }
+  .ob .desk .desk-show-drawing { display: inline-flex; }
+  .ob .desk .desk-split[data-drawing=false] .desk-drawing, .ob .desk .desk-split[data-drawing=true] > .desk-stack { display: none; }
+  .ob .desk .desk-drawing { position: static; }
+  .ob .desk .desk-selector { justify-content: flex-start; }
+  .ob .desk .desk-bar a, .ob .desk .desk-selector button { padding: 8px; min-height: 40px; }
+  .ob .desk .desk-bar { justify-content: flex-start; }
+  .ob .desk .desk-bar nav { margin-inline-start: -6px; }
+  .ob .desk .desk-record-head { max-height: 35dvh; overflow: auto; }
+  .ob .desk .desk-split :where(a,button,select,input,summary,textarea) { scroll-margin-block: 36dvh 42px; }
+  .ob .desk .desk-record-head .desk-spread { gap: 4px 9px; }
+  .ob .desk .desk-record-head .desk-label { flex: 1 1 85px; }
+  .ob .desk :where(input,select,textarea) { font-size: 16px; }
+  .ob .desk .desk-geometry { height: clamp(210px,42dvh,370px); }
+  .ob .desk .desk-check { min-height: 42px; }
+  .ob .desk .btn.sm { min-height: 40px; }
+}
+@media (max-width: 490px) {
+  .ob .desk .desk-row { grid-template-columns: 1fr; gap: 10px; padding: 13px; }
+  .ob .desk .desk-row .desk-amount { display: flex; align-items: baseline; gap: 8px; }
+  .ob .desk .desk-selector button { padding-inline: 6px; }
+  .ob .desk .desk-actions { gap: 8px; }
+  .ob .desk .desk-record-head h1 { font-size: 19px; }
+  .ob .desk .desk-record-head .desk-spread+.desk-spread { margin-block-start: 6px; }
+}
+@media (max-height: 480px) { .ob .desk .desk-record-head { position: static; max-height: none; } }

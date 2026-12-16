@@ -41,6 +41,12 @@ test("keep buying from our supplier is a buy outcome with no route of ScaleCAD's
   assert.equal(costDispositionBasisLabel(basis), "From your supplier · $89.82 each · parts list · qty 800");
   assert.equal(costDispositionBasisLabel({ supplier: true, quantity: 20_000, usd_each: 0.014513, price_source: "you" } as never),
     "From your supplier · $0.014513 each · entered manually · qty 20,000");
+  for (const [amount, price] of [[0.004, "$0.004"], [0.025, "$0.025"], [0.000001, "$0.000001"]] as const) {
+    const saved = { supplier: true, quantity: 100000, usd_each: amount };
+    assert.equal(costDispositionBasisLabel({ ...saved, price_source: "you" } as never),
+      `From your supplier · ${price} each · entered manually · qty 100,000`);
+    assert.equal(costDispositionBasisLabel(saved as never), `From your supplier · ${price} each · source not recorded · qty 100,000`);
+  }
   assert.equal(recordedSupplierPrice({ usd_each: 0.0000015, price_source: "parts_list" }),
     "$0.0000015 each · parts list");
   assert.equal(costDispositionBasisLabel({ supplier: true, quantity: null, usd_each: null } as never), "From your supplier · no price entered");

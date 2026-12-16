@@ -12,14 +12,13 @@
  * approval and outcome are patched from each write's response).
  */
 import * as React from "react";
-import { afterSupplierPrice, dispositionRequest, reviewStamp, type DispositionInput, type SupplierTerms } from "@/lib/decision-review";
+import { dispositionRequest, reviewStamp, type DispositionInput } from "../../../lib/decision-review.ts";
 import { API_BASE } from "@/lib/api-base";
 import { browserWorkspace, UNCONFIRMED_WORKSPACE, workspaceFetchRequired } from "@/lib/workspace-binding";
 import type {
   CostDecisionDetail,
   CostDecisionGovernance,
   CostDecisionSummary,
-  CostDispositionResult,
   RepairResult,
   RfqPackageDetail,
   RfqPackageSummary,
@@ -31,6 +30,8 @@ import type { AnalysisListRow } from "@/lib/recent-parts";
 import type { ShareLinkFields } from "../datacontrol/api";
 import type { LinkPayload } from "../share/words";
 import type { Portfolio, PortfolioDelta } from "@/lib/verify/program-rollup";
+import { afterSupplierPrice } from "./standing";
+import type { BuyPrice } from "../part/buy-price";
 import { applyPortfolioDelta } from "@/lib/verify/program-rollup";
 
 export class ApiError extends Error {
@@ -151,11 +152,14 @@ const recordList = store<ListState<CostDecisionSummary>>(emptyList());
 async function loadRecords(): Promise<void> {
   if (recordList.get().loading) return;
   recordList.set((s) => ({ ...s, loading: true, error: null }));
+  const writes = pendingRecordWrites();
   try {
     const p = await json<{ cost_decisions: CostDecisionSummary[]; next_cursor: string | null; has_more: boolean }>(`/cost-decisions?limit=${RECORD_PAGE}`);
-    recordList.set({ ...emptyList(), rows: p.cost_decisions, cursor: p.next_cursor, more: p.has_more });
+    recordList.set({ ...emptyList(), rows: p.cost_decisions.map(writes.apply), cursor: p.next_cursor, more: p.has_more });
   } catch (e) {
     recordList.set((s) => ({ ...s, loading: false, error: errorText(e, "Records didn't load.") }));
+  } finally {
+    writes.stop();
   }
 }
 
@@ -163,14 +167,18 @@ async function moreRecords(): Promise<void> {
   const s = recordList.get();
   if (!s.cursor || s.loadingMore) return;
   recordList.set({ ...s, loadingMore: true, moreError: null });
+  const writes = pendingRecordWrites();
   try {
     const p = await json<{ cost_decisions: CostDecisionSummary[]; next_cursor: string | null; has_more: boolean }>(`/cost-decisions?limit=${RECORD_PAGE}&cursor=${encodeURIComponent(s.cursor)}`);
     recordList.set((x) => {
       const seen = new Set((x.rows ?? []).map((r) => r.id));
-      return { ...x, rows: [...(x.rows ?? []), ...p.cost_decisions.filter((r) => !seen.has(r.id))], cursor: p.next_cursor, more: p.has_more, loadingMore: false };
+      const added = p.cost_decisions.filter((r) => !seen.has(r.id)).map(writes.apply);
+      return { ...x, rows: [...(x.rows ?? []), ...added], cursor: p.next_cursor, more: p.has_more, loadingMore: false };
     });
   } catch (e) {
     recordList.set((x) => ({ ...x, loadingMore: false, moreError: errorText(e, "More records didn't load.") }));
+  } finally {
+    writes.stop();
   }
 }
 
@@ -194,24 +202,27 @@ const details = store<Record<string, DetailState>>({});
 
 async function loadDetail(id: string): Promise<void> {
   details.set((m) => ({ ...m, [id]: { detail: m[id]?.detail ?? null, error: null, status: 0, loading: true } }));
+  const writes = pendingRecordWrites();
   try {
     const d = await json<CostDecisionDetail>(`/cost-decisions/${encodeURIComponent(id)}`);
-    details.set((m) => ({ ...m, [id]: { detail: d, error: null, status: 200, loading: false } }));
+    details.set((m) => ({ ...m, [id]: { detail: writes.apply(d), error: null, status: 200, loading: false } }));
   } catch (e) {
     const status = e instanceof ApiError ? e.status : 0;
     details.set((m) => ({ ...m, [id]: { detail: null, error: errorText(e, "The record didn't load."), status, loading: false } }));
+  } finally {
+    writes.stop();
   }
 }
 
 /** One record with its full result. Loaded once; Retry reloads. */
 export function useRecord(id: string | null) {
-  const all = useStore(details);
+  const read = () => id ? details.get()[id] : undefined;
+  const s = React.useSyncExternalStore(details.subscribe, read, read);
   React.useEffect(() => {
     if (!id) return;
     const s = details.get()[id];
     if (!s || (!s.detail && !s.loading && !s.error)) void loadDetail(id);
   }, [id]);
-  const s = id ? all[id] : undefined;
   return { detail: s?.detail ?? null, error: s?.error ?? null, notFound: s?.status === 404, loading: !!id && (!s || s.loading), retry: () => id && loadDetail(id) };
 }
 
@@ -234,15 +245,45 @@ export function useRecords(ids: (string | null)[]) {
 
 type LinkPatch = Partial<ShareLinkFields>;
 
-function applyGovernance(id: string, patch: Partial<CostDecisionGovernance> & LinkPatch): void {
+type RecordChange = (id: string, patch: CostDecisionGovernance) => void;
+const recordListeners = new Set<RecordChange>();
+
+export function onRecordChange(listener: RecordChange) {
+  recordListeners.add(listener);
+  return () => { recordListeners.delete(listener); };
+}
+
+/** Replay only this tab's successful edits that arrived during an outstanding read. */
+export function pendingRecordWrites() {
+  const changes = new Map<string, CostDecisionGovernance>();
+  const stop = onRecordChange((id, patch) => {
+    changes.set(id, { ...changes.get(id), ...patch });
+  });
+  return {
+    stop,
+    apply<T extends { id: string }>(row: T): T {
+      const patch = changes.get(row.id);
+      return patch ? { ...row, ...patch } : row;
+    },
+  };
+}
+
+function applyGovernance(id: string, patch: CostDecisionGovernance): void {
   details.set((m) => {
     const cur = m[id];
     return cur?.detail ? { ...m, [id]: { ...cur, detail: { ...cur.detail, ...patch } } } : m;
   });
-  patchRecordRow(id, patch as Partial<CostDecisionSummary>);
+  patchRecordRow(id, patch);
+  for (const listener of recordListeners) listener(id, patch);
 }
 
-export function rememberSupplierPrice(mesh: string, price: SupplierTerms | null): void {
+/** Apply one server reply to both the open detail and any loaded list row. */
+export function rememberGovernance(id: string, record: CostDecisionGovernance): void {
+  applyGovernance(id, pickGovernance(record));
+}
+
+/** A part can have more than one signed decision in this session. */
+export function rememberSupplierPrice(mesh: string, price: BuyPrice | null): void {
   recordList.set((s) => s.rows ? { ...s, rows: s.rows.map((r) => afterSupplierPrice(r, mesh, price)) } : s);
   details.set((loaded) => {
     const next = { ...loaded };
@@ -258,28 +299,34 @@ export function rememberSupplierPrice(mesh: string, price: SupplierTerms | null)
 export async function setOutcome(
   id: string,
   input: DispositionInput,
-  reviewed: CostDecisionGovernance | null,
-): Promise<CostDispositionResult> {
+  reviewed: CostDecisionGovernance,
+): Promise<void> {
   const payload = dispositionRequest(reviewed, input);
-  const res = await json<CostDispositionResult>(`/cost-decisions/${encodeURIComponent(id)}/disposition`, body("PUT", payload));
-  applyGovernance(id, pickGovernance(res));
-  return res;
+  const res = await json<CostDecisionGovernance>(`/cost-decisions/${encodeURIComponent(id)}/disposition`, body("PUT", payload));
+  rememberGovernance(id, res);
 }
 
-export async function approve(id: string, note: string, reviewed: CostDecisionGovernance): Promise<CostDecisionGovernance> {
+export async function approve(id: string, note: string, reviewed: CostDecisionGovernance): Promise<void> {
   const res = await json<CostDecisionGovernance>(`/cost-decisions/${encodeURIComponent(id)}/approve`, body("POST", { note: note.trim() || null, expected_review: reviewStamp(reviewed) }));
-  applyGovernance(id, pickGovernance(res));
-  return res;
+  rememberGovernance(id, res);
 }
 
-export async function reopen(id: string, reviewed: CostDecisionGovernance): Promise<CostDecisionGovernance> {
+export async function reopen(id: string, reviewed: CostDecisionGovernance): Promise<void> {
   const res = await json<CostDecisionGovernance>(`/cost-decisions/${encodeURIComponent(id)}/approve`, body("DELETE", { expected_review: reviewStamp(reviewed) }));
-  applyGovernance(id, pickGovernance(res));
-  return res;
+  rememberGovernance(id, res);
 }
 
 const GOV_KEYS: (keyof CostDecisionGovernance)[] = [
+  "is_public",
+  "share_url",
+  "share_status",
+  "share_created_at",
+  "share_expires_at",
+  "share_ended_at",
+  "share_end_date_added",
   "approval_status",
+  "supplier_basis_changed",
+  "signoff",
   "approved_by_user_id",
   "approved_at",
   "approval_note",
@@ -290,8 +337,6 @@ const GOV_KEYS: (keyof CostDecisionGovernance)[] = [
   "user_disposition_label",
   "disposition_note",
   "disposition_basis",
-  "supplier_basis_changed",
-  "signoff",
   "disposition_updated_at",
   "disposition_updated_by_user_id",
 ];

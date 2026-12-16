@@ -223,6 +223,7 @@ def _save(org: str, name: str, raw: bytes) -> str:
 
 def _fake_session():
     session = AsyncMock()
+    session.scalar.return_value = None  # This fixture has no tenant-specific audit policy.
     session.add = MagicMock()
     result = MagicMock()
     result.scalars.return_value.first.return_value = None

@@ -9,7 +9,7 @@
  * gates render the honest unknown/feature state — NEVER a fabricated verdict. The
  * walk stops honestly at a failed gate (geometry invalid → no downstream compute).
  */
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import { analysisFailureCopy } from "@/lib/verify/failure-copy";
 import {
@@ -32,9 +32,9 @@ import {
 } from "@/lib/verify/service-conditions";
 import { resolvedAnnualVolume } from "@/lib/verify/program-rollup";
 import { fetchCostDecision, setCostDecisionDisposition } from "@/lib/api";
-import type { CostDecisionDetail, CostReport, CostComparison } from "@/lib/api";
 import { SupplierReview } from "@/components/cost/SupplierReview";
 import type { SupplierTerms } from "@/lib/decision-review";
+import type { CostDecisionDetail, CostReport, CostComparison } from "@/lib/api";
 import { decisionNote, toolingCrossover } from "@/components/v4/part/operation-coverage";
 import { pairAt } from "@/components/v4/part/choice";
 import {
@@ -120,9 +120,8 @@ interface Props {
   onSaveConditions: (env: ServiceEnvironment) => Promise<{ ok: boolean; error: string | null }>;
   /** Conditions set before any part's record is shown, for the next verification. */
   onPendingConditions: (env: ServiceEnvironment | null) => void;
-  materialClass: string;
-  materialProvenance: "DEFAULT" | "USER";
-  setMaterialClass: (materialClass: string) => void;
+  materialClass: string | null;
+  setMaterialClass: (materialClass: string | null) => void;
   onPickFile: () => void;
   onReverify: () => void;
   onRetryCost: () => void;
@@ -166,6 +165,7 @@ const conditionInputStyle: CSSProperties = {
 };
 
 const MATERIAL_CLASSES = [
+  { key: null, label: "Automatic" },
   { key: "polymer", label: "Polymer" },
   { key: "aluminum", label: "Aluminum" },
   { key: "steel", label: "Steel" },
@@ -188,7 +188,6 @@ export function VerifyScreen(props: Props) {
     onSaveConditions,
     onPendingConditions,
     materialClass,
-    materialProvenance,
     setMaterialClass,
     onPickFile,
     onReverify,
@@ -267,7 +266,6 @@ export function VerifyScreen(props: Props) {
           onPendingConditions={onPendingConditions}
           onReverify={onReverify}
           materialClass={materialClass}
-          materialProvenance={materialProvenance}
           setMaterialClass={setMaterialClass}
         />
       </div>
@@ -294,7 +292,6 @@ function PersonalizationDoor({
   onPendingConditions,
   onReverify,
   materialClass,
-  materialProvenance,
   setMaterialClass,
 }: Pick<
   Props,
@@ -304,7 +301,6 @@ function PersonalizationDoor({
   | "onPendingConditions"
   | "onReverify"
   | "materialClass"
-  | "materialProvenance"
   | "setMaterialClass"
 >) {
   // Once a part's record was read, the editor shows its STORED conditions and
@@ -316,23 +312,21 @@ function PersonalizationDoor({
   const stale = !!result && conditionsChangedSinceRun(result.serviceEnvironment, result.partContext);
   const editable = !running && !(bound && result?.envError);
   const door = envDoorStatus(running, result, stale);
-  const materialAssumption = result?.cost?.assumptions.find(
+  const materialAssumption = result?.cost?.assumptions?.find(
     (assumption) => assumption.name === "material_class"
   );
-  const assumptionClass = materialAssumption?.unit.toLowerCase() ?? null;
-  const effectiveMaterialClass = assumptionClass && MATERIAL_CLASSES.some(
-    (material) => material.key === assumptionClass
-  )
-    ? assumptionClass
-    : materialClass;
   const effectiveMaterialProvenance = materialAssumption
     ? normProv(materialAssumption.provenance)
-    : materialProvenance;
+    : materialClass == null ? "DEFAULT" : "USER";
+  const pricedMaterial = result?.cost?.material_class;
+  const inferred = effectiveMaterialProvenance === "DEFAULT" && pricedMaterial && result?.cost?.material_inference?.material_class === pricedMaterial;
   const answerBasis = effectiveMaterialProvenance === "USER"
-    ? "The answer above uses your declared material and the service conditions stored on this part."
+    ? `This estimate uses ${pricedMaterial}, the material you selected.`
     : effectiveMaterialProvenance === "CAD"
-      ? "The answer above uses the material class read from this CAD file; confirm it if the annotation is not authoritative."
-      : "The answer above uses a default material until you declare one, and the service conditions stored on this part (ambient when none).";
+      ? `This estimate uses ${pricedMaterial} from the CAD file. Choose a material below to confirm or change it.`
+      : inferred
+        ? `The part geometry suggests ${pricedMaterial}. Choose a material below to confirm or change it.`
+        : `This estimate uses ${pricedMaterial} by default. Choose a material below to confirm or change it.`;
 
   return (
     <section
@@ -348,9 +342,9 @@ function PersonalizationDoor({
       <div style={{ marginBottom: 15 }}>
         <Kicker>MAKE THIS VERDICT YOURS · OPTIONAL</Kicker>
         <p style={{ margin: "6px 0 0", color: C.ink55, fontSize: 12.5, lineHeight: 1.55 }}>
-          {result
+          {pricedMaterial
             ? answerBasis
-            : "You can start with the defaults. Declare these only when they matter to your part."}
+            : "Automatic uses the material in your CAD file when available. Otherwise it uses the part geometry or a default."}
         </p>
       </div>
       <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
@@ -376,7 +370,7 @@ function PersonalizationDoor({
       <div style={{ marginTop: 16, borderTop: `1px solid ${C.hair2}`, paddingTop: 14 }}>
         <Kicker>
           MATERIAL CLASS ·{" "}
-          <ProvChip p={effectiveMaterialProvenance} />
+          {inferred ? "Inferred" : <ProvChip p={effectiveMaterialProvenance} />}
         </Kicker>
         <div
           role="radiogroup"
@@ -384,10 +378,10 @@ function PersonalizationDoor({
           style={{ marginTop: 10, display: "flex", flexWrap: "wrap", gap: 8 }}
         >
           {MATERIAL_CLASSES.map((material) => {
-            const on = effectiveMaterialClass === material.key;
+            const on = materialClass === material.key;
             return (
               <button
-                key={material.key}
+                key={material.key ?? "auto"}
                 type="button"
                 role="radio"
                 aria-checked={on}
@@ -978,7 +972,7 @@ function Walk({
             )}
 
             {/* decide + hallmark */}
-            {cost && selection && <DecideHallmark result={result} selection={selection} decision={decision} setDecision={setDecision} nav={nav} />}
+            {cost && selection && <DecideHallmark key={cost.saved?.id ?? result.meshHash ?? "session"} result={result} selection={selection} decision={decision} setDecision={setDecision} nav={nav} />}
           </>
         )}
 
@@ -2050,14 +2044,12 @@ function DecideHallmark({
   const [record, setRecord] = useState<CostDecisionDetail | null>(null);
   const [localRoute, setLocalRoute] = useState<CostDispositionBasis | null>(null);
   const [localSupplierQty, setLocalSupplierQty] = useState<number | null>(null);
-  const [localNote, setLocalNote] = useState("");
   const [reviewQuantity, setReviewQuantity] = useState<number | null>(null);
-  const reviewing = reviewQuantity === selection.quantity && selection.exact;
   const recordedBasis = saved?.id ? record?.disposition_basis : localRoute;
-  const supplierChanged = saved?.id && decision === "supplier" && !!record?.supplier_basis_changed;
+  const changed = !!record?.supplier_basis_changed;
   const supplierQty = saved?.id ? (recordedBasis?.supplier ? recordedBasis.quantity : null) : localSupplierQty;
   const selectedIsRecorded = selection.exact && (decision === "supplier"
-    ? !supplierChanged && supplierQty === selection.quantity
+    ? !changed && supplierQty === selection.quantity
     : recordedBasis?.quantity === selection.quantity && recordedBasis?.process === est?.process && recordedBasis?.material === est?.material);
   const decidedLabel = costDispositionLabel(decision);
   const [loadingSaved, setLoadingSaved] = useState(Boolean(saved?.id));
@@ -2066,44 +2058,44 @@ function DecideHallmark({
   >(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [loadVersion, setLoadVersion] = useState(0);
-  const [dispositionNote, setDispositionNote] = useState("");
+  const [localNote, setLocalNote] = useState("");
+  const [draft, setDraft] = useState<string | null>(null);
   const persistedDispositionNote = saved?.id ? record?.disposition_note ?? "" : localNote;
+  const dispositionNote = draft ?? persistedDispositionNote;
+  const reviewing = selection.exact && reviewQuantity === selection.quantity;
   const noteLocked = !decision || !selectedIsRecorded || reviewing || loadingSaved || !!saving || !!saveError
     || dispositionNote.trim() === persistedDispositionNote.trim();
+  const active = useRef(false);
   // Real, verbatim id of the persisted cost-decision artifact (never the design's
   // fixture "V-0117"). A short handle for the line; the full record opens in Records.
   const shortId = saved?.id ? `#${saved.id.slice(0, 8)}` : null;
-  const recordedDate = new Date(record?.disposition_updated_at ?? Date.now()).toLocaleDateString(
+  const recordedDate = record?.disposition_updated_at && new Date(record.disposition_updated_at).toLocaleDateString(
     "en-US",
     { month: "short", day: "numeric", year: "numeric" }
   );
 
   useEffect(() => {
-    setReviewQuantity(null);
-    setRecord(null);
-    if (!saved?.id) {
-      setLoadingSaved(false);
-      setSaveError(null);
-      setDispositionNote("");
-      setLocalNote("");
-      setLocalRoute(null);
-      setLocalSupplierQty(null);
-      return;
-    }
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
 
+  useEffect(() => {
+    if (!saved?.id) return;
     let alive = true;
     setLoadingSaved(true);
     setSaveError(null);
     fetchCostDecision(saved.id)
       .then((record) => {
         if (!alive) return;
+        if (record.id !== saved.id || (result.meshHash && record.mesh_hash !== result.meshHash)) {
+          throw new Error("This saved outcome does not match the checked part.");
+        }
         const persisted = record.user_disposition;
         if (persisted != null && !isCostDisposition(persisted)) {
           throw new Error("The saved record contains an unsupported outcome");
         }
         setDecision(persisted ?? null);
         setRecord(record);
-        setDispositionNote(record.disposition_note ?? "");
       })
       .catch((error) => {
         if (!alive) return;
@@ -2117,7 +2109,7 @@ function DecideHallmark({
     return () => {
       alive = false;
     };
-  }, [loadVersion, saved?.id, setDecision]);
+  }, [loadVersion, saved?.id, result.meshHash, setDecision]);
 
   const choose = async (
     key: CostDisposition,
@@ -2126,11 +2118,6 @@ function DecideHallmark({
     terms?: SupplierTerms,
   ) => {
     if (loadingSaved || saving || saveError || (action === "note" && noteLocked)) return;
-    if (saved?.id && action === "select" && key === "supplier" && !terms) {
-      setReviewQuantity(selection.quantity);
-      return;
-    }
-    setReviewQuantity(null);
     if (action === "select" && (!selection.exact || (key === "inhouse" && inhouseError))) {
       toast(!selection.exact ? "Select a computed quantity before recording an outcome" : inhouseError!);
       return;
@@ -2138,6 +2125,12 @@ function DecideHallmark({
     const noteOnly = action === "note";
     const withdrawing = action === "withdraw";
     const next = withdrawing ? null : key;
+
+    if (saved?.id && action === "select" && key === "supplier" && !terms) {
+      setReviewQuantity(selection.quantity);
+      return;
+    }
+    setReviewQuantity(null);
 
     // Honest fallback for an explicitly non-persisted engine run.
     if (!saved?.id) {
@@ -2147,8 +2140,8 @@ function DecideHallmark({
         setLocalRoute(next && next !== "supplier" && est
           ? { process: est.process, material: est.material, quantity: est.quantity } : null);
       }
-      if (withdrawing) setDispositionNote("");
       setLocalNote(withdrawing ? "" : dispositionNote.trim());
+      setDraft(null);
       if (withdrawing) toast(`Decision withdrawn — ${label}`);
       else if (noteOnly) toast("Outcome note updated for this verification");
       else toast(`${label} — noted on this verification`);
@@ -2162,13 +2155,14 @@ function DecideHallmark({
     try {
       const updated = await setCostDecisionDisposition(saved.id, record, {
         disposition: next,
-        note: dispositionNote,
-        quantity: action === "select" ? selection.quantity : undefined,
+        note: next ? dispositionNote : undefined,
+        quantity: !noteOnly && !withdrawing ? selection.quantity : undefined,
         expected_supplier: terms,
       });
+      if (!active.current) return;
       setDecision(updated.user_disposition);
       setRecord({ ...record, ...updated });
-      setDispositionNote(updated.disposition_note ?? "");
+      setDraft(null);
       if (withdrawing) {
         toast(`Decision withdrawn — saved to cost-decision ${shortId}`);
       } else if (noteOnly) {
@@ -2178,6 +2172,7 @@ function DecideHallmark({
         if (key === "acquire") nav("acquisition");
       }
     } catch (error) {
+      if (!active.current) return;
       const message =
         error instanceof Error ? error.message : "Could not save this decision";
       setSaveError(message);
@@ -2288,8 +2283,9 @@ function DecideHallmark({
               : "Saving the outcome…"}
         </p>
       ) : decidedLabel ? (
-        <p data-testid="verify-disposition-status" style={{ margin: "12px 0 0", fontFamily: MONO, fontSize: 10.5, color: C.pass, lineHeight: 1.6, animation: "vtraceIn 300ms cubic-bezier(0.2,0,0,1) both" }}>
-          {supplierChanged ? "Out of date · Review the current supplier terms" : "✓"} {decidedLabel} — recorded {recordedDate}
+        <p data-testid="verify-disposition-status" style={{ margin: "12px 0 0", fontFamily: MONO, fontSize: 10.5, color: changed ? C.cond : C.pass, lineHeight: 1.6, animation: "vtraceIn 300ms cubic-bezier(0.2,0,0,1) both" }}>
+          {changed ? "Out of date · Review the current supplier terms" : "✓"} {decidedLabel}
+          {recordedDate ? ` · recorded ${recordedDate}` : ""}
           {" · "}{decision === "supplier" && !saved?.id && localSupplierQty != null
             ? `From your supplier · qty ${NUM(localSupplierQty)} · no price recorded`
             : costDispositionBasisLabel(recordedBasis)}
@@ -2309,7 +2305,7 @@ function DecideHallmark({
       )}
 
       {est && <p data-testid="verify-disposition-basis" style={{ fontFamily: MONO, fontSize: 10.5, color: C.ink55 }}>
-        Choice applies to {costDispositionBasisLabel(est)}{selection.exact ? "." : " — nearest computed point; select it before recording."}
+        Manufacturing recommendation · {costDispositionBasisLabel(est)}{selection.exact ? "." : " — nearest computed point; select it before recording."}
       </p>}
 
       <div
@@ -2328,7 +2324,7 @@ function DecideHallmark({
           value={dispositionNote}
           maxLength={COST_DISPOSITION_NOTE_MAX_LENGTH}
           disabled={loadingSaved || Boolean(saving) || Boolean(saveError)}
-          onChange={(event) => setDispositionNote(event.target.value)}
+          onChange={(event) => setDraft(event.target.value)}
           placeholder="Why this action was chosen, constraints, owner, or next review point"
           aria-describedby="verify-disposition-note-help verify-disposition-note-count"
           style={{ width: "100%", minHeight: 78, marginTop: 7, resize: "vertical", border: `1px solid ${C.hair}`, borderRadius: 10, padding: "10px 12px", background: "#ffffff", color: C.ink, fontFamily: "inherit", fontSize: 12.5, lineHeight: 1.5 }}

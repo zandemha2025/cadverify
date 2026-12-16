@@ -25,11 +25,30 @@ test("a re-check with saved specs says why, which record, and what moved at the 
   assert.match(s, / · no check used$/);
 });
 
+test("a recheck never compares to an unfinished price or claims it as the new pick", () => {
+  const pick = { process: "waam", material: "AlSi10Mg", unit_cost_usd: 3.68 };
+  const held = cost({ "250": pick }, { estimates: [{ ...pick, quantity: 250, missing_operations: ["inspection"] }] });
+  const summary = recheckSummary(held, after, 250, null);
+  assert.match(summary, /\$18\.73 each/);
+  assert.doesNotMatch(summary, /\$3\.68|→/);
+  assert.doesNotMatch(recheckSummary(after, held, 250, null), /\$|ScaleCAD's pick/);
+});
+
 test("the same pick at a new price reads as a price change", () => {
   const b = cost({ "250": { process: "cnc_3axis", material: "6061", unit_cost_usd: 17.89, lead_low_days: 1, lead_high_days: 3, in_house: true, machine: "KCM Mill 3" } });
   const a = cost({ "250": { process: "cnc_3axis", material: "6061", unit_cost_usd: 18.73, lead_low_days: 1, lead_high_days: 3, in_house: true, machine: "KCM Mill 3" } });
   assert.equal(recheckReason(b, a), "with your machines and conditions");
   assert.match(recheckSummary(b, a, 250, null), /at 250: ScaleCAD's pick 3-axis milling on your KCM Mill 3, \$17\.89 → \$18\.73 each · no check used$/);
+});
+
+test("confirming a material or returning to automatic is visible even if the price and class stay the same", () => {
+  const priced = (provenance: string) => cost({}, {
+    material_class: "polymer",
+    assumptions: [{ name: "material_class", provenance }],
+  });
+  assert.equal(recheckReason(priced("DEFAULT"), priced("USER")), "in plastic as selected");
+  assert.equal(recheckReason(priced("USER"), priced("CAD")), "with automatic material selection");
+  assert.equal(recheckReason(priced("USER"), priced("USER")), "with your machines and conditions");
 });
 
 test("refusals are said in plain words, the server's own words kept for Details (buyer-04, buyer-05)", () => {
@@ -77,4 +96,10 @@ test("a viewer's refused save reads as the viewer line, never a status code (it-
   // Another 403 (a kill switch, a plan limit) keeps its own words.
   assert.equal(viewerRefusal(403, { code: "plan_limit", message: "Upgrade" }, "x"), null);
   assert.equal(viewerRefusal(500, null, "x"), null);
+});
+
+test("a fractional-cent change is visible on a recheck of the same route", () => {
+  const report = (price: number) => cost({ "250": { process: "fdm", material: "PLA", unit_cost_usd: price } });
+  assert.ok(recheckSummary(report(0.004), report(0.0049), 250, null).includes("$0.004 → $0.0049 each"));
+  assert.ok(recheckSummary(report(0.004), report(0.004), 250, null).includes("unchanged at $0.004 each"));
 });

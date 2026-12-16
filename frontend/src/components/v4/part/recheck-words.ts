@@ -7,6 +7,7 @@
  */
 import type { CostReport, CostRecommendation } from "@/lib/api";
 import { days, methodName, money, qtyWord } from "./model.ts";
+import { materialSource } from "./material-choice.ts";
 import { supportsPick } from "./operation-coverage.ts";
 import { runSpecs, sameSpecs, specLines } from "./specs.ts";
 
@@ -37,6 +38,12 @@ export function recheckReason(before: CostReport | null, after: CostReport): str
   if (before?.material_class && after.material_class && before.material_class !== after.material_class) {
     return `in ${MATERIAL_WORD[after.material_class] ?? after.material_class}`;
   }
+  const previous = materialSource(before);
+  const next = materialSource(after);
+  if (previous && next && previous !== next) {
+    if (next === "USER") return `in ${MATERIAL_WORD[after.material_class] ?? after.material_class} as selected`;
+    if (previous === "USER") return "with automatic material selection";
+  }
   return "with your machines and conditions";
 }
 
@@ -54,7 +61,7 @@ export function recheckSummary(before: CostReport | null, after: CostReport, q: 
     if (!was) line = `at ${qtyWord(at)}: ScaleCAD's pick ${name}, ${money(now.unit_cost_usd)} each`;
     else if (was.process === now.process && !!was.in_house === !!now.in_house) {
       line =
-        Math.abs(was.unit_cost_usd - now.unit_cost_usd) < 0.005
+        was.unit_cost_usd === now.unit_cost_usd
           ? `at ${qtyWord(at)}: ScaleCAD's pick ${name}, unchanged at ${money(now.unit_cost_usd)} each`
           : `at ${qtyWord(at)}: ScaleCAD's pick ${name}, ${money(was.unit_cost_usd)} → ${money(now.unit_cost_usd)} each`;
     } else {

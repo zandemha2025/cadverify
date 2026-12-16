@@ -9,10 +9,13 @@
 import { workspaceFetchRequired } from "../../../lib/workspace-binding.ts";
 import * as React from "react";
 import type { CostDecisionDetail } from "@/lib/api";
+import { reviewStamp } from "../../../lib/decision-review.ts";
 import { API_BASE } from "@/lib/api-base";
+import { apiProblemDetail } from "@/lib/api-recovery";
 import { ConfirmButton } from "../ui";
-import { approve, reopen } from "../records/api";
+import { rememberGovernance } from "../records/api";
 import { supplierOrder } from "../records/supplier-order";
+import { approvalWarning } from "../records/standing";
 import { staleText } from "../records/words";
 import "./specs.css";
 
@@ -62,6 +65,22 @@ function when(iso: string | null | undefined): string {
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("en-US", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
+async function call(id: string, method: "POST" | "DELETE", note: string, reviewed: CostDecisionDetail | null): Promise<Partial<CostDecisionDetail>> {
+  const res = await workspaceFetchRequired(`${API_BASE}/cost-decisions/${encodeURIComponent(id)}/approve`, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ expected_review: reviewStamp(reviewed), ...(method === "POST" && { note: note.trim() || null }) }),
+    cache: "no-store",
+  });
+  const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!res.ok) {
+    throw new Error(apiProblemDetail(body) ?? `The sign-off wasn't saved (${res.status}).`);
+  }
+  const updated = (body ?? {}) as Partial<CostDecisionDetail>;
+  rememberGovernance(id, updated);
+  return updated;
+}
+
 export function SignOff({ id, gov, onChange }: { id: string | null; gov: CostDecisionDetail | null; onChange: (patch: Partial<CostDecisionDetail>) => void }) {
   const r = useSignoffRule();
   const [note, setNote] = React.useState("");
@@ -71,7 +90,7 @@ export function SignOff({ id, gov, onChange }: { id: string | null; gov: CostDec
   const so = gov.signoff ?? null;
   const supplier = supplierOrder(gov);
   const signed = gov.approval_status === "approved";
-  const stale = !!(gov.is_stale || gov.rates?.out_of_date || gov.supplier_basis_changed);
+  const stale = !!approvalWarning(gov);
   const can = !!r?.can_sign_off;
   // The quantity the outcome was recorded at: what the sign-off is for (op-08).
   const at = gov.disposition_basis?.quantity ? ` · at ${gov.disposition_basis.quantity.toLocaleString("en-US")} ${gov.disposition_basis.quantity === 1 ? "part" : "parts"}` : "";
@@ -81,7 +100,7 @@ export function SignOff({ id, gov, onChange }: { id: string | null; gov: CostDec
     setBusy(true);
     setErr(null);
     try {
-      const res = await (method === "POST" ? approve(id, note, gov) : reopen(id, gov));
+      const res = await call(id, method, note, gov);
       onChange(res);
       if (method === "POST") setNote("");
     } catch (e) {

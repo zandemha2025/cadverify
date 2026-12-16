@@ -130,33 +130,7 @@ async def stored_preview_glb(
         except (ObjectNotFoundError, FileNotFoundError, ValueError):
             raise HTTPException(status_code=404, detail=_NOT_FOUND)
 
-        # Same parse + export as POST /validate/preview-mesh?purpose=analysis.
-        from src.api.routes import _build_preview_glb, _parse_mesh_async
-
-        from src.services import compute_budget
-
-        filename = f"source{suffix}"
-        # The parse and the export hold room in the compute budget (429 when full).
-        async with compute_budget.hold_for_data(data, filename, label="stored preview"):
-            mesh, parsed_suffix = await _parse_mesh_async(data, filename)
-            mesh = scale_mesh_to_mm(mesh, mesh_source_units(filename, units))
-            try:
-                glb, original_faces, preview_faces, decimated, face_hash = await compute_budget.run_within_budget(
-                    _build_preview_glb, mesh, filename, for_analysis=True, label="stored preview"
-                )
-            except HTTPException:
-                raise
-            except Exception:
-                logger.exception("Stored preview export failed for org=%s hash=%s", org_id, digest[:12])
-                raise HTTPException(status_code=500, detail="The 3D view couldn't be built from the stored file.")
-        headers = {
-            "X-Mesh-Original-Faces": str(original_faces),
-            "X-Mesh-Preview-Faces": str(preview_faces),
-            "X-Mesh-Decimated": "true" if decimated else "false",
-            "X-Mesh-Source": parsed_suffix.lstrip("."),
-            "X-Mesh-Face-Space": "analysis",
-            "X-Mesh-Face-Hash": face_hash,
-        }
+        glb, headers = await build_geometry(data, suffix, units, org_id, digest)
         _cache_put(key, glb, headers)
         hit = (glb, headers)
     glb, headers = hit
@@ -165,3 +139,35 @@ async def stored_preview_glb(
         media_type="model/gltf-binary",
         headers={**headers, "Cache-Control": "private, no-store"},
     )
+
+
+async def build_geometry(data: bytes, suffix: str, units: str, org_id: str, digest: str) -> tuple[bytes, dict[str, str]]:
+    """Build only from bytes the calling route authorized. Never consult a file-wide cache here."""
+    # Same parse + export as POST /validate/preview-mesh?purpose=analysis.
+    from src.api.routes import _build_preview_glb, _parse_mesh_async
+
+    from src.services import compute_budget
+
+    filename = f"source{suffix}"
+    # The parse and the export hold room in the compute budget (429 when full).
+    async with compute_budget.hold_for_data(data, filename, label="stored preview"):
+        mesh, parsed_suffix = await _parse_mesh_async(data, filename)
+        mesh = scale_mesh_to_mm(mesh, mesh_source_units(filename, units))
+        try:
+            glb, original_faces, preview_faces, decimated, face_hash = await compute_budget.run_within_budget(
+                _build_preview_glb, mesh, filename, for_analysis=True, label="stored preview"
+            )
+        except HTTPException:
+            raise
+        except Exception:
+            logger.exception("Stored preview export failed for org=%s hash=%s", org_id, digest[:12])
+            raise HTTPException(status_code=500, detail="The 3D view couldn't be built from the stored file.")
+    headers = {
+        "X-Mesh-Original-Faces": str(original_faces),
+        "X-Mesh-Preview-Faces": str(preview_faces),
+        "X-Mesh-Decimated": "true" if decimated else "false",
+        "X-Mesh-Source": parsed_suffix.lstrip("."),
+        "X-Mesh-Face-Space": "analysis",
+        "X-Mesh-Face-Hash": face_hash,
+    }
+    return glb, headers

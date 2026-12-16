@@ -51,7 +51,7 @@ from src.costing.price_scope import display_decision, eligible, omissions, scope
 
 _COST_KEYS = ("decision", "quantities", "rate_card", "estimates", "what_if", "priced_at", "verification")
 _ESTIMATE_KEYS = (
-    "process", "material", "quantity", "dfm_ready", "dfm_blockers",
+    "process", "material", "quantity", "dfm_ready", "dfm_verdict", "dfm_blockers",
     "confidence", "drivers", "unit_cost_usd", "environment_excluded",
 )
 _ANALYSIS_KEYS = ("best_process", "universal_issues", "process_scores")
@@ -313,7 +313,7 @@ async def current_flags(session: AsyncSession, keys: list[tuple]) -> dict:
     """``{(id, ulid): True}`` when the cost decision can be a part's price (not a
     what-if), by ``current_price_clause``'s own SQL test; a deleted one is absent."""
     from src.db.models import CostDecision
-    from src.services.cost_decision_service import current_price_clause
+    from src.services.cost_decision_service import CALIBRATION_HOLD, current_price_clause
 
     out: dict = {}
     missing: list[tuple] = []
@@ -323,6 +323,16 @@ async def current_flags(session: AsyncSession, keys: list[tuple]) -> dict:
             out[key] = value
         else:
             missing.append(key)
+    cached = [k[0] for k, current in out.items() if current]
+    if cached:
+        # The result payload is immutable. A later hold can invalidate it in every worker.
+        live = set((await session.execute(
+            select(CostDecision.id, CostDecision.ulid).where(
+                CostDecision.id.in_(cached), CostDecision.stale_reason.is_distinct_from(CALIBRATION_HOLD))
+        )).all())
+        for key, current in out.items():
+            if current and key not in live:
+                out[key] = False
     if missing:
         rows = (await session.execute(
             select(CostDecision.id, CostDecision.ulid, current_price_clause())

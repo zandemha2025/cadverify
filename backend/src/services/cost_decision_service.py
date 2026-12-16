@@ -172,9 +172,22 @@ def what_if_of(result_json: Any) -> Optional[dict]:
     return w if isinstance(w, dict) else None
 
 
+CALIBRATION_HOLD = "unverified_calibration"
+
+
+def is_quarantined(decision: CostDecision) -> bool:
+    return getattr(decision, "stale_reason", None) == CALIBRATION_HOLD
+
+
+def require_usable_price(decision: CostDecision) -> None:
+    if is_quarantined(decision):
+        raise HTTPException(409, "This historical price is quarantined. Recheck the part before using its price.")
+
+
 def current_price_clause():
-    """SQL: the record isn't a what-if (no ``what_if`` key in its result; PG and SQLite alike)."""
-    return CostDecision.result_json["what_if"].is_(None)
+    """A quarantined estimate and a what-if are historical records only."""
+    return (CostDecision.result_json["what_if"].is_(None)
+            & CostDecision.stale_reason.is_distinct_from(CALIBRATION_HOLD))
 
 
 def is_current_price(result_json: Any) -> bool:
@@ -187,7 +200,8 @@ async def adopt_what_if(session: AsyncSession, user: AuthedUser, ulid: str) -> C
     NEW record (saved records stay as they were): the same engine result, without the
     what-if marker, saying which what-if it adopted and when that was priced. 409 when
     the record isn't a what-if."""
-    d = await get_owned(session, ulid, user.user_id)
+    d = await get_owned(session, ulid, user.user_id, lock=True)
+    require_usable_price(d)
     w = what_if_of(d.result_json)
     if w is None:
         raise HTTPException(status_code=409, detail={
@@ -682,11 +696,11 @@ def _clean_note(note: Optional[str]) -> Optional[str]:
 
 async def _lock_review_inputs(session: AsyncSession, ulid: str, user_id: int) -> CostDecision:
     """Take the same mesh lock as a context edit before locking the decision."""
-    from src.services.part_context_service import lock_part_context
+    from src.services.usage_access import lock_key
 
     saved = await get_owned(session, ulid, user_id)
     if saved.mesh_hash:
-        await lock_part_context(session, saved.org_id, saved.mesh_hash)
+        await lock_key(session, "mesh", saved.org_id, saved.mesh_hash.lower())
     return await get_owned(session, ulid, user_id, lock=True)
 
 
@@ -750,8 +764,11 @@ async def approve_owned(
     expected_review: dict | None = None,
 ) -> CostDecision:
     """Approve/sign off a saved decision in the caller's org."""
+    from src.services import supplier_links
+
     d = await _lock_review_inputs(session, ulid, user_id)
     _require_same_review(d, expected_review)
+    require_usable_price(d)
     if _is_stale(d):
         raise HTTPException(status_code=409, detail={
             "code": "decision_stale",
@@ -764,6 +781,8 @@ async def approve_owned(
     d.approved_by_user_id = user_id
     d.approved_at = datetime.now(timezone.utc)
     d.approval_note = _clean_note(note)
+    if share_links.status(d) == "active" and not supplier_links.review_matches(d):
+        share_links.close_link(d)
     await session.commit()
     logger.info("Cost decision %s approved by user %d", ulid, user_id)
     return d
@@ -779,6 +798,8 @@ async def reopen_owned(
     """Remove approval from a saved decision without deleting the artifact."""
     d = await get_owned(session, ulid, user_id, lock=True)
     _require_same_review(d, expected_review)
+    if share_links.status(d) == "active":
+        share_links.close_link(d)
     d.approval_status = APPROVAL_UNREVIEWED
     d.approved_by_user_id = None
     d.approved_at = None
@@ -936,6 +957,8 @@ async def set_disposition_owned(
         d = await _lock_review_inputs(session, ulid, user_id)
     else:
         d = await get_owned(session, ulid, user_id, lock=True)
+    if disposition is not None:
+        require_usable_price(d)
     clean_note = _clean_note(note) if disposition is not None else None
     previous = getattr(d, "user_disposition", None)
     previous_note = getattr(d, "disposition_note", None)
@@ -1000,6 +1023,8 @@ async def set_disposition_owned(
     d.disposition_updated_by_user_id = user_id
 
     if approval_reopened:
+        if share_links.status(d) == "active":
+            share_links.close_link(d)
         d.approval_status = APPROVAL_UNREVIEWED
         d.approved_by_user_id = None
         d.approved_at = None
@@ -1419,6 +1444,7 @@ async def create_share(
     from src.services.audit_service import emit_event
 
     d = await _owned_for_share(ulid, user_id, session)
+    await share_links.check_public_scope(session, d, creating=True)
     active = share_links.status(d) == "active"
     if active and options is None:
         return _share_link(d)
@@ -1434,7 +1460,8 @@ async def create_share(
     if "quantity" in opts.model_fields_set and opts.quantity is None:
         snapshot.update(quantity=None, yearly_volume=None)
     share_links.open_link(d, user_id, opts.expires_in_days, short_id, ends_at=opts.ends_at(),
-                          shows={**opts.shown(), "request_v1": snapshot})
+                          shows={**opts.shown(), "request_v1": snapshot,
+                                 "review_v1": supplier_links.review_stamp(d)})
     await emit_event(
         session,
         actor_id=user_id,

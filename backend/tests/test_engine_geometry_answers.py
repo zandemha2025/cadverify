@@ -157,6 +157,40 @@ def test_a_sliver_facet_leaves_the_wire_answer_alone(part, wire_reaches):
     assert ("WIRE_CANNOT_REACH" in codes) is not wire_reaches
 
 
+@pytest.mark.parametrize("part", ["bushing", "paired_pockets", "tilted_through"])
+def test_portable_wire_rays_keep_the_same_finding_within_the_ray_budget(monkeypatch, part):
+    if part == "bushing":
+        mesh = trimesh.creation.annulus(r_min=9, r_max=10, height=30, sections=64)
+    else:
+        bottom = 5 if part == "paired_pockets" else -1
+        pockets = [_box((10, 10, 12), at=(x, 5, bottom)) for x in (5, 25)]
+        mesh = _with_sliver_facet(_diff(_box((40, 20, 10)), *pockets))
+        if part == "tilted_through":
+            mesh.apply_transform(trimesh.transformations.rotation_matrix(0.67, [1, 2, 3]))
+            mesh.apply_translation([10000, -20000, 30000])
+    ctx = _ctx(mesh)
+    expected = check_wire_reach(ctx, ProcessType.WIRE_EDM)
+    assert [issue.code for issue in expected] == (["WIRE_CANNOT_REACH"] if part == "paired_pockets" else [])
+
+    portable = trimesh.ray.ray_triangle.RayMeshIntersector(ctx.mesh)
+    intersects_any = portable.intersects_any
+    batches = []
+
+    def measured(origins, directions):
+        batches.append(len(origins))
+        return intersects_any(origins, directions)
+
+    monkeypatch.setattr(ctx.mesh, "ray", portable)
+    monkeypatch.setattr(portable, "intersects_any", measured)
+    monkeypatch.setenv("WALL_THICKNESS_RAY_BATCH", "4")
+    monkeypatch.setenv("WALL_THICKNESS_RAY_BUDGET", "1000")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        actual = check_wire_reach(ctx, ProcessType.WIRE_EDM)
+    assert actual == expected
+    assert batches and max(batches) <= min(4, 1000 // len(mesh.faces))
+
+
 # ── W7: sheet metal says can't for plate, bar, block and tube ────────────────
 @pytest.mark.parametrize("part,code", [
     ("cube30", "TOO_THICK_SHEET"),
@@ -252,6 +286,21 @@ def test_a_real_rib_is_measured_and_judged():
     assert "20mm tall" in molding.message
 
 
+@pytest.mark.parametrize("degrees", [0, 30, 90])
+def test_rib_dimensions_survive_a_change_of_axes_with_strict_array_arithmetic(degrees):
+    plate = _box((100, 60, 4), at=(-50, -30, 0))
+    stiffener = _box((60, 2, 20), at=(-30, -1, 4))
+    part = _union(plate, stiffener)
+    part.apply_transform(trimesh.transformations.rotation_matrix(np.deg2rad(degrees), [0, 0, 1]))
+    ctx = _ctx(_stl(part))
+    with np.errstate(divide="raise", invalid="raise"):
+        (rib,) = ctx.ribs
+        assert np.geterr()["divide"] == "raise"
+    assert rib["thickness_mm"] == pytest.approx(2, abs=1e-3)
+    assert rib["height_mm"] == pytest.approx(20, abs=1e-3)
+    assert rib["base_thickness_mm"] == pytest.approx(4, abs=1e-3)
+
+
 def test_a_faceted_shaft_has_no_ribs():
     """Opposite facet strips of a tessellated cylinder face each other across it: slivers, not plates."""
     parts = [trimesh.creation.cylinder(radius=r, height=h, sections=256) for r, h in ((15, 30), (10, 40), (5, 20))]
@@ -299,12 +348,17 @@ def test_a_turned_recheck_uses_that_orientation_for_the_pull_and_says_so():
 
 
 # ── M16: moving or mirroring a part changes no finding ───────────────────────
-def test_mirroring_a_wedge_reads_the_same_walls():
+@pytest.mark.parametrize("portable", [False, True], ids=["default", "portable"])
+def test_mirroring_a_wedge_reads_the_same_walls(portable):
     wedge = trimesh.creation.extrude_polygon(
         __import__("shapely.geometry", fromlist=["Polygon"]).Polygon([(0, 0), (30, 0), (30, 4), (0, 2)]), 20)
     mirrored = wedge.copy()
     mirrored.apply_transform(np.diag([-1.0, 1.0, 1.0, 1.0]))
-    a, b = _ctx(_stl(wedge)), _ctx(_stl(mirrored))
+    original, reflected = _stl(wedge), _stl(mirrored)
+    if portable:
+        for mesh in (original, reflected):
+            mesh.ray = trimesh.ray.ray_triangle.RayMeshIntersector(mesh)
+    a, b = _ctx(original), _ctx(reflected)
     assert np.min(a.wall_thickness) == pytest.approx(np.min(b.wall_thickness), abs=1e-4)
     for process in ("injection_molding", "waam", "fdm"):
         assert _codes(a, process) == _codes(b, process), process

@@ -1,6 +1,7 @@
-import { showsRoutePrice, usdDisplay } from "./program-economics.mjs";
 import { firstVerifyCheck, withStepPreview } from "./verify-ready.mjs";
 import { grantLocalPaidAccess } from "./local-admin-api-key.mjs";
+import { postCalibrationCost } from "./calibration-cost.mjs";
+import { showsRoutePrice, usdDisplay, verifySavedPrices } from "./program-economics.mjs";
 import { createRequire } from "node:module";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -56,6 +57,19 @@ const serviceEnvironment = {
 };
 const baseQuantityLadder = [1, 100, 1000, 2000, 5000, 10000];
 const annualQuantityLadder = [1, 100, 1000, 2000, 10000, 12000];
+const calibrationRefusal = /Recalibration refused\. Found 4 of 8 required eligible jobs\./;
+const measuredCalibration = /8 jobs with estimates · 3 held out\. VALIDATED on this job sample\. At least 80% of 3 held-out observations across 3 part\(s\) were within ±\d+(?:\.\d+)?(?:e[+-]?\d+)?% for fdm\b/;
+// The split groups aliases by CAD digest. Each additional job needs its own geometry.
+const calibrationJobs = [
+  { partId: "calibration-proof-cube.step", quantity: 1, cost: 28.50 },
+  { partId: "calibration-proof-tab.stl", quantity: 5, cost: 18.75, mm: [20, 12, 3] },
+  { partId: "calibration-proof-key.stl", quantity: 10, cost: 14.25, mm: [32, 8, 5] },
+  { partId: "calibration-proof-pad.stl", quantity: 25, cost: 12.80, mm: [25, 25, 6] },
+  { partId: "calibration-proof-spacer.stl", quantity: 50, cost: 11.50, mm: [30, 15, 12] },
+  { partId: "calibration-proof-stop.stl", quantity: 100, cost: 9.25, mm: [18, 14, 15] },
+  { partId: "calibration-proof-guide.stl", quantity: 250, cost: 8.15, mm: [45, 7, 8] },
+  { partId: "calibration-proof-insert.stl", quantity: 500, cost: 6.75, mm: [35, 16, 4] },
+];
 const processLabels = {
   fdm: "FDM / FFF",
   sla: "SLA Resin",
@@ -660,10 +674,10 @@ class EnterpriseDomainQA {
 
   async ingestGroundTruthBelowFloor() {
     const records = [
-      ["pump-bracket-A.step", "cnc_3axis", 100, 42.5, "aluminum", "RFQ-PV-1001"],
-      ["valve-yoke-B.step", "cnc_5axis", 40, 188.25, "stainless", "RFQ-PV-1002"],
-      ["sensor-cover-C.step", "mjf", 500, 12.8, "polymer", "RFQ-PV-1003"],
-      ["impeller-trial-D.step", "dmls", 12, 510.0, "stainless", "RFQ-PV-1004"],
+      ["pump-bracket-A.step", "cnc_3axis", 100, 42.5, "aluminum", "JOB-PV-1001"],
+      ["valve-yoke-B.step", "cnc_5axis", 40, 188.25, "stainless", "JOB-PV-1002"],
+      ["sensor-cover-C.step", "mjf", 500, 12.8, "polymer", "JOB-PV-1003"],
+      ["impeller-trial-D.step", "dmls", 12, 510.0, "stainless", "JOB-PV-1004"],
     ];
     await this.step("historical actuals ingest but recalibration refuses below floor", async () => {
       for (const [part_id, process, quantity, actual_unit_cost_usd, material_class, source] of records) {
@@ -679,12 +693,14 @@ class EnterpriseDomainQA {
             region: "US",
             currency: "USD",
             source,
+            source_type: "actual",
             stand_in: false,
             part_path: null,
-            notes: "Enterprise QA real quote datum; geometry intentionally unavailable for floor refusal.",
+            notes: "Isolated in-house acceptance job without archived geometry.",
           },
         });
-        assert(created.stand_in === false, `${part_id} was not stored as real actual`);
+        assert(created.stand_in === false && created.calibration_eligible === true,
+          `${part_id} was not stored as an eligible actual`);
       }
       const page = await this.expectApiOk("/ground-truth");
       assert(page.total === records.length, `expected ${records.length} actuals, got ${page.total}`);
@@ -727,7 +743,7 @@ class EnterpriseDomainQA {
       assert(/GOVERNED CARD IN EFFECT/i.test(text), "governed rate card not visible in Calibration");
       assert(/DEFAULT/i.test(text), "governed card default provenance not visible");
       assert(/real records \(held-out pool\)\s*4/i.test(text), "ground-truth real count missing");
-      assert(/floor to validate\s*8 real/i.test(text), "validation floor missing");
+      assert(/floor to validate\s*8 real jobs with estimates/i.test(text), "validation floor missing");
       const refusalResponsePromise = this.page.waitForResponse((response) =>
         response.request().method() === "POST" &&
         new URL(response.url()).pathname === "/api/proxy/ground-truth/recalibrate"
@@ -735,7 +751,10 @@ class EnterpriseDomainQA {
       await this.page.getByRole("button", { name: /^Recalibrate$/i }).click();
       const refusalResponse = await refusalResponsePromise;
       assert(refusalResponse.status() === 422, `visible recalibration refusal returned ${refusalResponse.status()}`);
-      await this.page.getByText(/recalibration refused:\s*4 real of 8 needed/i).waitFor({ timeout: 10_000 });
+      const { detail } = await refusalResponse.json();
+      assert(detail?.n_real === 4 && detail.min_real === 8 && calibrationRefusal.test(detail.reason),
+        "refusal must report four eligible jobs against the floor of eight");
+      await this.page.getByText(detail.reason, { exact: true }).waitFor({ timeout: 10_000 });
       text = await this.scanVisibleText("calibration-truth-ui");
       const screenshot = await this.shot("calibration-truth-refusal-ui", true);
       this.evidence.groundTruth = {
@@ -927,10 +946,6 @@ class EnterpriseDomainQA {
           rows.map((row) => (row.parentElement?.innerText || row.textContent || "").replace(/\s+/g, " ").trim())
         );
       const screenshot = await this.shot("cad-step-upload-result", true);
-      const initialPick = cost.decision?.recommendation?.["10000"];
-      assert(initialPick && text.replace(/\s+/g, " ").includes(
-        `${usdDisplay(initialPick.unit_cost_usd)}/unit on ${processDisplay(initialPick.process)} at qty 10,000`
-      ), "Verify headline did not follow the selected 10,000-unit recommendation");
       this.evidence.excludedVerification = {
         url: this.page.url(),
         screenshot: excludedScreenshot,
@@ -952,6 +967,10 @@ class EnterpriseDomainQA {
         quantity_readout: quantityReadout.replace(/\s+/g, " ").trim(),
         resource_cards: resourceCards,
       };
+      const initialPick = cost.decision?.recommendation?.["10000"];
+      assert(initialPick && text.replace(/\s+/g, " ").includes(
+        `${usdDisplay(initialPick.unit_cost_usd)}/unit on ${processDisplay(initialPick.process)} at qty 10,000`
+      ), "Verify headline did not follow the selected 10,000-unit recommendation");
       return { screenshot };
     });
   }
@@ -1518,10 +1537,6 @@ class EnterpriseDomainQA {
           rows.map((row) => (row.parentElement?.innerText || row.textContent || "").replace(/\s+/g, " ").trim())
         );
       const screenshot = await this.shot("VER-06-verify-stage-declared-context-seated", true);
-      const annualPick = cost.decision?.recommendation?.[String(annualVolume)];
-      assert(annualPick && exactText.replace(/\s+/g, " ").includes(
-        `${usdDisplay(annualPick.unit_cost_usd)}/unit on ${processDisplay(annualPick.process)} at qty 12,000`
-      ), "Verify endpoint/headline did not follow the computed annual quantity");
       this.evidence.productStageContext = {
         program: programName,
         parent_assembly: parentAssembly,
@@ -1539,6 +1554,10 @@ class EnterpriseDomainQA {
         quantity_readout: quantityReadout.replace(/\s+/g, " ").trim(),
         resource_cards: resourceCards,
       };
+      const annualPick = cost.decision?.recommendation?.[String(annualVolume)];
+      assert(annualPick && exactText.replace(/\s+/g, " ").includes(
+        `${usdDisplay(annualPick.unit_cost_usd)}/unit on ${processDisplay(annualPick.process)} at qty 12,000`
+      ), "Verify endpoint/headline did not follow the computed annual quantity");
       return { screenshot };
     });
   }
@@ -1679,44 +1698,129 @@ class EnterpriseDomainQA {
     });
   }
 
-  async verifySourceBoundCalibrationRecovery() {
-    const sourceBoundRows = Array.from({ length: 8 }, (_, index) => ({
-      partId: `calibration-proof-${String(index + 1).padStart(2, "0")}.step`,
-      quantity: [1, 5, 10, 25, 50, 100, 250, 500][index],
-      actualUnitCostUsd: Number((28.5 + index * 1.75).toFixed(2)),
-    }));
-    const csvPath = path.join(screenshotDir, "source-bound-calibration-actuals.csv");
-    const header = [
-      "part_id",
-      "process",
-      "quantity",
-      "actual_unit_cost_usd",
-      "material_class",
-      "source",
-      "source_type",
-      "evidence_sha256",
-      "evidence_uri",
-      "notes",
-    ].join(",");
-    const csv = [
-      header,
-      ...sourceBoundRows.map((row) => [
-        row.partId,
-        "fdm",
-        row.quantity,
-        row.actualUnitCostUsd.toFixed(2),
-        "polymer",
-        `E2E-ACCEPTANCE-${row.partId}`,
-        "actual",
-        this.evidence.meshHash,
-        `qa://release-acceptance/${row.partId}`,
-        "Isolated acceptance record not a customer accuracy claim",
-      ].join(",")),
-    ].join("\n") + "\n";
-    await writeFile(csvPath, csv);
+  async verifySavedComparison() {
+    await this.step("Saved estimates preserve the process, grade and price by quantity", async () => {
+      const viewport = this.page.viewportSize();
+      const a = this.evidence.exactVerification.cost.saved.id;
+      const b = this.evidence.excludedVerification.cost.saved.id;
+      const choose = async (side, id) => {
+        await this.page.locator(`#compare-decision-${side}`).click();
+        await this.page.getByRole("option", { name: new RegExp("#" + escapeRegExp(id.slice(-6)) + "$") }).click();
+      };
+      const views = [];
+      try {
+        for (const width of [1440, 320]) {
+          await this.page.setViewportSize({ width, height: width === 320 ? 780 : 960 });
+          await this.goto("/cost-decisions/compare", `compare-prices-${width}`);
+          await choose("a", a);
+          await choose("b", b);
+          const reply = this.page.waitForResponse(r => {
+            const url = new URL(r.url());
+            return url.pathname === "/api/proxy/cost-decisions/compare" && url.searchParams.get("ids") === `${a},${b}`;
+          });
+          await this.page.getByRole("button", { name: "Compare", exact: true }).click();
+          const result = await (await reply).json();
+          assert(result.a.id === a && result.b.id === b, "Compared records changed order");
+          await this.page.getByText(/These records use different materials/).waitFor();
+          const table = this.page.getByRole("table");
+          const rows = await table.locator("tbody tr").evaluateAll(lines => lines.map(line =>
+            [...line.cells].map(td => td.innerText.replace(/^(Qty|Decision A|Decision B|B vs A)/, "").trim().replace(/\s+/g, " "))));
+          verifySavedPrices(rows);
+          const readable = await table.evaluate(el => [...el.querySelectorAll("td")].every(td => {
+            const { left, right, width } = td.getBoundingClientRect();
+            return width > 0 && left >= -1 && right <= window.innerWidth + 1 && td.scrollWidth <= td.clientWidth + 1;
+          }));
+          assert(readable, `Saved prices do not fit at ${width}px`);
+          await table.scrollIntoViewIfNeeded();
+          views.push({ width, rows, screenshot: await this.shot(`saved-prices-${width}`, true) });
+          await choose("b", this.evidence.initialVerification.cost.saved.id);
+          await table.waitFor({ state: "detached" });
+        }
+      } finally {
+        await this.page.setViewportSize(viewport);
+      }
+      this.evidence.savedComparison = views;
+      return { screenshot: views[0].screenshot };
+    });
+  }
 
+  async prepareCalibrationJobs() {
+    const { BoxGeometry, Mesh } = require("three");
+    const { STLExporter } = require("three/addons/exporters/STLExporter.js");
+    const exporter = new STLExporter();
+    const jobs = [];
+    this.evidence.calibrationAdmissionRetries = { org_at_capacity: 0, server_busy: 0 };
+    for (const job of calibrationJobs) {
+      if (!job.mm) {
+        jobs.push({ ...job, sha256: this.evidence.meshHash });
+        continue;
+      }
+      const stl = exporter.parse(new Mesh(new BoxGeometry(...job.mm)), { binary: true });
+      const buffer = Buffer.from(stl.buffer);
+      const sha256 = createHash("sha256").update(buffer).digest("hex");
+      const { response, retries } = await postCalibrationCost(this.context.request, {
+        partId: job.partId,
+        quantity: job.quantity,
+        buffer,
+        timeout: cadUploadTimeoutMs,
+      });
+      for (const code of retries) this.evidence.calibrationAdmissionRetries[code] += 1;
+      assert(response.status() === 200, `${job.partId} cost HTTP ${response.status()}`);
+      const cost = await response.json();
+      assert(cost.saved?.id, `${job.partId} did not save a cost decision`);
+      const source = cost.assumptions.find(a => a.name === "material_class")?.provenance;
+      assert(cost.material_class === "polymer" && source === "USER" && !cost.material_inference,
+        `${job.partId} lost the declared polymer before pricing`);
+      assert(cost.estimates.some((e) => e.process === "fdm" && e.quantity === job.quantity),
+        `${job.partId} has no FDM estimate for quantity ${job.quantity}`);
+      const saved = await this.expectApiOk(`/cost-decisions/${cost.saved.id}`);
+      assert(saved.mesh_hash === sha256 && saved.is_stale === false,
+        `${job.partId} did not persist the current CAD source`);
+      jobs.push({ ...job, sha256, decisionId: cost.saved.id });
+    }
+    assert(new Set(jobs.map((job) => job.sha256)).size === 8, "calibration jobs reused the same drawing");
+    return jobs;
+  }
+
+  async verifySourceBoundCalibrationRecovery() {
     await this.step("calibration owner recovers from refusal to a served measured band", async () => {
       assert(/^[0-9a-f]{64}$/.test(this.evidence.meshHash || ""), "source CAD SHA-256 is unavailable");
+      const sourceBoundRows = await this.prepareCalibrationJobs();
+      const synthetic = await this.expectApiOk("/ground-truth", {
+        method: "POST",
+        body: {
+          part_id: "synthetic-control.step",
+          source: "E2E-SYNTHETIC-CONTROL",
+          source_type: "synthetic",
+          stand_in: false,
+          process: "fdm",
+          quantity: 1,
+          material_class: "polymer",
+          actual_unit_cost_usd: 0.01,
+          evidence_sha256: this.evidence.meshHash,
+        },
+      });
+      assert(synthetic.stand_in === true && synthetic.calibration_eligible === false &&
+        synthetic.calibration_exclusion === "test_or_unverified",
+        "synthetic control with a valid drawing counted as an actual");
+      const csvPath = path.join(screenshotDir, "source-bound-calibration-actuals.csv");
+      const csv = [
+        "part_id,process,quantity,actual_unit_cost_usd,material_class,source,source_type,evidence_sha256,evidence_uri,notes",
+        ...sourceBoundRows.map((row) => [
+          row.partId,
+          "fdm",
+          row.quantity,
+          row.cost.toFixed(2),
+          "polymer",
+          `E2E-ACCEPTANCE-${row.partId}`,
+          "actual",
+          row.sha256,
+          `qa://release-acceptance/${row.partId}`,
+          "Isolated acceptance job for the calibration test",
+        ].join(",")),
+      ].join("\n") + "\n";
+      await writeFile(csvPath, csv);
+
       await this.goto("/verify", "calibration-recovery-shell", 900);
       await this.clickRail("Calibration & truth");
 
@@ -1733,16 +1837,20 @@ class EnterpriseDomainQA {
       assert(imported.skipped === 0, `source-bound import skipped rows: ${JSON.stringify(imported.errors)}`);
 
       await this.page.getByText(/real records \(held-out pool\)\s*12/i).waitFor({ timeout: 15_000 });
+      await this.page.getByText(/excluded records\s*1/i).waitFor({ timeout: 15_000 });
       const persisted = await this.expectApiOk("/ground-truth");
       const sourceBoundPersisted = persisted.records.filter((record) =>
         sourceBoundRows.some((row) => row.partId === record.part_id)
       );
-      assert(persisted.total === 12, `expected 12 total actuals after recovery, got ${persisted.total}`);
+      assert(persisted.total === 13 && persisted.records.filter((record) => record.calibration_eligible).length === 12,
+        "expected 12 eligible jobs and one excluded control after recovery");
       assert(sourceBoundPersisted.length === 8, `only ${sourceBoundPersisted.length}/8 source-bound actuals persisted`);
-      assert(
-        sourceBoundPersisted.every((record) => record.evidence_sha256 === this.evidence.meshHash && record.stand_in === false),
-        "source-bound actuals lost their exact CAD hash or real-data marker",
-      );
+      for (const job of sourceBoundRows) {
+        const record = sourceBoundPersisted.find((item) => item.part_id === job.partId);
+        assert(record?.evidence_sha256 === job.sha256 && record.stand_in === false &&
+          record.calibration_eligible === true && record.process === "fdm" && record.quantity === job.quantity &&
+          record.actual_unit_cost_usd === job.cost, `${job.partId} lost its source, quantity, cost or eligibility`);
+      }
 
       const recalibrationResponsePromise = this.page.waitForResponse((response) =>
         response.request().method() === "POST" &&
@@ -1754,7 +1862,11 @@ class EnterpriseDomainQA {
       assert(recalibrationResponse.status() === 200, `recalibration HTTP ${recalibrationResponse.status()}: ${JSON.stringify(recalibration)}`);
       assert(recalibration.validated === true, `recalibration did not validate: ${JSON.stringify(recalibration)}`);
       assert(recalibration.from_real === true, "recalibration was not bound to real held-out residuals");
-      assert(recalibration.n_real >= 3, `only ${recalibration.n_real} costable real held-out residuals were measured`);
+      assert(recalibration.n_records === 12 && recalibration.n_standin === 0,
+        "the calibration feed must exclude the synthetic control");
+      assert(recalibration.n_real === 3 && recalibration.heldout_metrics_real?.n_parts === 3 &&
+        recalibration.heldout_metrics_real.per_process?.fdm?.n === 3,
+        "expected three distinct held-out FDM parts from the eight costable drawings");
       const validatedProcesses = recalibration.validated_processes;
       assert(sameArray(validatedProcesses, ["fdm"]), `FDM-only actuals validated other processes: ${JSON.stringify(validatedProcesses)}`);
       const skippedIds = (recalibration.skipped || []).map((item) => item.part_id).sort();
@@ -1765,8 +1877,14 @@ class EnterpriseDomainQA {
         skippedIds.every((partId) => !partId.startsWith("calibration-proof-")),
         "a source-bound acceptance record was skipped by the cost engine",
       );
-      await this.page.getByText(/validated \(measured\)/i).waitFor({ timeout: 20_000 });
+      const status = `8 jobs with estimates · 3 held out. ${recalibration.claim}`;
+      assert(measuredCalibration.test(status), `unexpected calibration claim: ${status}`);
+      await this.page.getByText(status, { exact: true }).waitFor({ timeout: 20_000 });
       await this.page.getByText(/4 records could not be costed/i).waitFor({ timeout: 20_000 });
+      const priorJob = sourceBoundRows.find((job) => job.decisionId);
+      const oldDecision = await this.expectApiOk(`/cost-decisions/${priorJob.decisionId}`);
+      assert(oldDecision.is_stale === true && oldDecision.stale_reason === "calibration_changed",
+        "the pre-calibration decision still appears current");
       const calibrationText = await this.scanVisibleText("source-bound-calibration-success");
       const calibrationScreenshot = await this.shot("source-bound-calibration-success", true);
 
@@ -1839,6 +1957,9 @@ class EnterpriseDomainQA {
       this.evidence.calibrationRecovery = {
         csv_path: csvPath,
         source_sha256: this.evidence.meshHash,
+        source_hashes: sourceBoundRows.map((job) => job.sha256),
+        excluded_control: synthetic.calibration_exclusion,
+        prior_decision: { id: oldDecision.id, stale_reason: oldDecision.stale_reason },
         imported,
         persisted_total: persisted.total,
         source_bound_count: sourceBoundPersisted.length,
@@ -1952,10 +2073,7 @@ class EnterpriseDomainQA {
       "impeller-trial-D.step",
     ].sort();
     const actualPartIds = (groundTruth.records || []).map((record) => record.part_id).sort();
-    const expectedSourceBoundPartIds = Array.from(
-      { length: 8 },
-      (_, index) => `calibration-proof-${String(index + 1).padStart(2, "0")}.step`,
-    );
+    const expectedSourceBoundPartIds = calibrationJobs.map((job) => job.partId).sort();
     const integrationHashes = [
       integration.dry_run?.file_sha256,
       integration.imported?.file_sha256,
@@ -2336,16 +2454,17 @@ class EnterpriseDomainQA {
           "Create the four actual-cost records and reopen Calibration & truth.",
           "Confirm the visible real-record count and validation floor.",
           "Choose Recalibrate and inspect the exact refusal plus persisted API counts.",
-          "Import eight distinct actuals bound to the exact source SHA through the visible CSV control, then choose Recalibrate again.",
+          "Cost seven other drawings and log a synthetic control with a valid CAD digest.",
+          "Import eight in-house jobs through the visible CSV control, each tied to a distinct drawing, then choose Recalibrate again.",
           "Upload cube.step again; require measured FDM estimates, unvalidated alternatives, and visible confidence matching the selected process.",
         ],
         observed: {
           url: calibrationRecovery.url || groundTruth.url || "not observed",
           visible: [
             visibleSignal(groundTruth.visible_text, /real records \(held-out pool\)\s*4/i, "missing real-record count"),
-            visibleSignal(groundTruth.visible_text, /floor to validate\s*8 real/i, "missing validation floor"),
-            visibleSignal(groundTruth.visible_text, /recalibration refused:\s*4 real of 8 needed/i, "missing refusal"),
-            visibleSignal(calibrationRecovery.calibration_visible_text, /validated \(measured\)/i, "missing measured calibration status"),
+            visibleSignal(groundTruth.visible_text, /floor to validate\s*8 real jobs with estimates/i, "missing validation floor"),
+            visibleSignal(groundTruth.visible_text, calibrationRefusal, "missing refusal"),
+            visibleSignal(calibrationRecovery.calibration_visible_text, measuredCalibration, "missing measured calibration status"),
             visibleSignal(calibrationRecovery.calibration_visible_text, /4 records could not be costed/i, "missing bounded legacy-source warning"),
             calibrationRecovery.displayed_ranges?.[100] || "missing quantity 100 range",
             calibrationRecovery.displayed_ranges?.[1] || "missing prototype range",
@@ -2355,6 +2474,9 @@ class EnterpriseDomainQA {
             refusalPartIds: actualPartIds,
             sourceBoundPartIds: calibrationRecovery.source_bound_part_ids || [],
             sourceSha256: calibrationRecovery.source_sha256 || "missing",
+            sourceDigests: calibrationRecovery.source_hashes || [],
+            excludedControl: calibrationRecovery.excluded_control || "missing",
+            priorDecision: calibrationRecovery.prior_decision || "missing",
             skippedPartIds: calibrationRecovery.skipped_part_ids || [],
             recalibration: calibrationRecovery.recalibration || "missing",
             governedRateCard: this.evidence.rateCard || "missing",
@@ -2374,7 +2496,7 @@ class EnterpriseDomainQA {
             selectedProcess: calibrationRecovery.selected_process || "missing",
           },
           authorization,
-          recovery: "The first attempt stayed refused. Eight source-bound FDM actuals then imported with zero row skips, three or more FDM held-out residuals earned validation, four legacy rows remained excluded, and a fresh should-cost served measured FDM bands with unvalidated alternatives.",
+          recovery: "Recalibration refused four jobs. After the CSV import, eight distinct drawings could be costed. The engine excluded the synthetic control, held out three FDM parts and marked the prior decision stale. A fresh estimate served measured bands for FDM only.",
         },
         screenshot: calibrationRecovery.served_screenshot || groundTruth.screenshot,
         assertions: [
@@ -2386,20 +2508,24 @@ class EnterpriseDomainQA {
           assertion("exact persisted part ids", expectedActualPartIds, actualPartIds, sameArray(actualPartIds, expectedActualPartIds)),
           assertion("all actuals are real", false, (groundTruth.records || []).map((record) => record.stand_in), groundTruth.records?.length === 4 && groundTruth.records.every((record) => record.stand_in === false)),
           assertion("governed card remains unvalidated", false, this.evidence.rateCard?.validated ?? "missing", this.evidence.rateCard?.validated === false),
-          assertion("visible refusal", "recalibration refused: 4 real of 8 needed", visibleSignal(groundTruth.visible_text, /recalibration refused:\s*4 real of 8 needed/i, "missing"), /recalibration refused:\s*4 real of 8 needed/i.test(groundTruth.visible_text || "")),
+          assertion("visible refusal", "4 of 8 required eligible jobs", visibleSignal(groundTruth.visible_text, calibrationRefusal, "missing"), calibrationRefusal.test(groundTruth.visible_text || "")),
           assertion("source-bound import rows", { imported: 8, skipped: 0 }, { imported: calibrationRecovery.imported?.imported, skipped: calibrationRecovery.imported?.skipped }, calibrationRecovery.imported?.imported === 8 && calibrationRecovery.imported?.skipped === 0),
           assertion("source-bound part ids", expectedSourceBoundPartIds, calibrationRecovery.source_bound_part_ids || [], sameArray(calibrationRecovery.source_bound_part_ids || [], expectedSourceBoundPartIds)),
           assertion("source artifact SHA-256", this.evidence.meshHash || "verified mesh hash", calibrationRecovery.source_sha256 || "missing", Boolean(this.evidence.meshHash) && calibrationRecovery.source_sha256 === this.evidence.meshHash),
-          assertion("persisted actual count after recovery", 12, calibrationRecovery.persisted_total ?? "missing", calibrationRecovery.persisted_total === 12),
+          assertion("distinct CAD sources", 8, calibrationRecovery.source_hashes || [], new Set(calibrationRecovery.source_hashes).size === 8),
+          assertion("persisted jobs including the synthetic control", 13, calibrationRecovery.persisted_total ?? "missing", calibrationRecovery.persisted_total === 13),
+          assertion("synthetic control excluded", "test_or_unverified", calibrationRecovery.excluded_control ?? "missing", calibrationRecovery.excluded_control === "test_or_unverified"),
+          assertion("eligible jobs before costing", 12, calibrationRecovery.recalibration?.n_records ?? "missing", calibrationRecovery.recalibration?.n_records === 12),
+          assertion("prior decision is stale", "calibration_changed", calibrationRecovery.prior_decision?.stale_reason ?? "missing", calibrationRecovery.prior_decision?.stale_reason === "calibration_changed"),
           assertion("recalibration uses real residuals", true, calibrationRecovery.recalibration?.from_real ?? "missing", calibrationRecovery.recalibration?.from_real === true),
           assertion("recalibration validated", true, calibrationRecovery.recalibration?.validated ?? "missing", calibrationRecovery.recalibration?.validated === true),
-          assertion("minimum costable held-out residuals", ">= 3", calibrationRecovery.recalibration?.n_real ?? "missing", calibrationRecovery.recalibration?.n_real >= 3),
+          assertion("distinct costable held-out parts", 3, calibrationRecovery.recalibration?.heldout_metrics_real?.n_parts ?? "missing", calibrationRecovery.recalibration?.n_real === 3 && calibrationRecovery.recalibration?.heldout_metrics_real?.n_parts === 3),
           assertion("only unavailable legacy sources skipped", expectedActualPartIds, calibrationRecovery.skipped_part_ids || [], sameArray(calibrationRecovery.skipped_part_ids || [], expectedActualPartIds)),
           assertion("all source-bound rows costed", 0, (calibrationRecovery.skipped_part_ids || []).filter((partId) => partId.startsWith("calibration-proof-")).length, (calibrationRecovery.skipped_part_ids || []).every((partId) => !partId.startsWith("calibration-proof-"))),
           assertion("served should-cost status", 200, calibrationRecovery.served_status ?? "missing", calibrationRecovery.served_status === 200),
           assertion("only FDM is validated", ["fdm"], calibrationRecovery.recalibration?.validated_processes || [], sameArray(calibrationRecovery.recalibration?.validated_processes || [], ["fdm"])),
           assertion("served confidence respects process scope", "all served estimates: measured FDM and unvalidated alternatives", calibrationRecovery.served_confidence || [], hasProcessScopedConfidence(calibrationRecovery.served_confidence, calibrationRecovery.recalibration?.validated_processes) && calibrationRecovery.served_confidence.length === calibrationRecovery.served_estimate_count),
-          assertion("visible measured calibration", "validated (measured)", visibleSignal(calibrationRecovery.calibration_visible_text, /validated \(measured\)/i, "missing"), /validated \(measured\)/i.test(calibrationRecovery.calibration_visible_text || "")),
+          assertion("visible measured calibration", "8 costed jobs, 3 held-out FDM parts", visibleSignal(calibrationRecovery.calibration_visible_text, measuredCalibration, "missing"), measuredCalibration.test(calibrationRecovery.calibration_visible_text || "")),
           assertion("visible selected-process confidence", "matching range and source at quantities 100 and 1",
             calibrationRecovery.displayed_ranges || "missing",
             Boolean(calibrationRecovery.selected_process && calibrationRecovery.displayed_ranges?.[1] &&
@@ -2715,6 +2841,7 @@ class EnterpriseDomainQA {
           issues: this.issues.length,
           failedSteps,
           goldenPaths: `${validation.valid}/${validation.total}`,
+          calibrationAdmissionRetries: this.evidence.calibrationAdmissionRetries,
           goldenPathStatus: Object.fromEntries(
             structuredGoldenIds.map((id) => [id, goldenPaths[id]?.status || "MISSING"]),
           ),
@@ -2764,8 +2891,8 @@ The test signs up or logs in as a real org admin, proves unauthenticated org dat
 
 - Governed rate cards are in effect only after publish and remain DEFAULT / not validated.
 - Machine envelopes, rates, and materials round-trip with provenance=user.
-- Ground-truth recalibration refuses with 4 real records because the floor is 8, then eight source-bound actuals import without row loss and produce at least three costable held-out residuals.
-- A successful recalibration is not accepted on its toast alone: the next real STEP upload must serve measured FDM bands, unvalidated bands for unseen processes, and visible confidence matching the selected process.
+- Recalibration refuses four eligible jobs. Eight distinct source files then supply eight costable jobs and three held-out FDM observations. The synthetic control is excluded even with a valid CAD hash.
+- The earlier decision must become stale. A fresh STEP upload must serve measured FDM bands, unvalidated bands for unseen processes, and visible confidence matching the selected process.
 - API key creation reveals the one-time secret on /settings/developer.
 - The Verify UI persists the declared service world to part-context before costing.
 - Portfolio annualized exposure is null before annual_volume and after declaration until re-verification; it then equals the engine recommendation at that exact quantity × declared volume.
@@ -2814,6 +2941,7 @@ try {
   await runner.assertExactQuantityPortfolioCorrectness();
   await runner.verifyHistoryAnalysisDetail();
   await runner.verifyProgramUiAndHistory();
+  await runner.verifySavedComparison();
   await runner.verifyReconstructionRecovery();
   await runner.verifySourceBoundCalibrationRecovery();
 } finally {

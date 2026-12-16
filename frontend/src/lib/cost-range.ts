@@ -34,9 +34,13 @@ export function symmetricPercent(c: CostInterval | null | undefined, unit: numbe
   if (!usableInterval(c) || c.method === "measured-residual" || c.validated) return null;
   const pct = c.half_width_pct;
   if (unit == null || !Number.isFinite(unit) || unit <= 0 || pct == null || !Number.isFinite(pct) || pct < 0) return null;
-  // Endpoints and centre are rounded independently to the nearest cent.
-  const agrees = (a: number, b: number) => Math.abs(a - b) <= 0.00500001;
-  if (c.point_usd != null && !agrees(c.point_usd, unit)) return null;
+  if (c.point_usd != null && c.point_usd !== unit) return null;
+  // Older records kept whole cents. Fractional records follow costing.confidence.band_price.
+  const centsOnly = [unit, c.low_usd, c.high_usd].every(value => Math.round(value * 100) / 100 === value);
+  const agrees = (shown: number, expected: number) => {
+    const places = centsOnly ? 2 : Math.max(4, 1 - Math.floor(Math.log10(shown)));
+    return Math.abs(shown - expected) <= 0.5 * 10 ** -places + Number.EPSILON * unit;
+  };
   const delta = unit * pct / 100;
   return agrees(c.low_usd, unit - delta) && agrees(c.high_usd, unit + delta) ? pct : null;
 }

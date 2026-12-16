@@ -53,38 +53,47 @@ test("a saved check refreshes Home whether open or revisited within the cache li
   invalidateSavedParts();
   assert.equal(refreshes.length, 1);
   assert.equal(reads.get("/api/proxy/machine-inventory"), 1);
-  for (const path of ["cost-decisions", "catalog", "catalog/makeability", "catalog/portfolio"]) {
+  assert.equal(reads.get("/api/proxy/cost-decisions"), 4);
+  for (const path of ["catalog", "catalog/makeability", "catalog/portfolio"]) {
     assert.equal(reads.get("/api/proxy/" + path), 3, path);
   }
 });
 
-test("a late failure from before the save cannot evict the updated record list", async t => {
+test("a late failure from before the save cannot evict the updated catalog", async t => {
   assert(browserWorkspace.bind(3, "first"));
   t.after(() => forget(""));
   const delayed = Promise.withResolvers<Response>();
-  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ cost_decisions: [{ id: "new" }] }));
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ rows: [{ part_key: "new" }] }));
   fetch.mock.mockImplementationOnce(() => delayed.promise);
-  const old = records();
+  const old = catalogPage(1);
   invalidateSavedParts();
-  const current = await records();
+  const current = await catalogPage(1);
   delayed.resolve(new Response(null, { status: 503 }));
   await assert.rejects(old, { status: 503 });
-  assert.equal(current.cost_decisions[0].id, "new");
-  assert.equal(await records(), current);
+  assert.equal(current.rows[0].part_key, "new");
+  assert.equal(await catalogPage(1), current);
   assert.equal(fetch.mock.callCount(), 2);
 });
 
-test("Home shares one current read but never returns its previous records after an account change", async t => {
+test("Home rechecks price status on each visit and stops both fresh and cached reads after an account change", async t => {
   Object.defineProperty(globalThis, "window", { configurable: true, value: new EventTarget() });
   t.after(() => Reflect.deleteProperty(globalThis, "window"));
-  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ cost_decisions: [{ id: "one" }] }));
+  let stale = false;
+  const fetch = t.mock.method(globalThis, "fetch", async (path: string, _init?: RequestInit) => {
+    if (path.startsWith("/api/proxy/catalog?")) return Response.json({ rows: [{ part_key: "one" }] });
+    return Response.json({ cost_decisions: [{ id: "one", is_stale: stale }] });
+  });
   assert(browserWorkspace.bind(3, "first"));
-  assert.equal((await records()).cost_decisions[0].id, "one");
-  assert.equal((await records()).cost_decisions[0].id, "one");
-  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal((await records()).cost_decisions[0].is_stale, false);
+  stale = true;
+  assert.equal((await records()).cost_decisions[0].is_stale, true);
+  assert.equal((await catalogPage(1)).rows[0].part_key, "one");
+  assert.equal((await catalogPage(1)).rows[0].part_key, "one");
+  assert.equal(fetch.mock.callCount(), 3);
   assert.equal(new Headers(fetch.mock.calls[0].arguments[1]?.headers).get("x-scalecad-workspace-id"), "first");
   fetch.mock.mockImplementationOnce(async () => new Response(null, { status: 409, headers: { "x-scalecad-workspace-changed": "1" } }));
   await assert.rejects(machines(), { status: 409 });
   await assert.rejects(records(), { status: 409 });
-  assert.equal(fetch.mock.callCount(), 2);
+  await assert.rejects(catalogPage(1), { status: 409 });
+  assert.equal(fetch.mock.callCount(), 4);
 });

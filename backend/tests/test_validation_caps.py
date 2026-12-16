@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.auth import validation_caps as vc
 from src.auth.require_api_key import AuthedUser, require_api_key
-from src.db.models import BillingAccount, TrialCheck
+from src.db.models import BillingAccount, DeletedAccountAllowance, TrialCheck
 
 
 @pytest_asyncio.fixture
@@ -39,6 +39,7 @@ async def ledger(monkeypatch):
             ))
             await connection.execute(text('CREATE TABLE evidence (user_id bigint REFERENCES users(id) DEFERRABLE INITIALLY DEFERRED)'))
             await connection.run_sync(TrialCheck.__table__.create)
+            await connection.run_sync(DeletedAccountAllowance.__table__.create)
             await connection.run_sync(BillingAccount.__table__.create)
             # The free catalog run's ledger (src.auth.catalog_allowance): a part
             # counted there never takes a check, so check accounting reads it.
@@ -51,6 +52,10 @@ async def ledger(monkeypatch):
             # Saved checks, as derived copies and repairs read them (org, account, bytes).
             await connection.execute(text(
                 'CREATE TABLE analyses (id bigserial PRIMARY KEY, org_id text, user_id bigint, mesh_hash text)'
+            ))
+            # A prior check only counts as unscoped while its file has no registered use.
+            await connection.execute(text(
+                'CREATE TABLE part_usages (org_id text, mesh_hash text, design_id text)'
             ))
             # Users 1-3 predate email tiers and keep the grandfathered 10-check grant.
             await connection.execute(text(
@@ -593,6 +598,17 @@ def _metered_app(user_id: int, paths=('/validate', '/validate/cost', '/validate/
 
 async def _post(client, path, name, data):
     return await client.post(path, headers={'x-part-check-id': str(uuid4())}, files={'file': (name, data)})
+
+
+@pytest.mark.asyncio
+async def test_repair_allowance_cannot_resolve_a_prior_check_after_its_file_is_controlled(ledger):
+    async with ledger() as session, session.begin():
+        await session.execute(text("INSERT INTO analyses (org_id, user_id, mesh_hash) VALUES ('A', 2, 'same')"))
+        await session.execute(text("INSERT INTO part_usages VALUES ('B', 'same', 'B1'), ('A', 'same', NULL)"))
+    assert await vc._account_checked_bytes(2, "same")
+    async with ledger() as session, session.begin():
+        await session.execute(text("INSERT INTO part_usages VALUES ('A', 'same', 'A1')"))
+    assert not await vc._account_checked_bytes(2, "same")
 
 
 @pytest.mark.asyncio

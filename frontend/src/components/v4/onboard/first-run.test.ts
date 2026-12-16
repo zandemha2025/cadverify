@@ -61,6 +61,12 @@ test("an engine-inferred material is badged, not passed off as a choice", () => 
   assert.equal(askCopy(null, "polymer", true, { material_class: "polymer", reason: "x" }).state, "Priced in plastic");
 });
 
+test("CAD annotations, unconfirmed prices and a missing price never say plastic by default", () => {
+  assert.equal(askCopy(null, "steel", true, null, false, "CAD").state, "Priced in steel (from file)");
+  assert.equal(askCopy(null, "polymer", true, null, false, "CAD").state, "Priced in plastic (from file)");
+  assert.equal(askCopy(null, "titanium", true, null, false, null).state, "Priced in titanium");
+});
+
 test("tips show once: not after they're done, not on a later visit", () => {
   const now = 1_000_000_000;
   assert.equal(tipsDue(parseTips(null), now), true);
@@ -306,6 +312,13 @@ test("pick up where you left off: machines next, then the labor rate", () => {
   assert.match(lab!.text, /^\$17\.50 of that is labor at a typical \$35\/h/);
 });
 
+test("a machine fit cannot restore an unfinished price in the resume card", () => {
+  const cost = { ...NOW_RATED, estimates: NOW_RATED.estimates.map((e) => ({ ...e, route_complete: false })) };
+  const card = resumeCard({ file: "test.iges", partHref: "/p", cost, machines: 2, onMachines: true, hrefs: { addMachines: "/add", rates: "/r", recheck: "/re" } });
+  assert.equal(card?.title, "test.iges: checked on your machines");
+  assert.doesNotMatch(card!.text, /\$/);
+});
+
 test("the owned machine line reads in the current and the older wording", () => {
   const est = (source: string) => ({ drivers: [{ name: "machine_cost", value: 1, unit: "$", provenance: "USER", source }] }) as never;
   const now = ownedBasis(est("0.0242 hr × $75/hr (machine 'Haas VF-2', at its declared rate) × (1-0.35) on a machine you own: running cost only, the machine is already paid for (typical value, not confirmed by a shop)"));
@@ -326,4 +339,15 @@ test("the own-part card says the phone check comes first and keeps the catalog a
   assert.equal(later.drop, "Choosing or dropping one part starts the upload and check right away. Review ZIP files first.");
   assert.equal(later.batch, "Many parts at once: 38 of 50 free catalog parts left, separate from your 1 free check");
   assert.equal(allowanceLines({ checksLeft: null, plan: "pilot", phoneFirst: false, catalog: null }).batch, null);
+});
+
+test("resume sends an out-of-date decision to its history without a price", () => {
+  for (const status of ["Quarantined", "Out of date"] as const) {
+    const card = resumeCard({ file: "bracket.step", partHref: "/p", cost: BEFORE, machines: 0, onMachines: false,
+      previous: { status, href: "/original" }, hrefs: { addMachines: "/add", rates: "/r", recheck: "/re" } });
+    assert.equal(card?.k, status);
+    assert.equal(card?.alt.href, "/original");
+    assert.equal(card?.go.href, "/re");
+    assert(!JSON.stringify(card).includes("$"));
+  }
 });

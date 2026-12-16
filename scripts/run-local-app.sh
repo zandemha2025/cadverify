@@ -28,6 +28,10 @@ BACKEND_DIR="$REPO_ROOT/backend"
 FRONTEND_DIR="$REPO_ROOT/frontend"
 VENV_PY="$BACKEND_DIR/.venv/bin/python"
 VENV_ARQ="$BACKEND_DIR/.venv/bin/arq"
+if [ "$(uname -s)" = Darwin ] && [ -x "$VENV_PY" ]; then
+  (cd "$BACKEND_DIR" && "$VENV_PY" -c 'from src.parsers import parse_pool; parse_pool.startup()') || exit 1
+fi
+
 # Put long-running child services in their own sessions. A terminal Ctrl-C then
 # reaches this launcher only; cleanup can send each service an orderly SIGTERM
 # instead of Python CAD-pool children all receiving SIGINT simultaneously.

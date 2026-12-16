@@ -110,6 +110,7 @@ jobs:
           build-args: |
             NEXT_PUBLIC_SENTRY_DSN=${{ env.NEXT_PUBLIC_SENTRY_DSN }}
             NEXT_PUBLIC_SENTRY_RELEASE=${{ inputs.release_sha }}
+            NEXT_PUBLIC_BUILD_SHA=${{ inputs.release_sha }}
           cache-from: type=gha,scope=aws-commercial-frontend
           cache-to: type=gha,mode=max,scope=aws-commercial-frontend
 
@@ -274,6 +275,8 @@ jobs:
         id: holdout
         env:
           CADVERIFY_SUPPLIER_HOLDOUT_EVIDENCE_B64: ${{ secrets.CADVERIFY_SUPPLIER_HOLDOUT_EVIDENCE_B64 }}
+          CADVERIFY_HOLDOUT_REVIEWER_PUBLIC_KEY_B64: ${{ vars.CADVERIFY_HOLDOUT_REVIEWER_PUBLIC_KEY_B64 }}
+          CADVERIFY_HOLDOUT_SIGNATURE_B64: ${{ secrets.CADVERIFY_HOLDOUT_SIGNATURE_B64 }}
         run: python3 backend/scripts/ci/validate_supplier_holdout.py
 
       - name: Download exact scanned release image artifacts
@@ -420,6 +423,8 @@ jobs:
         id: holdout
         env:
           CADVERIFY_SUPPLIER_HOLDOUT_EVIDENCE_B64: ${{ secrets.CADVERIFY_SUPPLIER_HOLDOUT_EVIDENCE_B64 }}
+          CADVERIFY_HOLDOUT_REVIEWER_PUBLIC_KEY_B64: ${{ vars.CADVERIFY_HOLDOUT_REVIEWER_PUBLIC_KEY_B64 }}
+          CADVERIFY_HOLDOUT_SIGNATURE_B64: ${{ secrets.CADVERIFY_HOLDOUT_SIGNATURE_B64 }}
         run: python3 backend/scripts/ci/validate_supplier_holdout.py
 
       - name: Require production supplier holdout digest to equal staging

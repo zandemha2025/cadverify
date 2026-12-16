@@ -1156,13 +1156,20 @@ async def releasable(session: AsyncSession, packages: list[RfqPackage]) -> set[s
     """One review query for either a single export or the whole caller-scoped page."""
     if not packages:
         return set()
+    from src.services.release_programs import matches_frozen_programs, public_programs, rules_for
+    from src.services.tenant_controls import external_blocked
+    from src.services.usage_access import is_controlled_many
+
     org = packages[0].org_id
+    programs = await rules_for(session, org)
+    if await external_blocked(session, org):
+        return set()
     lines = {p.ulid: _reviewed_lines(p) for p in packages if p.org_id == org}
     ids = {key for parts in lines.values() for key in parts}
     if not ids:
         return set()
     rows = await session.execute(
-        select(CostDecision.ulid, CostDecision.approved_at, PartContext.part_specs,
+        select(CostDecision.ulid, CostDecision.approved_at, CostDecision.mesh_hash, PartContext.part_specs,
                CostDecision.user_disposition, CostDecision.disposition_basis, PartContext.buy_price)
         .outerjoin(PartContext, (PartContext.org_id == CostDecision.org_id)
                    & (PartContext.mesh_hash == CostDecision.mesh_hash))
@@ -1172,8 +1179,15 @@ async def releasable(session: AsyncSession, packages: list[RfqPackage]) -> set[s
                CostDecision.stale_at.is_(None) | (CostDecision.stale_at > _now()))
     )
     # A general tolerance changes the supplier's instructions without changing the cost.
+    entries = rows.all()
+    hashes = {mesh for _, _, mesh, *_ in entries}
+    protected = await is_controlled_many(session, org, hashes)
+    labels = {}
+    if programs:
+        allowed = await public_programs(session, org, hashes, programs)
+        labels = {did: allowed[mesh] for did, _, mesh, *_ in entries if mesh in allowed}
     live = {did: (approved_at, outbound.part_specs(specs), outcome, basis, price)
-            for did, approved_at, specs, outcome, basis, price in rows}
+            for did, approved_at, mesh, specs, outcome, basis, price in entries if mesh not in protected}
 
     def covered(did: str, specs: dict | None, quantity: int | None, created_at: datetime) -> bool:
         if did not in live:
@@ -1182,7 +1196,8 @@ async def releasable(session: AsyncSession, packages: list[RfqPackage]) -> set[s
         return at <= created_at and current_specs == specs and _terms_match(choice, basis, quantity, price)
 
     return {
-        p.ulid for p in packages if p.org_id == org and lines[p.ulid] and p.created_at and all(
+        p.ulid for p in packages if p.org_id == org and lines[p.ulid] and p.created_at
+        and (not programs or matches_frozen_programs(p.items_json, labels)) and all(
             covered(did, specs, quantity, p.created_at)
             for did, (specs, quantity) in lines[p.ulid].items()
         )

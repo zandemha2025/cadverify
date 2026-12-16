@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 
+import numpy as np
 import pytest
 import trimesh
 
@@ -91,6 +92,26 @@ def test_a_cube_in_its_fixture_is_an_assembly_not_a_weldment():
     shapes = {b["volume_mm3"]: b["shape"] for b in out["bodies"]}
     assert shapes[64000.0] == "Block 40 × 40 × 40 mm"
     assert shapes[174360.0].startswith("Shaped part 120 × 80 × 20")
+
+
+@pytest.mark.parametrize("degrees", [0, 25, 90])
+def test_aligned_or_rotated_stock_under_strict_arithmetic(degrees):
+    from shapely.affinity import rotate
+    from shapely.geometry import box
+    from src.analysis.planar import rectangle_dimensions
+
+    outline = rotate(box(-20, -15, 20, 15), degrees)
+    with np.errstate(divide="raise", invalid="raise"):
+        assert rectangle_dimensions(outline) == pytest.approx((40, 30))
+        assert np.geterr()["divide"] == np.geterr()["invalid"] == "raise"
+
+
+def test_collapsed_envelope_cannot_become_stock():
+    from shapely.geometry import LineString, Polygon
+    from src.analysis.planar import rectangle_dimensions
+
+    for degenerate in (LineString([(0, 0), (40, 40)]), Polygon()):
+        assert rectangle_dimensions(degenerate) is None
 
 
 def test_a_welded_frame_of_four_tubes():

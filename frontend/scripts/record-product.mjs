@@ -7,8 +7,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { disposable } from "./workspace-privacy.mjs";
-import { expectedUnit } from "./first-cost.mjs";
 import { checkWorkshop } from "./check-workshop.mjs";
+import { expectedUnit, finishedEstimate, readSavedDecision } from "./first-cost.mjs";
 import { printingCosts, quantityViews } from "../src/lib/site/product-demo.ts";
 
 const base = "http://localhost:3000";
@@ -80,11 +80,14 @@ async function record() {
   const { filename, geometry } = await checked.json();
   assert.equal(filename, model.name);
   assert(geometry.is_watertight && geometry.volume_mm3 > 0);
-  const { saved, estimates, quantities, decision } = await priced.json();
+  const { saved, estimates, quantities, decision, material_class, assumptions } = await priced.json();
   assert(saved?.id && estimates.length && quantities.length > 2);
-  const read = await context.request.get("/api/proxy/cost-decisions/" + encodeURIComponent(saved.id));
-  assert.equal(read.status(), 200);
-  const record = await read.json();
+  const record = await readSavedDecision(context.request, base, saved.id);
+  assert.equal(material_class, "polymer");
+  assert.equal(record.result.material_class, material_class);
+  assert.equal(assumptions.find(item => item.name === "material_class")?.provenance, "DEFAULT");
+  assert.equal(record.result.assumptions.find(item => item.name === "material_class")?.provenance, "DEFAULT");
+  assert.deepEqual(record.result.estimates, estimates);
   assert.equal(record.mesh_hash, hash(buffer));
   assert.equal(record.filename, filename);
   tour.part = { sha256: hash(buffer), volume: geometry.volume_mm3 };
@@ -100,7 +103,7 @@ async function record() {
     assert(pair?.in_house && pair.outside);
     assert.deepEqual(pair, record.result.decision.options[units]);
     const matches = rows => rows.filter(e => e.process === "fdm" && e.quantity === units &&
-      e.material === pair.in_house.material && cents(e.unit_cost_usd) === cents(pair.in_house.unit_cost_usd));
+      e.material === pair.in_house.material && e.unit_cost_usd === pair.in_house.unit_cost_usd);
     const rows = matches(estimates);
     assert.equal(rows.length, 1);
     assert.deepEqual(rows, matches(record.result.estimates));
@@ -113,6 +116,13 @@ async function record() {
     const mold = decision.if_redesigned[units];
     assert.deepEqual(mold, record.result.decision.if_redesigned[units]);
     if (mold) assert.equal(mold.material, "PP (Molded)");
+    // The same-process outside quote lives only in options. The other
+    // prices must have their own finished route in the saved estimates.
+    for (const pick of [pair.in_house, mold].filter(Boolean)) {
+      const row = estimates.find(e => e.quantity === units && e.process === pick.process && e.material === pick.material);
+      assert(row?.route_complete === true && finishedEstimate(row));
+      assert.equal(row.unit_cost_usd, pick.unit_cost_usd);
+    }
     return {
       units,
       printing: {
@@ -191,8 +201,8 @@ async function record() {
     const prices = sheet.locator(".rank .mr .c.num");
     await prices.first().waitFor();
     const cheapest = (await prices.first().innerText()).trim();
-    const candidates = estimates.filter(e => e.quantity === amount && Number.isFinite(e.unit_cost_usd))
-      .map(e => expectedUnit(e.unit_cost_usd));
+    const candidates = estimates.filter(e => e.quantity === amount && finishedEstimate(e)).map(e =>
+      expectedUnit(e.unit_cost_usd));
     assert(candidates.includes(cheapest));
     const selected = (await page.locator(".cost-caption b").first().innerText()).trim();
     const conditional = /if redesigned/i.test(await sheet.locator(".rank .mr").first().innerText());

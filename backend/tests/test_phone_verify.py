@@ -36,6 +36,8 @@ async def db(monkeypatch):
             await connection.execute(text("CREATE TABLE users (id bigint PRIMARY KEY, phone text, verified_phone text, phone_verified_at timestamptz)"))
             await connection.execute(text("CREATE UNIQUE INDEX uq_phone ON users (verified_phone) WHERE verified_phone IS NOT NULL"))
             await connection.execute(text("INSERT INTO users (id) VALUES (1), (2)"))
+            await connection.execute(text("CREATE TABLE memberships (user_id bigint, org_id text)"))
+            await connection.execute(text("CREATE TABLE tenant_policies (org_id text, profile jsonb)"))
         factory = async_sessionmaker(engine, expire_on_commit=False)
         monkeypatch.setattr(pv, "get_session_factory", lambda: factory)
         fake = far.FakeRedis(decode_responses=True)
@@ -225,6 +227,8 @@ async def test_the_refusal_gives_the_real_wait(db):
 @respx.mock
 async def test_an_office_behind_one_address_can_verify_together(db):
     """30 colleagues behind one NAT each get their code; the per-IP limit is 60 an hour."""
+    async with db() as session, session.begin():
+        await session.execute(text("INSERT INTO users (id) SELECT generate_series(100,129)"))
     send = respx.post(f"{VERIFY}/Verifications").mock(return_value=httpx.Response(201, json={"status": "pending"}))
     for i in range(30):
         async with _client(user_id=100 + i) as client:
@@ -232,6 +236,21 @@ async def test_an_office_behind_one_address_can_verify_together(db):
             assert r.status_code == 200, r.text
     assert send.call_count == 30
     assert pv._ip_limit() == (60, 3600)
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_restricted_workspace_prevents_phone_delivery(db):
+    async with db() as session, session.begin():
+        await session.execute(text("INSERT INTO memberships VALUES (1,'standard'),(1,'controlled')"))
+        await session.execute(text("""INSERT INTO tenant_policies VALUES ('controlled','{"mode":"restricted"}')"""))
+    async with _client() as client:
+        for action in ("start", "check"):
+            body = {"phone": "+15551230004"}
+            if action == "check":
+                body["code"] = "123456"
+            assert (await client.post("/api/v1/account/phone/" + action, json=body)).status_code == 503
+    assert not respx.calls
 
 
 @pytest.mark.asyncio

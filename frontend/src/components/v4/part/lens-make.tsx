@@ -6,6 +6,7 @@ import { closestUnconfirmedModel, identityCardModel } from "@/lib/verify/identit
 import { confirmIdentity } from "@/lib/verify/identity-api";
 import { Loading, cx } from "../ui";
 import { usePart } from "./ctx";
+import { selectedMaterial } from "./material-choice";
 import {
   VERDICT_LABEL,
   canMakeCount,
@@ -31,7 +32,7 @@ import { notListedKind, plainNumbers, problemForIssue } from "../fix/problems";
 import { pairAt, pickWhy, recordedChoice, enginePick } from "./choice";
 import { featureCells } from "../workbench/derive";
 import { useChoice } from "./choose";
-import { choiceMethod } from "./choice-method";
+import { choiceFigure, choiceMethod } from "./choice-method";
 import { outsideName, problemsFigure, rowNote } from "./pick-words";
 import { inText } from "../units/units";
 import { useUnits } from "../units/use-units";
@@ -231,7 +232,7 @@ function Fixes() {
 export function makeTop(p: ReturnType<typeof usePart>, problems: { severity: string }[]): { title: string; meta: string; figs: FigItem[] } {
   const v = p.data.validation;
   // With no price back (it didn't finish), the material the check was asked for, not the default (me-12).
-  const cls = p.data.cost?.material_class ?? p.session?.materialClass ?? null;
+  const cls = p.data.cost?.material_class ?? (p.session ? selectedMaterial(p.session) : null);
   // Busy is the server's, not the file's: "waiting for room", never a warning (capacity D1–D3).
   const bv = busyView(p.session);
   const busyCheck = bv?.phase === "waiting" && (viewStep(bv) === "probe" || viewStep(bv) === "validate");
@@ -270,10 +271,9 @@ export function makeTop(p: ReturnType<typeof usePart>, problems: { severity: str
   const chosen = method ? choiceMethod(method, choice, p.data.cost, p.q) : null;
   const pair = pairAt(p.data.cost, p.q);
   const pick = enginePick(p.data.cost, p.q);
-  if (!p.costOff && chosen && chosen.prices.has(p.q)) {
-    const e = chosen.prices.get(p.q)!;
-    figs.push({ k: `Your choice at ${qtyWord(p.q)}`, v: money(e.unit_cost_usd), s: `${chosen.name} · ${e.material}${chosen.inHouse ? ` · your ${chosen.inHouse}` : " · outside"} · ${days(e.lead_time?.low_days, e.lead_time?.high_days)}` });
-    if (c && c.code !== chosen.code) figs.push({ k: `Cheapest at ${qtyWord(p.q)}`, v: money(priceAt(c, p.q)), s: `${c.name} · ${c.short}` });
+  if (!p.costOff && choice) {
+    figs.push(choiceFigure(chosen, choice, p.q));
+    if (c && c.code !== choice.process) figs.push({ k: `Cheapest at ${qtyWord(p.q)}`, v: money(priceAt(c, p.q)), s: `${c.name} · ${c.short}` });
     else figs.push(fixesFig);
     return { title: "Ways to make it", meta, figs };
   }
@@ -486,7 +486,7 @@ function ChooseRow({ m, ch }: { m: Method; ch: ReturnType<typeof useChoice> }) {
   const p = usePart();
   const mine = ch.choice?.process === m.code;
   if (!mine && !ch.canChoose(m)) return null;
-  const where = m.inHouse ? `on your ${m.inHouse}` : "outside";
+  const where = m.inHouse ? `on your ${m.inHouse}` : mine && ch.choice?.kind === "inhouse" ? "in-house" : "outside";
   return (
     <span style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
       {mine ? (
@@ -563,7 +563,7 @@ function EarlierNote({ ch }: { ch: ReturnType<typeof useChoice> }) {
     ? "That process isn't in this check."
     : e.kind === "inhouse" && !m.inHouse
       ? "None of your machines clears it in this check."
-      : !m.prices.has(p.q)
+      : priceAt(m, p.q) == null
         ? `No eligible price for ${e.material} at ${qtyWord(p.q)} in this check.`
         : !ch.canKeep
           ? "It can't make the part as checked now."

@@ -205,6 +205,24 @@ test("deriveBreakeven's two-point fit reproduces the report's own unit costs exa
   ]);
 });
 
+test("a missing operation blocks interpolation at that lot without losing another valid lot", () => {
+  const b = deriveBreakeven(report({
+    quantities: [10, 20],
+    decision: decision({ tooling_process: "forging", crossover_qty: 50 }),
+    estimates: [
+      est({ process: "cnc_milling", quantity: 10, unit_cost_usd: 5, missing_operations: ["inspection"] }),
+      est({ process: "cnc_milling", quantity: 20, unit_cost_usd: 16 }),
+      est({ process: "forging", quantity: 10, unit_cost_usd: 1, route_complete: false }),
+    ],
+  }))!;
+  assert.deepEqual(b.curves.map((c) => c.process), ["cnc_milling"]);
+  assert.equal(unitCostAt(b.curves[0], 10), Infinity);
+  assert.equal(recommendAt(b, 10), null);
+  assert.equal(recommendAt(b, 20)?.unitCost, 16);
+  assert.equal(b.crossoverQty, null);
+  assert.ok(sampleQuantities(b, 2).includes(10), "the chart keeps a gap at the excluded lot");
+});
+
 test("curves preserve every costed quantity through minimum-charge and batch changes", () => {
   // Real STEP MJF values: a two-endpoint fit incorrectly returned $4.90 at 50.
   const points = [[1, 75], [50, 3.8], [123, 3.59], [5000, 3.48], [10000, 3.48]];

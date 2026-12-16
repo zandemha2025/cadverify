@@ -7,13 +7,24 @@
 export type Fact = { k: string; v: string };
 export type FactSection = { id: string; title: string; short?: string; note?: string; link?: { label: string; href: string }; rows: Fact[] };
 
-export const WORKSPACE_ACCESS = "Everyone in your workspace can see saved parts and costs.";
-export const UPLOAD_LINE = `${WORKSPACE_ACCESS} Only upload files you have permission to share.`;
+export const WORKSPACE_ACCESS = "Everyone in your workspace can see standard saved parts and costs. Controlled parts may need extra permission.";
+export const UPLOAD_LINE = `${WORKSPACE_ACCESS} Only upload files you have permission to share. Get approval for restricted files. Share links and packages can include original CAD. ScaleCAD doesn’t train models on your files.`;
 
 export const DATA_PAGE = {
   title: "Your files and data",
   meta: ["Saved to your workspace", "Sharing original CAD requires opting in", "CAD files excluded from model training"],
 } as const;
+
+export const REVIEW: FactSection = {
+  id: "review",
+  title: "Before sharing restricted files",
+  short: "Use synthetic parts until your organization approves the data, recipients and deployment.",
+  rows: [
+    { k: "Until approval", v: "Use only synthetic parts. Keep restricted CAD, file links and supplier prices out of forms and email." },
+    { k: "Locations and access", v: "Ask who can access each copy and where it goes, including temporary storage, processing, support, logs and backups. Check the provider, region and key owner for each." },
+    { k: "Approval", v: "Agree on the files, purpose, sites, recipients, retention and deletion owner in writing. Check the dates and review again if the scope or deployment changes. Keep real files out while any destination is unresolved." },
+  ],
+};
 
 // analysis_service.py writes the source and costing mesh independently.
 // stored_check_tasks.py can save a GLB. direct_upload_service.py retries cleanup.
@@ -43,7 +54,7 @@ export const WHO: FactSection = {
   short: `${WORKSPACE_ACCESS} Share links and quote packages can give others access.`,
   rows: [
     { k: "Your workspace", v: `A new individual account starts with your own workspace. ${WORK_EMAIL_ACCESS} If you use an invitation or company sign-in, check the active workspace before uploading.` },
-    { k: "Your organization", v: "Members, including viewers, can open saved parts in 3D and see checks and cost records. Membership in another organization gives no access to this workspace." },
+    { k: "Your organization", v: "Members, including viewers, can open saved parts in 3D and see checks and cost records. Controlled parts can require a separate grant for a specific use and action. Membership in another organization gives no access to this workspace." },
     { k: "Downloads", v: "A quote request can include your CAD file in the package. A part share link can offer the original for download if you select it. Your team can also download repaired copies, Design Studio files and reports." },
     { k: "ScaleCAD staff", v: "Platform administrators can see accounts and audit logs across organizations. Logs can include emails, file names, check results and network addresses. The audit view does not display file contents." },
     { k: "Server operators", v: "People who run the servers can access file storage and the database." },
@@ -86,7 +97,7 @@ export const TRANSIT: FactSection = {
   id: "transit",
   title: "Connections",
   rows: [
-    { k: "In transit", v: "With production transport checks enabled, ScaleCAD requires HTTPS for the website and API and encrypted connections to the database and cache." },
+    { k: "In transit", v: "When production TLS enforcement is on, ScaleCAD checks database and cache connection settings at startup. Confirm HTTPS and internal connection settings with the operator for this deployment." },
   ],
 };
 
@@ -99,42 +110,43 @@ export type DeploymentFacts = {
   declared: { hosting: string | null; data_region: string | null; encryption_at_rest: string | null; backup_retention_days: number | null };
 };
 
-const NOT_STATED = "Not stated for this deployment. Ask for it in a security review.";
+const NOT_STATED = "Not stated for this deployment.";
 
-function storageLocation(store: StorageFacts | null | undefined): string {
-  if (!store) return "The storage location is unconfirmed. Ask for it in a security review.";
-  if (store.kind === "local") return "This deployment uses the server’s own disk.";
-  if (store.s3_compatible) return "An S3-compatible store. Its location is unconfirmed.";
-  return store.region ? `Amazon S3, region ${store.region}.` : "Amazon S3. Its location is unconfirmed.";
+function declaration(text: string | null | undefined) {
+  const value = typeof text === "string" ? text.trim().replace(/[.\s]+$/, "") : "";
+  return value ? `${value}.` : NOT_STATED;
 }
 
-/** Where files and data live, as this deployment's configuration states it. */
+function fileStorage(store: StorageFacts | null | undefined) {
+  if (store?.kind === "local") return "On the server’s own disk.";
+  if (store?.kind !== "s3" || typeof store.s3_compatible !== "boolean") return NOT_STATED;
+  const service = store.s3_compatible ? "S3-compatible object store" : "Amazon S3";
+  const region = !store.s3_compatible && typeof store.region === "string" && store.region.trim() ? store.region.trim() : "not stated";
+  const kms = store.encryption === "sse-kms" ? " ScaleCAD requests SSE-KMS when writing to this store." : "";
+  return `${service}, region ${region}.${kms}`;
+}
+
 export function hostingSection(d: DeploymentFacts | null): FactSection {
-  const fs = d?.file_storage;
-  const incoming = d?.direct_upload_storage;
   const declared = d?.declared;
-  const atRest = [
-    fs?.encryption === "sse-kms" ? "ScaleCAD requests KMS encryption for saved files." : null,
-    incoming?.encryption === "sse-kms" ? "ScaleCAD requests KMS encryption for temporary uploads." : null,
-    declared?.encryption_at_rest ? `${declared.encryption_at_rest.replace(/[.\s]+$/, "")}.` : null,
-  ].filter(Boolean).join(" ");
-  const where = [declared?.hosting, declared?.data_region].filter(Boolean).join(", ");
   const days = declared?.backup_retention_days;
   return {
     id: "hosting",
     title: "Hosting",
+    note: "File storage comes from the application settings. The operator supplies the other details. A storage region alone cannot tell you where every copy lives.",
     rows: [
-      { k: "Saved files", v: storageLocation(fs) },
-      { k: "Temporary uploads", v: storageLocation(incoming) },
-      { k: "Encryption at rest", v: atRest || NOT_STATED },
-      { k: "Hosting and region", v: where ? `${where.replace(/[.\s]+$/, "")}.` : NOT_STATED },
-      { k: "Backups", v: days ? `The hosting configuration states ${days} ${days === 1 ? "day" : "days"}. Deleting in ScaleCAD leaves existing backups unchanged.` : "The host sets backup retention. " + NOT_STATED },
+      { k: "Saved files", v: fileStorage(d?.file_storage) },
+      { k: "Temporary uploads", v: fileStorage(d?.direct_upload_storage) },
+      { k: "Hosting provider", v: declaration(declared?.hosting) },
+      { k: "Data region", v: declaration(declared?.data_region) },
+      { k: "Encryption at rest", v: declaration(declared?.encryption_at_rest) },
+      { k: "Backups", v: days != null && Number.isInteger(days) && days > 0 && days <= 3650
+        ? `The operator reports a retention period of ${days} ${days === 1 ? "day" : "days"}. Confirm the locations and disposal process separately.`
+        : NOT_STATED },
     ],
   };
 }
 
-// auth/password.py records pilot requests before trying email. The account
-// sync in services/customer_sync.py runs independently of browser analytics.
+// Account sync in services/customer_sync.py runs independently of browser analytics.
 export const ACCOUNT: FactSection = {
   id: "account",
   title: "Your account details",
@@ -184,7 +196,8 @@ export const DELETING: FactSection = {
   short: "Deleting a part removes its records first. Stored files can take longer to remove. Backups and downloaded copies can remain.",
   link: { label: "Privacy requests", href: "/privacy#retention" },
   rows: [
-    { k: "Saved parts", v: "Saved parts have no automatic expiry. An admin can delete any part. A member can delete a part no one else checked or costed." },
+    { k: "How long", v: "Standard records stay until deleted. Controlled files follow their retention policy. An active hold can pause disposal or account deletion." },
+    { k: "Saved parts", v: "Admins can delete eligible parts. Members can delete an eligible part if no one else checked or costed it." },
     { k: "Deleting a part", v: "From Parts, delete the file’s checks, cost records and linked actual costs. Links to those records stop working. Quote packages lose the part. You can keep repaired copies. It can’t be undone." },
     { k: "File cleanup", v: "ScaleCAD removes PDFs and stored files in a separate step. It can retry a failed removal. The deletion receipt shows progress." },
     { k: "What stays", v: "The deletion record includes who deleted the part, when and its file fingerprint. Free checks and catalog limits can still use file fingerprints. Usage counts remain without the file fingerprint." },
@@ -199,6 +212,7 @@ export const DELETING: FactSection = {
 };
 
 export type Service = { name: string; gets: string; when: string };
+export const SERVICES_NOTE = "These integrations depend on deployment settings, account permissions and privacy choices. Ask the operator for the active providers, destinations and retention terms before sharing restricted data.";
 
 export const SERVICES: Service[] = [
   { name: "Application, storage and database hosts", gets: "Files, results and account data", when: "As configured for this deployment" },
@@ -207,12 +221,14 @@ export const SERVICES: Service[] = [
   { name: "Stripe (payments)", gets: "Billing and payment details", when: "When you use paid services" },
   { name: "Cloudflare Turnstile", gets: "Browser verification details", when: "When enabled for account or pilot forms" },
   { name: "Google or your organization’s sign-in provider", gets: "The sign-in request and account identifiers", when: "When you sign in through that provider" },
-  { name: "Notion (ScaleCAD’s customer list)", gets: "Account ID, email, contact phone and name if supplied, time zone, sign-in method, registration date and last visit. Saved campaign and location details if available. No CAD files, file names or results", when: "When customer sync is enabled, independent of analytics" },
+  { name: "Notion (ScaleCAD’s customer list)", gets: "Account ID, email, contact phone and name if supplied, time zone, sign-in method, registration date and last visit. Saved campaign and location details if available. No CAD files, file names or results", when: "When enabled for your account, independent of analytics" },
   { name: "Replicate (Photo to 3D)", gets: "Processed images from your photos", when: "Only for remote processing with your consent" },
+  { name: "Webhook recipients", gets: "Event details configured for delivery", when: "When an organization connects an endpoint and the event occurs" },
+  { name: "Trace collector", gets: "Request and organization identifiers, timing and size information", when: "When the operator enables trace export" },
   { name: "Sentry (error reports)", gets: "Error and diagnostic details", when: "When error reporting is enabled and a failure is reported" },
   { name: "PostHog (product analytics)", gets: "Activity, account identifiers and device details, with page text masked", when: "Only with product analytics on" },
   { name: "PostHog (session recordings)", gets: "Recordings of selected public pages with text masked and form inputs blocked", when: "Only with analytics and session recordings on" },
   { name: "RB2B (business visitors)", gets: "Visits to selected public pages for sales follow-up", when: "Only with business visitor identification on" },
 ];
 
-export const SECTIONS: FactSection[] = [WHERE, WHO, SHARE_LINKS, USE, ACCOUNT, CHOICES, ACCESS, TRANSIT, DELETING];
+export const SECTIONS: FactSection[] = [REVIEW, WHERE, WHO, SHARE_LINKS, USE, ACCOUNT, CHOICES, ACCESS, TRANSIT, DELETING];

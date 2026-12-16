@@ -43,6 +43,7 @@ async def submit_quote_back(
         await session.execute(select(CostDecision).where(CostDecision.share_short_id == short_id).with_for_update())
     ).scalar_one_or_none()
     d = share_links.public_or_raise(d, "Shared cost decision not found")
+    await supplier_links.require_record(session, d)
 
     raw_cost = payload.get("unit_cost_usd")
     if isinstance(raw_cost, bool) or not isinstance(raw_cost, (int, float, str)):

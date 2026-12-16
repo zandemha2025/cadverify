@@ -94,6 +94,6 @@ test("Reopened work keeps missing operations out of the chart and sourcing choic
     assert.equal(cheapestWorkableAt(cost, quantity)?.usd, 27.84);
     const withheld = methods.find((m) => m.code === "forging")!;
     assert.equal(withheld.verdict, "out");
-    assert.match(methodWhy(withheld, "steel"), /required operations/i);
+    assert.match(methodWhy(withheld, "steel"), /No finished price/i);
   }
 });

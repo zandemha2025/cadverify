@@ -253,7 +253,7 @@ LINK = f"https://www.dropbox.com/scl/fi/abc/bracket.stl?{SECRET}&dl=0"
 
 @pytest.mark.asyncio
 async def test_a_dropbox_link_is_fetched_on_the_worker_and_checked(world):
-    from src.db.models import DirectUpload, Job
+    from src.db.models import CostDecision, DirectUpload, Job
     from src.jobs.stored_check_tasks import run_stored_check
 
     uid = world["users"]["work"]
@@ -283,6 +283,10 @@ async def test_a_dropbox_link_is_fetched_on_the_worker_and_checked(world):
         done = (await ac.get(f"/api/v1/checks/{started['check_id']}")).json()
 
     assert done["status"] == "done", done
+    decision = await _row(CostDecision, ulid=done["cost_decision_id"])
+    assert done["material_class"] == decision.result_json["material_class"] == "polymer"
+    material = next(a for a in decision.result_json["assumptions"] if a["name"] == "material_class")
+    assert material["provenance"] == "USER"
     key = hashlib.sha256(data).hexdigest()
     assert done["mesh_hash"] == key and done["cost_decision_id"]
     assert done["part_url"] == f"/app/part/{key}?record={done['cost_decision_id']}"
@@ -351,6 +355,10 @@ async def test_refusals_admission_idempotency_and_the_setting(world, monkeypatch
         b = await ac.post("/api/v1/uploads/from-link", json={"url": LINK}, headers={"Idempotency-Key": key})
         assert a.status_code == 202 and b.status_code == 200
         assert a.json()["check_id"] == b.json()["check_id"]
+        assert a.json()["material_class"] is None
+        changed = await ac.post("/api/v1/uploads/from-link", json={"url": LINK, "material_class": "polymer"},
+                                headers={"Idempotency-Key": key})
+        assert changed.status_code == 409 and changed.json()["detail"]["code"] == "DIRECT_UPLOAD_IDEMPOTENCY_CONFLICT"
 
         # A free account's organization: two uploads at once, as a direct upload.
         c = await ac.post("/api/v1/uploads/from-link", json={"url": LINK})

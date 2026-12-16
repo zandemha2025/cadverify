@@ -24,6 +24,24 @@ class ConnectorConnectionError(ValueError):
     """Safe, actionable error text; never contains a URL, response body or credential."""
 
 
+class _TransientRead(ConnectorConnectionError):
+    pass
+
+
+async def _bom_get(
+    url: httpx.URL, *, headers: dict[str, str], cookies: httpx.Cookies | None = None,
+) -> dict[str, Any]:
+    """One retry within the caller's deadline. Probes and authenticated POSTs never use this path."""
+    try:
+        return await _request_json(url, headers=headers, cookies=cookies)
+    except _TransientRead:
+        await asyncio.sleep(0.25)
+    try:
+        return await _request_json(url, headers=headers, cookies=cookies)
+    except _TransientRead as exc:
+        raise ConnectorConnectionError("The source did not respond after one retry. No assembly was replaced.") from exc
+
+
 def _url(value: str) -> httpx.URL:
     try:
         url = httpx.URL(value)
@@ -78,6 +96,8 @@ async def _request_json(
                 ) as response:
                     status = response.status_code
                     if status != 200:
+                        if status in (502, 503, 504) and "retry-after" not in response.headers:
+                            raise _TransientRead(f"The vendor service is unavailable (HTTP {status}).")
                         reason = {
                             401: "Credentials were rejected. Update the credential profile.",
                             403: "The account lacks permission to read this API.",
@@ -106,6 +126,8 @@ async def _request_json(
             except httpx.ConnectError as exc:
                 if index == len(addresses) - 1:
                     raise ConnectorConnectionError("Could not connect securely. Check the service address and TLS certificate.") from exc
+            except (httpx.ReadTimeout, httpx.ConnectTimeout) as exc:
+                raise _TransientRead("The vendor request timed out. Check availability and try again.") from exc
             except httpx.HTTPError as exc:
                 raise ConnectorConnectionError("The vendor request failed or timed out. Check availability and try again.") from exc
     raise ConnectorConnectionError("The service has no public address.")
@@ -189,7 +211,7 @@ async def read_windchill_bom(
     cookies = httpx.Cookies()
     async with asyncio.timeout(30):
         headers = await _auth_headers(auth_type, secret)
-        nonce = await _request_json(url.copy_with(path=f"{common_path}/PTC/GetCSRFToken()"), headers=headers, cookies=cookies)
+        nonce = await _bom_get(url.copy_with(path=f"{common_path}/PTC/GetCSRFToken()"), headers=headers, cookies=cookies)
         if nonce.get("NonceKey") != "CSRF_NONCE":
             raise ConnectorConnectionError("Windchill did not return the expected CSRF nonce.")
         token = _secret_text(nonce, "NonceValue")
@@ -250,7 +272,7 @@ async def read_sap_bom_preview(
     path = path.rsplit("/", 1)[0] + "/API_BILL_OF_MATERIAL_SRV;v=2/ExplodeBOM"
     async with asyncio.timeout(30):
         headers = await _auth_headers(auth_type, secret)
-        payload = await _request_json(url.copy_with(path=path, params=params), headers=headers)
+        payload = await _bom_get(url.copy_with(path=path, params=params), headers=headers)
     try:
         return sap_bom_preview_rows(payload, part_id, selection)
     except ValueError as exc:

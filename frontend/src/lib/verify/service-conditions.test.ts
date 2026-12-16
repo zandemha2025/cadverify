@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
@@ -29,7 +30,9 @@ const STORED_ENV = {
   standard: "NACE MR0175",
 };
 
-function storedContext(meshHash = "stored-mesh") {
+const fileHash = (bytes: string) => createHash("sha256").update(bytes).digest("hex");
+
+function storedContext(meshHash = fileHash("solid part")) {
   return {
     mesh_hash: meshHash,
     program: "Wellhead",
@@ -67,7 +70,7 @@ function mockBackend(
     }
     if (path.startsWith("/api/proxy/part-context/") && method === "PUT") {
       const body = JSON.parse(String(init.body));
-      return Response.json({ ...(stored ?? storedContext()), service_environment: body.service_environment ?? undefined });
+      return Response.json({ ...(stored ?? storedContext(path.split("/").at(-1))), service_environment: body.service_environment ?? undefined });
     }
     throw new Error(`unexpected ${method} ${path}`);
   });
@@ -144,7 +147,7 @@ test("conditions set before verifying are saved only onto a record that has none
   } finally { backend.restore(); }
 
   // A stored record wins: nothing is written over it, and the run says so.
-  backend = mockBackend(storedContext());
+  backend = mockBackend(storedContext(fileHash("stored part")));
   try {
     const result = await runVerification({ file: new File(["stored part"], "stored.stl"), materialClass: "polymer", declare });
     assert.deepEqual(writes(backend.calls), []);
@@ -158,6 +161,23 @@ test("conditions set before verifying are saved only onto a record that has none
     const result = await runVerification({ file: new File(["new part"], "new.stl"), materialClass: "polymer", declare });
     assert.deepEqual(writes(backend.calls), []);
     assert.equal(result.declaredBeforeRun, null);
+  } finally { backend.restore(); }
+});
+
+test("a different part's conditions cannot be displayed or overwritten during a check", async () => {
+  const backend = mockBackend(storedContext(fileHash("another part")));
+  try {
+    const result = await runVerification({
+      file: new File(["solid part"], "bracket.stl"), materialClass: "steel",
+      declare: { max_temp_c: 85 },
+    });
+    assert.equal(result.meshHash, fileHash("solid part"));
+    assert.equal(result.partContext, null);
+    assert.deepEqual(result.serviceEnvironment, {});
+    assert.match(result.envError ?? "", /could not be read/);
+    assert.equal(result.partContextError, result.envError);
+    assert.equal(result.declaredBeforeRun, null);
+    assert.deepEqual(writes(backend.calls), []);
   } finally { backend.restore(); }
 });
 
@@ -180,7 +200,7 @@ test("the editor round-trips the stored set and validates like the API", () => {
 });
 
 test("an explicit save sends the complete edited set, and clearing sends null", async () => {
-  const backend = mockBackend(storedContext());
+  const backend = mockBackend(storedContext("stored-mesh"));
   try {
     const edited = { ...STORED_ENV, max_temp_c: 150 };
     const saved = await conditions.saveServiceConditions("stored-mesh", edited);

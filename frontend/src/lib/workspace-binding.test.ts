@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { ACCOUNT_HEADER, WORKSPACE_HEADER, accountHeaders, workspaceBinding } from "./workspace-binding.ts";
 
 const active = (id = "one", role = "member") => ({
-  active_org_id: id, organizations: [{ org_id: id, org_role: role, is_active: true }],
+  upload_mode: "standard", account_can_write: true, active_org_id: id, organizations: [{ org_id: id, org_role: role, is_active: true }],
 });
 
 test("only a confirmed membership in the tab's account allows a file", async () => {
@@ -193,6 +193,34 @@ test("only exact session settings routes take bound account headers", async () =
   assert.equal(calls.length, 8);
 });
 
+test("a file waiting in this tab stays local if normal uploads close after the picker opens", async () => {
+  let mode: unknown = "standard";
+  let resets = 0;
+  const calls: string[] = [];
+  const tab = workspaceBinding(() => resets++, async (path, init) => {
+    calls.push(String(path));
+    assert.equal(init?.body, undefined);
+    return Response.json({ ...active(), upload_mode: mode });
+  });
+  assert(tab.bind(8, "one"));
+  assert(await tab.confirmUpload());
+  for (mode of ["paused", "controlled", null, undefined, 1, "open"]) {
+    assert.equal(await tab.confirmUpload(), false);
+  }
+  mode = "standard";
+  assert(await tab.confirmUpload());
+  assert.equal(resets, 0);
+  assert.deepEqual(calls, Array(8).fill("/api/proxy/orgs"));
+});
+
+test("a platform demotion blocks the selected file even when the organization still lists an admin", async () => {
+  for (const account_can_write of [false, null, "true", 1, undefined]) {
+    const tab = workspaceBinding(() => {}, async () => Response.json({ ...active("one", "admin"), account_can_write }));
+    assert(tab.bind(7, "one"));
+    assert.equal(await tab.confirmUpload(), false);
+  }
+});
+
 test("the first and subsequent membership or usage reads can end a sign-in", async () => {
   for (const path of ["/api/proxy/orgs", "/api/auth/me/usage?check=1"]) {
     for (const bound of [false, true]) {
@@ -308,5 +336,21 @@ test("a marked workspace conflict aborts the binding without ending the account"
     assert.equal(changes, 1);
     assert.equal(tab.sessionEnded(), false);
     assert.equal(tab.identity(), null);
+  }
+});
+
+test("a company MFA requirement removes the previous session and requests company sign-in", async () => {
+  for (const body of [{ code: "oidc_mfa_required" }, { detail: { code: "oidc_mfa_required" } }]) {
+    for (const path of ["/api/auth/me/usage", "/api/proxy/orgs", "/api/proxy/checks/current"]) {
+      const states: boolean[] = [];
+      const tab = workspaceBinding(() => states.push(tab.sessionEnded()), async () =>
+        Response.json(body, { status: 403 }));
+      assert(tab.bind(4, "shop"));
+      assert.equal((await tab.required(path)).status, 403);
+      assert.deepEqual(states, [true]);
+      assert.equal(tab.identity(), null);
+      assert.equal(tab.companySignInRequired(), true);
+      assert.equal(await tab.confirmUpload(), false);
+    }
   }
 });

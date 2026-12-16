@@ -19,7 +19,9 @@ export default function Page() {
         {
           id: "accuracy",
           title: "How close were the estimates?",
-          body: "Compare the estimates with completed jobs that you set aside before adjusting the model. Show the difference for each job, including the largest misses.",
+          body: "List the parts you set aside before fitting the cost model. Report errors for each method, including the biggest misses. When there are too few results, label the range as assumed and the accuracy as unknown.",
+          href: "/method#evidence",
+          link: "Which costs count as evidence?",
         },
         {
           id: "floor",
@@ -35,7 +37,7 @@ export default function Page() {
           id: "next",
           title: "What still needs checking?",
           body: "List any missing equipment, open supplier questions and further tests. Agree on what information could change the decision.",
-          href: "/company#pilot",
+          href: "/pilot#pilot",
           link: "Plan an evaluation",
         },
       ]}

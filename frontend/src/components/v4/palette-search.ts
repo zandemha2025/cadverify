@@ -6,7 +6,7 @@
  * records list shows ("#90ZH0C") and whether it is the latest for its file. Pure, for node --test.
  */
 
-import { outOfDate, type ReviewFreshness } from "./records/facts.ts";
+import { approvalWarning, type Standing } from "./records/standing.ts";
 
 export interface SearchPart {
   mesh_hash: string;
@@ -16,11 +16,10 @@ export interface SearchPart {
   specs: string[];
 }
 
-export interface SearchRecord extends ReviewFreshness {
+export interface SearchRecord extends Standing {
   id: string;
   filename: string;
   created_at: string;
-  approval_status?: string;
 }
 
 export interface Found {
@@ -66,7 +65,7 @@ export function findRecords(recs: SearchRecord[], query: string, max = 4): Found
     .map((r) => {
       const day = new Date(r.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
       const latest = newest.get(r.filename) === r.id ? " · latest for this file" : "";
-      const status = outOfDate(r) ? "out of date" : r.approval_status === "approved" ? "approved" : "not reviewed";
+      const status = approvalWarning(r)?.toLowerCase() ?? (r.approval_status === "approved" ? "approved" : "not reviewed");
       return { id: `r-${r.id}`, label: r.filename, sub: `Cost record #${r.id.slice(-6)} · ${day}${latest} · ${status}`, href: `/app/parts/records/${encodeURIComponent(r.id)}` };
     });
 }

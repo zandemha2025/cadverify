@@ -68,6 +68,17 @@ test("prices, ways, range and crossover come from the payload", () => {
   assert.equal(crossoverLine(COST), "Sand casting costs less from about 146 parts, after a design change");
 });
 
+test("a shared summary cannot restore a withheld route or confidence range", () => {
+  const blocked = {
+    ...COST,
+    estimates: COST.estimates.map((e) => e.quantity === 10 ? { ...e, route_complete: false } : e),
+  };
+  assert.deepEqual(priceFigs(blocked).map((p) => p.v), ["$108.50"]);
+  assert.deepEqual(wayRows(blocked, 10), []);
+  assert.equal(pickRange(blocked, 10), null);
+  assert.equal(crossoverLine(blocked), null);
+});
+
 test("a shared range names the chosen material and distinguishes synthetic data", () => {
   const confidence = { low_usd: 9, high_usd: 14, point_usd: 10, half_width_pct: 40, method: "measured-residual", validated: false, n_samples: 8 };
   const chosen = { ...COST.estimates[0], unit_cost_usd: 10, confidence };

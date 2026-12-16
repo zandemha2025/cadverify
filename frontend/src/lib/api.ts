@@ -11,6 +11,7 @@ import {
 import { API_BASE, browserOrBackendUrl } from "./api-base";
 import { busySignal } from "./verify/busy.ts";
 import type { AnalysisListRow } from "./recent-parts";
+import type { ShareLinkFields } from "../components/v4/datacontrol/api";
 import { dispositionRequest, reviewStamp, type DispositionInput } from "./decision-review.ts";
 import type { CostDisposition, CostDispositionBasis } from "./cost-disposition";
 import type { PartType } from "./verify/bodies";
@@ -266,6 +267,8 @@ export interface AnalysisDetail {
     filename: string;
     make_now_process: string | null;
     approval_status: string;
+    is_stale?: boolean;
+    supplier_basis_changed?: boolean;
     created_at: string;
   }>;
 }
@@ -985,7 +988,20 @@ export interface CostLeadTime {
     | Record<string, never>;
 }
 
+export interface OperationScope {
+  output: "finished_part" | "near_net_blank";
+  required: string[];
+  included: string[];
+  grade: string;
+  tolerance_class: string;
+  machine_envelope: string;
+  rate_sha256: string;
+  sources: Record<string, string>;
+  setup?: { count: number; setup_hr: number; fai_hr: number | null; nre_hr: number | null };
+}
+
 export interface CostEstimate {
+  operation_scope?: OperationScope;
   route_complete?: boolean;
   missing_operations?: string[];
   finish_machining_excluded?: { per_part_usd: number; once_usd: number; source: string };
@@ -1107,7 +1123,7 @@ export interface CostAssumption {
   name: string;
   value: number;
   unit: string;
-  provenance: Provenance;
+  provenance: Provenance | "CAD";
   source: string;
   /** The org's published rate card version this value comes from; absent for a typical value. */
   rate_card?: number;
@@ -1226,7 +1242,8 @@ export interface CostOptions {
   region: string; // "auto" | US|EU|MX|CN|IN|SA ("auto" => omit, shop region or US)
   cavities: number; // >= 1
   complexity: string; // simple|moderate|complex|very_complex
-  material_class: string; // polymer|aluminum|steel|stainless|titanium
+  /** null lets the engine read the file. Every class, including polymer, is a declaration. */
+  material_class: string | null;
   /** Explicit interpretation for unitless STL/mesh coordinates. */
   units: "mm" | "inch";
   /** per-shop calibration profile id (see getShops). null/undefined => generic defaults. */
@@ -1291,7 +1308,7 @@ async function _costEstimate(
   if (opts.region && opts.region !== "auto") form.append("region", opts.region);
   form.append("cavities", String(opts.cavities));
   form.append("complexity", opts.complexity);
-  form.append("material_class", opts.material_class);
+  if (opts.material_class != null) form.append("material_class", opts.material_class);
   form.append("units", opts.units);
   // Per-shop calibration (F1): bind the shop's real rates → SHOP-tagged number.
   if (opts.shop) form.append("shop", opts.shop);
@@ -1376,8 +1393,10 @@ export function costEstimate(
 /*  read them via lib/cost-decision helpers, never as numeric keys.         */
 /* ------------------------------------------------------------------ */
 
-/** One row of the cost-decision history list (denormalized for listing). */
-export interface CostDecisionGovernance {
+/** Private review replies include the link state after the write. Older replies may omit it. */
+export interface CostDecisionGovernance extends Partial<ShareLinkFields> {
+  /** The original supplier choice no longer matches this part’s current price or source. */
+  supplier_basis_changed?: boolean;
   approval_status?: "unreviewed" | "approved" | string;
   approved_by_user_id?: number | null;
   approved_at?: string | null;
@@ -1389,7 +1408,6 @@ export interface CostDecisionGovernance {
   user_disposition_label?: string | null;
   disposition_note?: string | null;
   disposition_basis?: CostDispositionBasis | null;
-  supplier_basis_changed?: boolean;
   disposition_updated_at?: string | null;
   disposition_updated_by_user_id?: number | null;
   /** The sign-off as people see it (who, when, note, and whether it went out of date). */
@@ -1642,7 +1660,7 @@ export async function fetchCostDecision(id: string): Promise<CostDecisionDetail>
 export async function approveCostDecision(
   id: string,
   reviewed: CostDecisionGovernance,
-  note?: string,
+  note?: string
 ): Promise<CostApprovalResult> {
   return apiClient.fetchJson<CostApprovalResult>(
     `${API_BASE}/cost-decisions/${id}/approve`,
@@ -1669,7 +1687,7 @@ export async function reopenCostDecisionApproval(
   );
 }
 
-/** Persist or withdraw the outcome on a saved decision. */
+/** Persist or withdraw the human outcome on a saved decision. */
 export async function setCostDecisionDisposition(
   id: string,
   reviewed: CostDecisionGovernance,

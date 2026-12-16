@@ -239,6 +239,8 @@ export function staleText(reason: string | null | undefined): string {
   const [code, a, b] = reason.split(":");
   const v = (x?: string) => (x && /^v\d+$/.test(x) ? ` (${x})` : "");
   switch (code) {
+    case "supplier_basis_changed":
+      return "The supplier price, source or quantity changed";
     case "machine_inventory_changed":
       return "Your machines changed";
     case "rate_library_published":

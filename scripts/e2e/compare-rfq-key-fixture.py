@@ -198,8 +198,8 @@ async def seed(tag: str, password: str) -> dict[str, Any]:
                 text(
                     "INSERT INTO users "
                     "(email,email_lower,role,auth_provider,password_hash,current_org_id,"
-                    "is_active,session_version) "
-                    "VALUES (:email,:email,'analyst','password',:password_hash,:org,true,0) "
+                    "is_active,session_version,plan) "
+                    "VALUES (:email,:email,'analyst','password',:password_hash,:org,true,0,'pilot') "
                     "RETURNING id"
                 ),
                 {
@@ -293,21 +293,21 @@ async def seed(tag: str, password: str) -> dict[str, Any]:
     output["expected_compare"] = [
         {
             "quantity": 1,
-            "a": {"process": "cnc_3axis", "unit_cost_usd": 10.0},
-            "b": {"process": "mjf", "unit_cost_usd": 12.346},
-            "delta_usd": 2.35,
+            "a": {"process": "cnc_3axis", "material": "aluminum", "unit_cost_usd": 10.0},
+            "b": {"process": "mjf", "material": "polymer", "unit_cost_usd": 12.346},
+            "delta_usd": 2.346,
             "delta_pct": 23.5,
         },
         {
             "quantity": 10,
-            "a": {"process": "cnc_3axis", "unit_cost_usd": 20.0},
-            "b": {"process": "mjf", "unit_cost_usd": 15.0},
+            "a": {"process": "cnc_3axis", "material": "aluminum", "unit_cost_usd": 20.0},
+            "b": {"process": "mjf", "material": "polymer", "unit_cost_usd": 15.0},
             "delta_usd": -5.0,
             "delta_pct": -25.0,
         },
         {
             "quantity": 100,
-            "a": {"process": "cnc_3axis", "unit_cost_usd": 8.0},
+            "a": {"process": "cnc_3axis", "material": "aluminum", "unit_cost_usd": 8.0},
             "b": None,
             "delta_usd": None,
             "delta_pct": None,
@@ -315,7 +315,7 @@ async def seed(tag: str, password: str) -> dict[str, Any]:
         {
             "quantity": 1000,
             "a": None,
-            "b": {"process": "mjf", "unit_cost_usd": 7.0},
+            "b": {"process": "mjf", "material": "polymer", "unit_cost_usd": 7.0},
             "delta_usd": None,
             "delta_pct": None,
         },

@@ -14,8 +14,20 @@ import { ACCESS, ACCOUNT, CHOICES, DATA_PAGE, DELETING, SECTIONS, SERVICES, SHAR
 const facts = (s: FactSection) => s.rows.map((r) => r.v).join(" ");
 const all = [UPLOAD_LINE, ...DATA_PAGE.meta, ...SECTIONS.flatMap((s) => [s.title, s.short, facts(s)]), ...SERVICES.flatMap((s) => [s.name, s.gets, s.when])].join("\n");
 
+test("the upload notice identifies sharing, approval and training before files leave the user", () => {
+  assert.match(UPLOAD_LINE, /approval/i);
+  assert.match(UPLOAD_LINE, /links and packages/i);
+  assert.match(UPLOAD_LINE, /train/i);
+  assert.doesNotMatch(all, /Only your team|No one outside|Everyone in it|fails keeps nothing|Nothing expires|at once\. Backups/i);
+  const review = SECTIONS.find((s) => s.id === "review")!.rows.map((r) => r.v).join(" ");
+  assert.match(review, /backups/i);
+  assert.match(review, /support/i);
+  assert.match(review, /synthetic parts/i);
+  assert.doesNotMatch(review, /\bsamples?\b/i);
+});
+
 test("the upload line names the workspace audience without promising exclusive access", () => {
-  const audience = "Everyone in your workspace can see saved parts and costs.";
+  const audience = "Everyone in your workspace can see standard saved parts and costs. Controlled parts may need extra permission.";
   assert.ok(UPLOAD_LINE.startsWith(audience));
   assert.ok(WHO.short?.startsWith(audience));
   assert.match(WHO.short ?? "", /Share links and quote packages/);
@@ -81,6 +93,8 @@ test("share links disclose public access, direct downloads, unverified replies a
 
 test("deleting says what goes, who may, what stays, and promises nothing about backups", () => {
   const text = facts(DELETING);
+  assert.match(text, /active hold/);
+  assert.match(text, /retention policy/);
   assert.match(text, /no one else checked or costed/);
   assert.match(text, /checks.*cost records.*PDFs/);
   assert.match(text, /stored files.*separate.*retry/i);
@@ -145,7 +159,7 @@ test("every section has an id, a noun title and plain rows", () => {
 
 test("the CRM row says no files, file names or results go there", () => {
   const crm = SERVICES.find((s) => s.name.startsWith("Notion"))!;
-  assert.match(crm.gets, /account ID.*email.*phone/i);
+  assert.match(crm.gets, /account ID.*email.*contact phone/i);
   assert.match(crm.gets, /no CAD files, file names or results/i);
   assert.match(crm.when, /enabled/i);
   assert.match(facts(ACCOUNT), /requests.*Notion’s trash/);
@@ -164,23 +178,55 @@ test("three separate privacy choices, each with its own vendor row (it-23)", () 
   assert.match(text, /Do Not Track/);
 });
 
-test("hosting facts come only from the deployment's configuration, never a guess (it-11)", () => {
-  const unknown = hostingSection(null).rows.map((r) => r.v).join(" ");
-  assert.doesNotMatch(unknown, /encrypted|KMS|S3|region [a-z]/i);
-  assert.match(unknown, /Not stated for this deployment/);
-  assert.equal(hostingSection(null).rows.find(r => r.k === "Backups")?.v,
-    "The host sets backup retention. Not stated for this deployment. Ask for it in a security review.");
-  const local = hostingSection({ file_storage: { kind: "local", region: null, encryption: null, s3_compatible: false }, declared: { hosting: null, data_region: null, encryption_at_rest: null, backup_retention_days: null } });
-  assert.match(local.rows[0].v, /server’s own disk/);
-  assert.match(local.rows.find(r => r.k === "Encryption at rest")!.v, /Not stated/);
-  const s3 = hostingSection({ file_storage: { kind: "s3", region: "us-east-1", encryption: "sse-kms", s3_compatible: false }, declared: { hosting: "Render", data_region: "Oregon, US", encryption_at_rest: null, backup_retention_days: 30 } });
-  assert.equal(s3.rows.find(r => r.k === "Saved files")?.v, "Amazon S3, region us-east-1.");
-  assert.match(s3.rows.find(r => r.k === "Temporary uploads")!.v, /unconfirmed/i);
-  assert.equal(s3.rows.find(r => r.k === "Encryption at rest")?.v, "ScaleCAD requests KMS encryption for saved files.");
-  assert.equal(s3.rows.find(r => r.k === "Hosting and region")?.v, "Render, Oregon, US.");
-  assert.equal(s3.rows.find(r => r.k === "Backups")?.v,
-    "The hosting configuration states 30 days. Deleting in ScaleCAD leaves existing backups unchanged.");
-  for (const r of [...local.rows, ...s3.rows]) assert.ok(r.v.endsWith("."), r.k);
+const local: DeploymentFacts = {
+  file_storage: { kind: "local", region: null, encryption: null, s3_compatible: false },
+  declared: { hosting: null, data_region: null, encryption_at_rest: null, backup_retention_days: null },
+};
+const rows = (d: DeploymentFacts | null) => Object.fromEntries(hostingSection(d).rows.map(({ k, v }) => [k, v]));
+
+test("a missing provider, region, backup term or encryption statement stays visibly unknown", () => {
+  const unknown = rows(null);
+  assert.deepEqual(Object.keys(unknown), ["Saved files", "Temporary uploads", "Hosting provider", "Data region", "Encryption at rest", "Backups"]);
+  for (const v of Object.values(unknown)) assert.match(v, /Not stated for this deployment/);
+  const region = rows({ ...local, declared: { ...local.declared, data_region: "fixture-east" } });
+  assert.match(region["Saved files"], /server’s own disk/);
+  assert.equal(region["Temporary uploads"], unknown["Temporary uploads"]);
+  assert.equal(region["Data region"], "fixture-east.");
+  for (const k of ["Hosting provider", "Encryption at rest", "Backups"]) assert.equal(region[k], unknown[k]);
+  const provider = rows({ ...local, declared: { ...local.declared, hosting: "Example Host" } });
+  assert.equal(provider["Hosting provider"], "Example Host.");
+  assert.equal(provider["Data region"], unknown["Data region"]);
+});
+
+test("KMS applies only to object writes, independently of operator statements", () => {
+  const store: DeploymentFacts["file_storage"] = { kind: "s3", region: "us-east-1", encryption: "sse-kms", s3_compatible: false };
+  const s3 = rows({ ...local, file_storage: store });
+  assert.match(s3["Saved files"], /Amazon S3.*us-east-1.*requests SSE-KMS/);
+  assert.equal(s3["Temporary uploads"], rows(null)["Temporary uploads"]);
+  assert.equal(s3["Encryption at rest"], rows(null)["Encryption at rest"]);
+  assert.equal(s3["Data region"], rows(null)["Data region"]);
+  const custom = rows({
+    file_storage: { ...store, s3_compatible: true, region: null },
+    declared: { ...local.declared, encryption_at_rest: "Disk only.", backup_retention_days: 1 },
+  });
+  assert.match(custom["Saved files"], /S3-compatible.*region.*not stated/);
+  assert.doesNotMatch(custom["Saved files"], /Amazon|AWS|Every/);
+  assert.equal(custom["Encryption at rest"], "Disk only.");
+  assert.match(custom.Backups, /1 day\./);
+  for (const r of Object.values(custom)) assert.ok(r.endsWith("."), r);
+});
+
+test("malformed deployments cannot manufacture a cloud provider or retention period", () => {
+  for (const file_storage of [{}, { kind: "s3" }, { kind: "other" }]) {
+    const facts = { ...local, file_storage } as DeploymentFacts;
+    assert.equal(rows(facts)["Saved files"], rows(null)["Saved files"]);
+    assert.equal(rows({ ...local, direct_upload_storage: facts.file_storage })["Temporary uploads"], rows(null)["Temporary uploads"]);
+  }
+  for (const days of [0, 1.5, 3651, "7"]) {
+    const declared = { ...local.declared, backup_retention_days: days } as DeploymentFacts["declared"];
+    assert.equal(rows({ ...local, declared }).Backups, rows(null).Backups);
+  }
+  assert.match(rows({ ...local, declared: { ...local.declared, backup_retention_days: 3650 } }).Backups, /3650 days\./);
 });
 
 test("public and workspace notices separate the locations of temporary uploads and saved files", () => {
@@ -192,16 +238,16 @@ test("public and workspace notices separate the locations of temporary uploads a
   const section = hostingSection(deployment);
   const bullets = factSection(section).bullets!;
   assert.ok(bullets.includes("Saved files · Amazon S3, region us-west-2."));
-  assert.ok(bullets.includes("Temporary uploads · Amazon S3, region eu-central-1."));
-  assert.equal(section.rows.find(r => r.k === "Encryption at rest")?.v, "ScaleCAD requests KMS encryption for temporary uploads.");
+  assert.ok(bullets.includes("Temporary uploads · Amazon S3, region eu-central-1. ScaleCAD requests SSE-KMS when writing to this store."));
+  assert.equal(rows(deployment)["Encryption at rest"], rows(null)["Encryption at rest"]);
 
   // An older endpoint can return a signing region even for a custom provider.
   deployment.file_storage.s3_compatible = true;
   deployment.direct_upload_storage = null;
   const custom = facts(hostingSection(deployment));
-  assert.match(custom, /S3-compatible.*location is unconfirmed/i);
+  assert.match(custom, /S3-compatible.*region not stated/i);
   assert.doesNotMatch(custom, /us-west-2|eu-central-1|Amazon S3|KMS/);
-  assert.match(hostingSection(null).rows.find(r => r.k === "Temporary uploads")!.v, /unconfirmed/i);
+  assert.equal(rows(deployment)["Temporary uploads"], rows(null)["Temporary uploads"]);
 });
 
 test("sign-in and access state only what the code enforces", () => {

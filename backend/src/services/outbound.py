@@ -328,7 +328,7 @@ def _pick(src: Any, keys: Iterable[str]) -> dict:
 
 # ── findings (shared by checks and should-costs) ──────────────────────────────
 def issue(node: Any, terms: _Terms) -> Optional[dict]:
-    if not isinstance(node, dict):
+    if not isinstance(node, dict) or str(node.get("code")).startswith("PRESSURE_SCREEN_"):
         return None
     out = _pick(node, _ISSUE_KEYS)
     for k in _ISSUE_TEXT:
@@ -373,7 +373,7 @@ def check_record(result_json: Any, *, terms: Iterable[str] = ()) -> dict:
         scores.append(row)
     fixes = []
     for fx in r.get("priority_fixes") or []:
-        if isinstance(fx, dict):
+        if isinstance(fx, dict) and not str(fx.get("code")).startswith("PRESSURE_SCREEN_"):
             row = _pick(fx, _FIX_KEYS)
             for k in ("message", "fix"):
                 if k in row:
@@ -520,7 +520,7 @@ def _capacity(cap: Any, terms: _Terms) -> Optional[dict]:
 def _estimate(e: dict, terms: _Terms) -> dict:
     out = _pick(e, ("process", "material", "quantity", "unit_cost_usd", "fixed_cost_usd",
                     "variable_cost_usd", "est_error_band_pct", "dfm_ready", "dfm_verdict",
-                    "dfm_score", "environment_excluded", "spec_excluded"))
+                    "dfm_score", "environment_excluded", "spec_excluded", "route_complete"))
     conf = _stated_band(e)
     if conf is not None:
         conf["basis"] = _field_text(conf.get("basis"), terms)

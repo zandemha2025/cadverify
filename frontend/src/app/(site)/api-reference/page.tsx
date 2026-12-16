@@ -64,6 +64,13 @@ export default async function Page() {
             "If a request returns 429, wait for the interval in Retry-After before trying again.",
           ],
         },
+        {
+          id: "fusion",
+          title: "Testing a saved Fusion revision",
+          body: "This local experiment checks a saved revision before uploading a STEP file to a test workspace. It requires a temporary API key. The earlier ZIP package does not include this workflow.",
+          href: "/api-reference/fusion",
+          link: "Read the experiment guide",
+        },
         ...(docs ? [{
           id: "console",
           title: "All endpoints",

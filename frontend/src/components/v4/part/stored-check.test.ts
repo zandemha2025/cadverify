@@ -8,6 +8,7 @@ import * as activation from "../../../lib/site/activation.ts";
 import * as cache from "../home/cache.ts";
 import * as routes from "../routes.ts";
 import * as checked from "./checked-record.ts";
+import * as material from "./material-choice.ts";
 import * as steps from "./stored-check-model.ts";
 
 const ts = createRequire(import.meta.url)("typescript");
@@ -31,7 +32,7 @@ function render(check: NonNullable<ReturnType<typeof import("./stored-check").ge
     "next/navigation": { useRouter: () => ({}) }, "next/link": { default: "a" },
     "@/lib/upload-limit": { sizeText: String }, "../ui": { cx: () => "card" },
     "../routes": routes, "../onboard/first-run": { MATERIALS: [["polymer", "Plastic"]] },
-    "./stored-check": { useStoredCheck: () => check }, "./stored-check-model": steps,
+    "./material-choice": material, "./stored-check": { useStoredCheck: () => check }, "./stored-check-model": steps,
   };
   const exports = {} as typeof import("./stored-check-view");
   runInNewContext(view, { exports, require: (name: string) => lib[name] ?? {} });
@@ -48,7 +49,7 @@ function session(reply: (path: string, init: RequestInit) => Response, capture?:
     const h = new Headers(init.headers);
     calls.push([path, h.get(binding.ACCOUNT_HEADER), h.get(binding.WORKSPACE_HEADER)].join("/"));
     if (path.endsWith("/orgs")) return Response.json({
-      active_org_id: "A", organizations: [{ org_id: "A", is_active: true, org_role: "member" }],
+      upload_mode: "standard", account_can_write: true, active_org_id: "A", organizations: [{ org_id: "A", is_active: true, org_role: "member" }],
     });
     return reply(path, init);
   };
@@ -67,7 +68,7 @@ function session(reply: (path: string, init: RequestInit) => Response, capture?:
     "@/lib/upload-limit": { sizeText: String },
     "@/lib/link-import": { readLink: () => ({ ok: false }) },
     "../routes": routes, "./checked-record": checked, "./stored-check-model": steps,
-    "../home/cache": cache,
+    "../home/cache": cache, "./material-choice": material,
     "../work/work-bar": {
       registerWork: (entry: { state: string; href: string; onOpen?: () => void }) => {
         work.push(entry.state);
@@ -212,6 +213,19 @@ test("completion refreshes Home and a failed price stays on this job", async () 
       cache.forget(path);
     }
   }
+});
+
+test("a recovered measurement reports the server’s material without offering a previous price", async () => {
+  const s = session(() => Response.json({ ...done, material_class: "polymer", cost_error: "Synthetic error" }));
+  const id = s.api.followServerCheck("job");
+  await s.flush();
+  const check = s.api.getStoredCheck(id)!;
+  assert.equal(check.materialClass, "polymer");
+  assert.equal(s.api.setStoredMaterial(id, "steel"), false);
+  const html = render(check);
+  assert.match(html, /Plastic/);
+  assert.match(html, /href="\/app\/parts\/analyses\/scan-A"/);
+  assert.doesNotMatch(html, /Open result|Material class|Synthetic error|record=price-A/);
 });
 
 test("the exact saved price gets one arrival after a check begun in this tab", async () => {

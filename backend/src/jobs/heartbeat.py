@@ -9,6 +9,9 @@ tiny, explicit heartbeat the worker refreshes on startup and once per minute:
     Redis key ``WORKER_HEARTBEAT_KEY`` (default ``cadverify:worker:heartbeat``)
     value = ISO-8601 UTC timestamp, with a TTL so a dead worker's key expires.
 
+A worker with a known revision also writes ``<key>:build`` with the exact
+same stamp and TTL. Older workers continue to write only the timestamp.
+
 ``/health/deep`` reads it and reports the *age* of the last heartbeat, degrading
 honestly to ``stale``/``unknown`` when the worker is late or absent -- never a
 fabricated ``ok``.
@@ -21,6 +24,10 @@ import os
 import re
 from datetime import datetime, timezone
 from typing import Any, Optional
+
+from src.config.release import build_id
+
+_COMMIT = re.compile(r"[a-f0-9]{40}")
 
 logger = logging.getLogger("cadverify.worker.heartbeat")
 
@@ -58,7 +65,11 @@ async def write_heartbeat(redis: Any, *, now: Optional[datetime] = None) -> str:
     """Write/refresh the heartbeat key with a TTL. Returns the ISO value."""
     now = now or _now()
     stamp = now.isoformat()
-    await redis.set(_key(), stamp, ex=_ttl())
+    key, ttl = _key(), _ttl()
+    await redis.set(key, stamp, ex=ttl)
+    commit = build_id()
+    if _COMMIT.fullmatch(commit):
+        await redis.set(f"{key}:build", f"{stamp}|{commit}", ex=ttl)
     try:
         from src.services.stored_check_service import check_memory_budget_bytes
 
@@ -112,24 +123,38 @@ async def recent_check_budget() -> int | None:
         return None
 
 
-async def read_heartbeat_age(
+async def read_heartbeat(
     redis: Any, *, now: Optional[datetime] = None
-) -> Optional[int]:
-    """Return the age in seconds of the last heartbeat, or ``None`` if absent
-    or unparseable (an honest 'unknown', never a fabricated fresh value)."""
-    raw = await redis.get(_key())
-    if raw is None:
-        return None
+) -> tuple[int | None, str | None]:
+    """Report the age and the revision observed on that same fresh tick."""
+    key = _key()
+    raw = await redis.get(key)
     if isinstance(raw, (bytes, bytearray)):
         raw = raw.decode("utf-8", "replace")
     try:
-        ts = datetime.fromisoformat(str(raw))
+        ts = datetime.fromisoformat(raw)
     except (TypeError, ValueError):
-        return None
+        return None, None
     if ts.tzinfo is None:
         ts = ts.replace(tzinfo=timezone.utc)
-    now = now or _now()
-    return max(0, int((now - ts).total_seconds()))
+    elapsed = ((now or _now()) - ts).total_seconds()
+    age = max(0, int(elapsed))
+    if not 0 <= elapsed <= HEARTBEAT_STALE_SECONDS:
+        return age, None
+
+    # A concurrent writer, legacy worker or partial write may leave two
+    # different stamps. Neither revision is safe to report in that case.
+    try:
+        record = await redis.get(f"{key}:build")
+    except Exception:
+        return age, None
+    if isinstance(record, (bytes, bytearray)):
+        record = record.decode("utf-8", "replace")
+    if isinstance(record, str):
+        stamp, _, commit = record.partition("|")
+        if stamp == raw and _COMMIT.fullmatch(commit):
+            return age, commit
+    return age, None
 
 
 def classify_worker(

@@ -5,7 +5,7 @@ import { storedZip } from "../many/catalog-zip.ts";
 import { classifyFiles } from "./part-choice.ts";
 
 const allowance = (remaining: number) => catalogAccess({
-  catalog: { eligible: true, cap: 7, remaining, used: 7 - remaining, reserved: 0 },
+  catalog: { eligible: true, phone_verification_required: false, cap: 7, remaining, used: 7 - remaining, reserved: 0 },
 });
 
 test("the first choice counts CAD entries in one ZIP and keeps the original file for review", async () => {

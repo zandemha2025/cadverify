@@ -7,12 +7,14 @@
  * and the evidence. Viewers see it read-only (board P8).
  */
 import * as React from "react";
-import { inputMismatch } from "@/lib/cost-lines";
 import Link from "next/link";
 import { SupplierReview } from "@/components/cost/SupplierReview";
+import { inputMismatch } from "@/lib/cost-lines";
 import { useAuth } from "@/components/ui/auth-provider";
 import { canMutateWorkspace } from "@/lib/role-capabilities";
 import { R } from "../routes";
+import { hasFinishedPrice } from "../part/operation-coverage";
+import { partViewHref } from "../part/url-state";
 import { days } from "../part/model";
 import { Chip, Src, cx } from "../ui";
 import { approve, errorText, exportRecord, partFacts, reopen, setOutcome, shareRecord, unshareRecord, useMembers, usePartContext, useRecord } from "./api";
@@ -24,17 +26,18 @@ import {
   defaultQty,
   inHouseAt,
   outcomeLocks,
-  outOfDate,
+  priceHeld,
   rangeOf,
   recordFacts,
   routeOptions,
   routeValue,
+  supplierTerms,
   whatLine,
 } from "./facts";
+import { approvalWarning } from "./standing";
 import { OUTCOMES, staleText, conditionsTag, conditionsText, money, num, outcomeLabel, parts, stampUtc, way, wayLower, type OutcomeKey } from "./words";
 
 const NOTE_MAX = 1000;
-
 
 export function RecordSheet({ id, toast }: { id: string; toast: (m: string) => void }) {
   const { detail, error, notFound, loading, retry } = useRecord(id);
@@ -61,6 +64,40 @@ export function RecordSheet({ id, toast }: { id: string; toast: (m: string) => v
       </RecSheet>
     );
   }
+  if (priceHeld(detail)) {
+    return (
+      <RecSheet label="The selected record" reveal>
+        <div className="top">
+          <h2 className="stitle" style={{ overflowWrap: "anywhere" }}>{detail.label || detail.filename}</h2>
+          <p className="idl">Record {detail.id}</p>
+        </div>
+        <div className="scroll">
+          <div className="stale" role="note">
+            <b>Price quarantined</b>
+            <span>ScaleCAD cannot verify which costs calibrated this estimate. Sharing and exports are closed.
+              Recheck the part before approving a new price.</span>
+            <span><Link href={R.check} className="btn sm">Check the part again</Link></span>
+          </div>
+          <div className="gh"><span>History</span><span>{stampUtc(detail.created_at)}</span></div>
+          <div className="kv">
+            <span>Prior approval</span><b>{detail.approved_at ? stampUtc(detail.approved_at) : "None recorded"}</b>
+            <span>Prior outcome</span><b>{detail.user_disposition_label || "None recorded"}</b>
+            <span>Quarantined</span><b>{detail.stale_at ? stampUtc(detail.stale_at) : "Time unknown"}</b>
+            <span>Engine</span><b>{detail.engine_version ?? "Unrecorded"}</b>
+          </div>
+          <div className="gh"><span>Historical estimates</span></div>
+          <div className="kv">
+            {(detail.result.estimates ?? []).map((line, index) => (
+              <React.Fragment key={index}>
+                <span>{way(line.process)} · {line.material} · {num(line.quantity)}</span>
+                <b>{hasFinishedPrice(line) ? money(line.unit_cost_usd) : "No finished price"}</b>
+              </React.Fragment>
+            ))}
+          </div>
+        </div>
+      </RecSheet>
+    );
+  }
   return <Loaded key={detail.id} detail={detail} toast={toast} />;
 }
 
@@ -78,8 +115,8 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
   const dec = (detail.user_disposition ?? null) as OutcomeKey | null;
   const savedNote = detail.disposition_note ?? "";
   const approved = detail.approval_status === "approved";
-  const stale = outOfDate(detail);
-  const supplierChanged = dec === "supplier" && !!detail.supplier_basis_changed;
+  const prior = approvalWarning(detail);
+  const reviewSupplier = !!detail.supplier_basis_changed;
 
   const [q, setQ] = React.useState<number | null>(() => defaultQty(detail));
   const recorded = basis && !basis.supplier && basis.quantity === q ? basis : null;
@@ -116,11 +153,12 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
   }, [confirm]);
 
   const selected = (k: OutcomeKey) =>
-    k === "supplier" ? dec === k && !supplierChanged && !!basis?.supplier && basis.quantity === q : dec === k && !!route && route.value === basisValue;
+    k === "supplier" ? dec === k && !reviewSupplier && !!basis?.supplier && basis.quantity === q : dec === k && !!route && route.value === basisValue;
   const differentOutcome = !!dec && !selected(dec);
+  const showingOtherTerms = differentOutcome && !reviewSupplier;
   const canRestore = basis && qs.includes(basis.quantity) && (q !== basis.quantity || options.some(o => o.value === basisValue));
   const noteLocked = differentOutcome || !!busy || confirm === "supplier";
-  const approveLocked = noteLocked || dirty || stale;
+  const approveLocked = noteLocked || dirty || !!prior;
   const basisWords = (sep: string) => (!basis ? "" : basis.supplier ? `${sep}at ${num(basis.quantity)}` : `${sep}${way(basis.process)}${sep}${basis.material}${sep}at ${num(basis.quantity)}`);
 
   const run = async (name: string, fn: () => Promise<unknown>, ok: string) => {
@@ -141,8 +179,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
   const reopened = (t: string) => (approved ? `${t}; approval reopened` : t);
 
   const pick = (k: OutcomeKey) => {
-    if (busy) return;
-    setConfirm(null);
+    if (busy || !canEdit) return;
     const lock = locks[k];
     if (lock) {
       setWhy(lock);
@@ -150,10 +187,10 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
     }
     setWhy(null);
     if (k === "supplier") {
-      if (selected(k) || q == null) return;
-      setConfirm("supplier");
+      if (q != null) setConfirm("supplier");
       return;
     }
+    setConfirm(null);
     if (selected(k) || !route || q == null) return;
     void run(k, () => setOutcome(detail.id, { disposition: k, note, quantity: q, process: route.process, material: route.material }, detail), reopened("Outcome saved"));
   };
@@ -183,11 +220,18 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
   return (
     <RecSheet label="The selected record" reveal>
       <div className="top">
+        <button type="button" className="btn sm back-to-rows" onClick={() => {
+          const target = document.querySelector<HTMLButtonElement>("button.rec[aria-pressed=true]")
+            ?? document.querySelector<HTMLButtonElement>(".rc-filters button[aria-pressed=true]");
+          target?.focus({ preventScroll: true });
+          target?.scrollIntoView({ block: "center" });
+        }}>Back to list</button>
         <h2 className="stitle" style={{ overflowWrap: "anywhere" }}>
           {detail.label || detail.filename}
         </h2>
         <p className="smeta">
           {whatLine(f, tag)} · {stampUtc(detail.created_at)}
+          {detail.mesh_hash ? <> · <Link href={R.uses(detail.mesh_hash)}>Review uses</Link></> : null}
         </p>
         <p className="idl" style={{ margin: "4px 0 0" }}>
           Record {detail.id}
@@ -196,7 +240,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
         <div className="figs" aria-live="polite" style={{ overflowWrap: "anywhere" }}>
           {supplier ? (
             <>
-              <Fig {...supplier} tone={stale ? "warn" : approved ? "ok" : undefined} />
+              <Fig {...supplier} tone={prior ? "warn" : approved ? "ok" : undefined} />
               {comparison && <Fig {...comparison} small />}
             </>
           ) : shop && q != null ? (
@@ -229,7 +273,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
 
         {err ? (
           <p className="err2" role="alert">
-            {err}
+            {/^nothing changed/i.test(err) ? err : `Not saved. ${err}`}
           </p>
         ) : null}
 
@@ -237,14 +281,27 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
         <div className="gh rc-outcome">
           <span>Outcome</span>
           <span>
-            {dec ? `${outcomeLabel(dec)}${basis ? (basis.supplier ? ` · at ${num(basis.quantity)}` : ` · ${wayLower(basis.process)} at ${num(basis.quantity)}`) : ""}` : "None recorded"}
+            {dec ? `${outcomeLabel(dec)}${basis ? (basis.supplier ? ` · at ${num(basis.quantity)}` : ` · ${wayLower(basis.process)} · ${basis.material} at ${num(basis.quantity)}`) : ""}` : "None recorded"}
           </span>
         </div>
-        {supplierChanged && (
-          <div className="stale" role="note">
-            The supplier price or source changed. Choose the supplier again to review the current terms before signing off.
+        {dec === "supplier" ? (
+          <div className={reviewSupplier ? "stale" : "sign"} role="note">
+            <b>{reviewSupplier ? "Supplier decision out of date" : "Saved supplier terms"}</b>
+            <span>{supplierTerms(basis)}</span>
+            {reviewSupplier ? (
+              <>
+                <span>{staleText("supplier_basis_changed")}. Review the current terms before signing off.</span>
+                {detail.mesh_hash ? (
+                  <span>
+                    <Link className="btn sm" href={partViewHref(detail.mesh_hash, detail.id, "decide", q ?? basis?.quantity ?? null, null)}>
+                      Review supplier price
+                    </Link>
+                  </span>
+                ) : null}
+              </>
+            ) : null}
           </div>
-        )}
+        ) : null}
         {canEdit ? (
           <>
             <label className="row2">
@@ -303,7 +360,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
                 );
               })}
             </div>
-            {confirm === "supplier" && q != null && (
+            {confirm === "supplier" && q != null ? (
               <SupplierReview
                 recordId={detail.id}
                 meshHash={detail.mesh_hash}
@@ -317,8 +374,8 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
                   }, detail), "Supplier decision recorded").then((ok) => ok && setConfirm(null));
                 }}
               />
-            )}
-            {differentOutcome && !supplierChanged && (
+            ) : null}
+            {showingOtherTerms ? (
               <div className="stale" role="status">
                 {canRestore && basis ? (
                   <>
@@ -327,9 +384,9 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
                       <button type="button" className="btn sm" disabled={!!busy} onClick={() => {
                         setConfirm(null);
                         setQ(basis.quantity);
+                        setNote(savedNote);
                         setRoutePick(null);
                         setWhy(null);
-                        setNote(savedNote);
                       }}>Show saved outcome</button>
                     </span>
                   </>
@@ -337,7 +394,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
                   <span>The saved route or quantity is unavailable. Record a new outcome before approving.</span>
                 )}
               </div>
-            )}
+            ) : null}
             {outcomeWhy ? (
               <p className="why" role="status">
                 {outcomeWhy}
@@ -426,13 +483,13 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
               <div dir="ltr">{supplier.v} · {supplier.s}</div>
             </div>
           )}
-          <Chip tone={stale ? "warn" : approved ? "ok" : "unk"}>{stale ? approved ? "Prior approval" : "Out of date" : approved ? "Approved" : "Not reviewed"}</Chip>
+          <Chip tone={prior ? "warn" : approved ? "ok" : "unk"}>{approved ? (prior ? "Prior approval" : showingOtherTerms ? "Saved outcome approved" : "Approved") : "Not reviewed"}</Chip>
           <span>
             {approved
               ? `${who(detail.approved_by_user_id)} · ${stampUtc(detail.approved_at)}${detail.approval_note ? ` · “${detail.approval_note}”` : ""}`
-              : stale ? "Review the changes before approval." : "Analysts and admins approve."}
+              : "Analysts and admins approve."}
           </span>
-          {canEdit ? (
+          {canEdit && (approved || !prior) ? (
             approved ? (
               confirm === "reopen" ? null : (
                 <button className="btn sm" type="button" onClick={() => setConfirm("reopen")} disabled={!!busy}>
@@ -454,13 +511,13 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
             )
           ) : null}
         </div>
-        {canEdit && !approved && !stale ? (
+        {canEdit && !prior && !approved ? (
           <label className="tx" style={{ paddingTop: 2 }}>
             Approval note
             <textarea maxLength={NOTE_MAX} placeholder="Optional" value={apNote} onChange={(e) => setApNote(e.target.value)} />
           </label>
         ) : null}
-        {canEdit && !approved && dirty && !differentOutcome ? <p className="why">Save the note or restore its saved text before approving.</p> : null}
+        {canEdit && !prior && !approved && dirty && !differentOutcome ? <p className="why">Save the note or restore its saved text before approving.</p> : null}
         {confirm === "reopen" ? (
           <Confirm
             label="Reopen approval"
@@ -517,7 +574,7 @@ function Loaded({ detail, toast }: { detail: Detail; toast: (m: string) => void 
           </Link>
           {detail.mesh_hash ? (
             <Link className="btn sm ink" href={route?.jobShop && q != null
-              ? `${R.part(detail.mesh_hash, detail.id, { lens: "decide" })}&qty=${q}`
+              ? partViewHref(detail.mesh_hash, detail.id, "decide", q, null)
               : R.part(detail.mesh_hash, detail.id)}>
               Open part
             </Link>

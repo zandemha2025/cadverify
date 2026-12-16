@@ -8,6 +8,7 @@ import {
   costLines,
   decideOptions,
   fixesOf,
+  savedMeasures,
   sourceSummary,
   groupUnpriced,
   issueKind,
@@ -404,6 +405,10 @@ test("tooling crossover is conditional on readiness and never claims machine pur
   f.cost.decision.crossover_qty = null;
   assert.deepEqual(acquire().route, { process: "dlp", material: "Standard Resin", quantity: 10 }, "generic acquisition still records an exact estimate");
   assert.deepEqual(options().find((o) => o.kind === "redesign")!.route, acquire().route);
+  f.cost.estimates.find((e: CostEstimate) => e.process === "dlp" && e.quantity === 10).route_complete = false;
+  assert.equal(acquire().route, null, "an incomplete recommendation cannot become the acquisition basis");
+  assert.equal(acquire().off, true);
+  assert.equal(options().find((o) => o.kind === "redesign")!.route, null);
 });
 
 test("progress reports each stage from real responses, and stops at an open shell", () => {
@@ -650,4 +655,13 @@ test("a part opens at its yearly quantity when its record priced it (op-08)", ()
   assert.equal(openingQty([1, 100, 1000, 2000, 5000, 10000], 750), 100);
   assert.equal(openingQty([1, 10, 100], null), 10);
   assert.equal(openingQty([], 500), 1);
+});
+
+test("part history never infers a measurement from an incomplete file", () => {
+  assert.deepEqual(savedMeasures(), { volume: "Unavailable", faces: "Unavailable" });
+  assert.deepEqual(savedMeasures({ volume_mm3: 2720, faces: 100 }), { volume: "2.72 cm³", faces: "100 triangles" });
+  assert.deepEqual(savedMeasures(undefined, { volume_cm3: 2.72, face_count: 112410 }), { volume: "2.72 cm³", faces: "112,410 triangles" });
+  assert.deepEqual(savedMeasures({ volume_mm3: Infinity, faces: -1 }), { volume: "Unavailable", faces: "Unavailable" });
+  assert.deepEqual(savedMeasures({ volume_mm3: 0, faces: 0, is_watertight: false }), { volume: "Open mesh", faces: "Unavailable" });
+  assert.equal(savedMeasures({ volume_mm3: 0.02 }).volume, "<0.01 cm³");
 });

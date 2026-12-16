@@ -54,6 +54,25 @@ def test_image_security_gates_prs_and_preserves_evidence_on_scan_failure():
         assert "github.event_name" not in steps[name]["if"]
 
 
+def test_ci_image_manifest_reports_a_build_without_deployment_authority():
+    import json
+    import subprocess
+
+    steps = load_yaml(".github/workflows/ci.yml")["jobs"]["docker-build"]["steps"]
+    write = next(step["run"] for step in steps if step.get("name") == "Write source-bound container build manifest")
+    expression = next(line.split("'")[1] for line in write.splitlines() if "CI_BUILD_PROOF" in line)
+    inputs = {
+        "source_sha": "a" * 40,
+        "backend_local_image_id": "sha256:" + "b" * 64,
+        "frontend_local_image_id": "sha256:" + "c" * 64,
+    }
+    args = [arg for key, value in inputs.items() for arg in ("--arg", key, value)]
+    raw = subprocess.check_output(["jq", "-n", *args, expression], text=True)
+    manifest = json.loads(raw)
+    assert manifest.get("authority") is False
+    assert manifest == {"claim": "CI_BUILD_PROOF", "authority": False, **inputs}
+
+
 def test_ci_build_proof_and_aws_promotion_use_one_exact_artifact_set():
     workflow = load_yaml(".github/workflows/ci.yml")
     promotion = load_yaml(".github/workflows/aws-commercial-promote.yml")
@@ -273,6 +292,20 @@ def test_frontend_dockerfile_matches_current_next_runtime_mode():
     assert 'CMD ["node", "node_modules/next/dist/bin/next", "start"]' in dockerfile
 
 
+def test_frontend_images_pin_the_public_build_to_the_source_commit():
+    # Each promotion builds separately. Sentry tags cannot establish image identity.
+    for workflow, job, commit in [
+        ("ci", "docker-build", "github.sha"),
+        ("aws-commercial-promote", "build-release-images", "inputs.release_sha"),
+        ("regulated-release", "build-sign", "github.sha"),
+    ]:
+        steps = load_yaml(f".github/workflows/{workflow}.yml")["jobs"][job]["steps"]
+        build, = [step["with"] for step in steps if step.get("with", {}).get("context") == "frontend"]
+        assert "NEXT_PUBLIC_BUILD_SHA=${{ " + commit + " }}" in build["build-args"].splitlines()
+    builder = read("frontend/Dockerfile").split("RUN npm run build")[0]
+    assert "ARG NEXT_PUBLIC_BUILD_SHA" in builder.splitlines()
+
+
 def test_frontend_image_probe_retries_an_initial_connection_reset(tmp_path):
     import shlex
     import socket
@@ -468,7 +501,10 @@ def test_pre_human_real_cad_and_ops_gates_are_in_full_e2e_chain():
     assert "NIST-PMI-STEP-Files.zip" in real_cad
     assert "NIST-MTC-Assembly.zip" in real_cad
     assert "block_network_sockets" in real_cad
-    assert "SCIM protocol lifecycle simulation" in scim_idp
+    assert 'mode: "simulated-directory"' in scim_idp
+    assert "vendorCertified: false" in scim_idp
+    assert "verifyDirectoryReport(scim)" in readiness
+    assert "scripts/e2e/scim-local.py" in read(".github/workflows/ci.yml")
     assert "CADVERIFY_SCIM_TOKEN" in scim_idp
     assert "sap_s4hana_product_bom_readonly" in connector_replay
     assert "windchill_part_bom_readonly" in connector_replay

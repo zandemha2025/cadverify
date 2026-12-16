@@ -766,22 +766,24 @@ export interface CatalogUsage {
 export type CatalogAccess =
   | { kind: "loading" }
   | { kind: "pilot" }
-  | { kind: "free"; usage: CatalogUsage; phoneNeeded: boolean }
+  | { kind: "free"; usage: CatalogUsage; phone: "none" | "required" | "unavailable" }
   | { kind: "personal" }
   | { kind: "unknown" };
 
 /** From GET /auth/me/usage: pilot, a work-email free allowance, or personal email (single checks only). */
 export function catalogAccess(u: unknown): CatalogAccess {
   if (!u || typeof u !== "object") return { kind: "unknown" };
-  const usage = u as { plan?: unknown; catalog?: unknown; phone_verification_required?: unknown };
+  const usage = u as { plan?: unknown; catalog?: unknown; phone_verification_available?: unknown };
   if (usage.plan === "pilot") return { kind: "pilot" };
-  const c = usage.catalog as Partial<CatalogUsage> | undefined;
+  const c = usage.catalog as (Partial<CatalogUsage> & { phone_verification_required?: unknown }) | undefined;
   if (!c || typeof c !== "object") return { kind: "unknown" };
-  if (c.unlimited) return { kind: "pilot" };
-  if (!c.eligible) return { kind: "personal" };
+  if (c.eligible === false) return { kind: "personal" };
+  // Pro includes single checks. Its free catalog allowance has a separate phone rule.
+  if (c.eligible !== true || typeof c.phone_verification_required !== "boolean") return { kind: "unknown" };
+  if (c.phone_verification_required && typeof usage.phone_verification_available !== "boolean") return { kind: "unknown" };
   return {
     kind: "free",
-    phoneNeeded: usage.phone_verification_required === true,
+    phone: !c.phone_verification_required ? "none" : usage.phone_verification_available ? "required" : "unavailable",
     usage: {
       eligible: true,
       unlimited: false,
@@ -795,13 +797,14 @@ export function catalogAccess(u: unknown): CatalogAccess {
 
 /** A multi-file choice is a review before upload. The service checks final access and allowance. */
 export function canStartBatch(a: CatalogAccess): boolean {
-  return a.kind === "pilot" || (a.kind === "free" && a.usage.remaining !== 0 && a.usage.cap !== 0);
+  return a.kind === "pilot" || (a.kind === "free" && a.phone !== "unavailable" && a.usage.remaining !== 0 && a.usage.cap !== 0);
 }
 
 export function batchPrompt(a: CatalogAccess, fileCount: number, archiveParts?: number): string {
   const picked = archiveParts ? `This ZIP contains ${archiveParts} CAD files.` : `${fileCount} files selected.`;
   if (canStartBatch(a)) return picked + " Review the batch before uploading.";
   const why = a.kind === "personal" ? "This account checks one part at a time."
+    : a.kind === "free" && a.phone === "unavailable" ? "Batches need a phone check, and we can’t send a code right now."
     : a.kind === "free" ? "No free batch checks remain." : "Batch access is unconfirmed.";
   const action = archiveParts ? "Unzip it and choose one part." : "Choose one part.";
   return `${picked} ${why} ${action}`;
@@ -809,6 +812,7 @@ export function batchPrompt(a: CatalogAccess, fileCount: number, archiveParts?: 
 
 export function batchEntryNote(a: CatalogAccess): string {
   if (a.kind === "free") {
+    if (a.phone === "unavailable") return "Batches need a phone check. Text messages are unavailable.";
     const { cap, remaining, used, reserved } = a.usage;
     if (cap != null && remaining != null && ((used ?? 0) + (reserved ?? 0) > 0 || !remaining))
       return remaining ? `${remaining} of ${cap} free parts left` : "Free batch checks used · pilot for more";

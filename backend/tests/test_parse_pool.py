@@ -32,6 +32,7 @@ from fastapi import HTTPException
 from src.api import routes
 from src.api.routes import _parse_mesh, _parse_mesh_async
 from src.parsers import mesh_cache, parse_pool
+from src.services import compute_budget
 
 CUBE_STEP = Path(__file__).parent / "assets" / "cube.step"
 
@@ -461,31 +462,29 @@ async def test_stl_parsed_in_thread_not_pooled(monkeypatch, cube_10mm, stl_bytes
 # ──────────────────────────────────────────────────────────────
 @pytest.mark.asyncio
 async def test_pool_parallelizes_concurrent_distinct_parts(monkeypatch):
-    """Real proof: K distinct heavy STEP parts parsed CONCURRENTLY finish faster
-    on the process pool than on the thread executor (which serializes on the GIL
-    AND the process-global gmsh lock). Detailed wall-clock numbers live in the
-    committed artifact outputs/perf-proof/parse-concurrency-2026-07-09.txt."""
+    """Three real STEP files use the parallelism admitted by memory, slots and workers."""
     _require_step()
-    cpu = os.cpu_count() or 1
-    if cpu < 3:
-        pytest.skip(f"needs >=3 CPUs to show parallel STEP parsing (have {cpu})")
 
     from scripts.perf.step_parts import generate_distinct_parts
 
     parts = generate_distinct_parts(3)
+    needs = [compute_budget.need_for_data(part, "p.step") for part in parts]
     parse_pool.submit_sync(parts[0], ".step")  # warm: pay spawn once up front
     # A budget the box's load can't use up: the rung caps are CPU time, and the
     # ladder's wall-clock deadline must not end a parse as busy on a loaded box.
     monkeypatch.setenv("ANALYSIS_TIMEOUT_SEC", "600")
     monkeypatch.delenv("PARSE_PROCESS_POOL_DISABLED", raising=False)
 
-    # The proof is the overlap, measured inside one run: on a loaded box every
-    # parse slows alike, but on the pool they still run at the same time, where
-    # the thread path (GIL + the process-global gmsh lock) runs them one by one.
+    # Time only admitted submissions. On small hosts, the other files must
+    # wait for room even when the pool has free workers.
     spans: list[tuple[float, float]] = []
+    capacities: list[int] = []
     orig = parse_pool.submit_async
 
     async def _timed(data, suffix):
+        state = compute_budget.budget().snapshot()
+        capacities.append(state["capacity_bytes"])
+        assert state["running"] == 1 or state["used_bytes"] <= state["capacity_bytes"]
         t0 = time.perf_counter()
         try:
             return await orig(data, suffix)
@@ -501,11 +500,15 @@ async def test_pool_parallelizes_concurrent_distinct_parts(monkeypatch):
     pool_wall = time.perf_counter() - t
     assert all(len(m.faces) > 0 for m, _ in meshes)
     serial = sum(end - start for start, end in spans)
-    latest_start = max(start for start, _ in spans)
-    earliest_end = min(end for _, end in spans)
     assert len(spans) == 3
-    assert latest_start < earliest_end, f"the three parses never ran at once: {spans}"
-    assert pool_wall < serial * 0.75, (
-        f"process pool ({pool_wall:.2f}s) should overlap 3 concurrent distinct parts "
-        f"(their serial sum {serial:.2f}s)"
-    )
+    peak = max(sum(a <= t < b for a, b in spans) for t, _ in spans)
+    limit = min(len(parts), parse_pool.worker_count(), compute_budget.compute_slots())
+    # Capacity can fall as worker RSS grows. An oversized file may run alone.
+    lower = min(limit, max(1, min(capacities) // max(needs)))
+    upper = min(limit, max(1, max(capacities) // min(needs)))
+    assert lower <= peak <= upper, (peak, needs, capacities, spans)
+    if peak == 3:
+        assert pool_wall < serial * 0.75, (
+            f"process pool ({pool_wall:.2f}s) should overlap 3 concurrent distinct parts "
+            f"(their serial sum {serial:.2f}s)"
+        )

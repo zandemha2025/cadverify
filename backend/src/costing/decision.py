@@ -255,9 +255,7 @@ def make_vs_buy(estimates_by_pq: dict, quantities, leadtimes_by_key,
     if not estimates_by_pq:
         return None
 
-    # A blank and a finished part do not have comparable costs.
-    def complete(estimate):
-        return not getattr(estimate, "finish_excluded", None)
+    from src.costing.route_scope import complete
 
     quantities = list(quantities)
     q_lo, q_hi = min(quantities), max(quantities)

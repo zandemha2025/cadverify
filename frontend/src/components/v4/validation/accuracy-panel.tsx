@@ -69,7 +69,7 @@ function figsOf(d: Accuracy) {
   const inside = s.hours.with_range + s.cost.with_range;
   return (
     <div className="val-figs">
-      <Fig k="Parts with actuals" v={String(s.parts)} sub={s.enough ? "a fair picture" : `${s.min_parts} or more for a fair picture`} tone={s.enough ? undefined : "warn"} />
+      <Fig k="Parts with actuals" v={String(s.parts)} sub={s.enough ? (s.record_basis === "run" ? "this run’s estimates" : "latest estimates") : `${s.min_parts} needed for comparison`} tone={s.enough ? undefined : "warn"} />
       <Fig k="Machine hours" v={s.hours.n ? absPct(s.hours.median_abs_pct) : "—"} sub={s.hours.n ? `median error · worst ${pctWord(s.hours.worst_pct)}` : "no hours given"} />
       <Fig k="Cost per part" v={s.cost.n ? absPct(s.cost.median_abs_pct) : "—"} sub={s.cost.n ? `median error · worst ${pctWord(s.cost.worst_pct)}` : "no costs given"} />
       <Fig k="Inside ScaleCAD’s range" v={inside ? `${s.hours.inside + s.cost.inside} of ${inside}` : "—"} sub={inside ? `hours ${cov(s.hours)} · cost ${cov(s.cost)}` : "no ranges to check"} />
@@ -137,14 +137,14 @@ export function ActualsTable({ rows, limit = 40 }: { rows: Comparison[]; limit?:
             {shown.map((c) => (
               <tr key={c.id}>
                 <td>
-                  {c.part_key ? <Link href={R.part(c.part_key)}>{c.file_name ?? "Part"}</Link> : <b>{c.file_name}</b>}
-                  {c.part_number ? <span className="muted"> · {c.part_number}</span> : null}
-                  <small>{contextLine(c)}</small>
-                  {c.kind === "bought" ? <small><b style={{ fontWeight: 600 }}>Paid a supplier</b> · compared with {c.compared_with ?? "ScaleCAD’s outside price"}</small> : c.compared_with ? <small>Made by you · compared with {c.compared_with}</small> : null}
-                  {c.rates && !c.rates_excluded ? <small>{c.rates.text}</small> : null}
-                  {c.note ? <small>{c.note}</small> : null}
+                  {c.part_key ? <Link dir="auto" href={R.part(c.part_key)}>{c.file_name ?? "Part"}</Link> : <b dir="auto">{c.file_name}</b>}
+                  {c.part_number ? <span className="muted"> · <bdi>{c.part_number}</bdi></span> : null}
+                  <small dir="auto">{contextLine(c)}</small>
+                  {c.kind === "bought" ? <small dir="auto"><b style={{ fontWeight: 600 }}>{c.source_type === "quote" ? "Supplier quote" : c.source_type === "invoice" ? "Supplier invoice" : "Supplier record"}</b>{c.compared_with && ` · compared with ${c.compared_with}`}</small> : c.compared_with ? <small dir="auto">Made by you · compared with {c.compared_with}</small> : null}
+                  {c.rates && !c.rates_excluded ? <small dir="auto">{c.rates.text}</small> : null}
+                  {c.note ? <small dir="auto">{c.note}</small> : null}
                 </td>
-                <td data-k="Machine hours each">
+                <td data-k="Machine hours each" dir="ltr">
                   <MetricCell kind="hours" m={c.hours} />
                   {(c.hour_lines ?? []).map((l) => (
                     <small key={l.line} className="num">
@@ -152,14 +152,14 @@ export function ActualsTable({ rows, limit = 40 }: { rows: Comparison[]; limit?:
                     </small>
                   ))}
                 </td>
-                <td data-k="Cost each">
+                <td data-k="Cost each" dir="ltr">
                   <MetricCell kind="cost" m={c.cost} />
                 </td>
                 <td>
                   {c.test ? (
                     <span className="chip c-unk">
                       <i aria-hidden="true" />
-                      Test
+                      Excluded
                     </span>
                   ) : (
                     rangeChip(c)
@@ -205,7 +205,7 @@ export function AccuracyPanel({
     <Panel
       id="accuracy"
       title="Checked against your real numbers"
-      note={s && (s.parts || s.test) ? <span className="val-note">{s.parts ? `${partsWord(s.parts)}${s.test ? ` · ${s.test} test` : ""}` : `${s.test} test`}</span> : undefined}
+      note={s && (s.parts || s.test) ? <span className="val-note">{s.parts ? `${partsWord(s.parts)}${s.test ? ` · ${s.test} excluded` : ""}` : `${s.test} excluded`}</span> : undefined}
       actions={
         <span className="val-noprint" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
           {compact ? (
@@ -236,14 +236,20 @@ export function AccuracyPanel({
           </p>
           {boughtLine(s) ? (
             <p className="val-lead" aria-live="polite">
-              <b style={{ fontWeight: 600 }}>What you paid suppliers: </b>
+              <b style={{ fontWeight: 600 }}>Supplier comparisons · </b>
               {boughtLine(s)}
             </p>
           ) : null}
+          {!compact && (
+            <p className="val-sub">
+              Keep test jobs marked as synthetic. Supplier quotes and invoices are separate comparisons.{" "}
+              <Link href="/method#evidence">Which costs count as evidence?</Link>
+            </p>
+          )}
           {s.parts > 0 ? figsOf(data) : null}
           {s.parts > 0 ? <MethodTable d={data} /> : null}
           {!compact && data.rows.length ? <ActualsTable rows={data.rows} /> : null}
-          {s.parts === 0 && !s.bought?.actuals && !compact && onImport ? (
+          {s.parts === 0 && !s.bought?.actuals && !s.quoted?.actuals && !compact && onImport ? (
             <p className="val-more">
               <button className="btn sm ink" type="button" onClick={onImport}>
                 Import actuals
@@ -251,7 +257,7 @@ export function AccuracyPanel({
               <span>A CSV or Excel export with a part number or file name, quantity, and machine hours or cost per part.</span>
             </p>
           ) : null}
-          <p className="val-sub">
+          <p className="val-sub" dir="auto">
             {compact && s.parts === 0
               ? "Import your shop’s actual hours or costs in Your shop › Actual costs; parts of this run are compared here."
               : `Error is ScaleCAD’s estimate against your actual: +10% means ScaleCAD said 10% more. Compared with the estimate for the same part, method and quantity${data.calibration ? ", from before your calibration" : ""}.`}

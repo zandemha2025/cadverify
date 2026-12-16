@@ -3,8 +3,9 @@
 import * as React from "react";
 import { usePathname } from "next/navigation";
 import posthog from "posthog-js";
-import { ANALYTICS_PREFERENCES_EVENT, campaignForPage, clearCampaign, matchesAnalyticsAccount, optionalAnalytics, resetAccountAnalytics, signedOutSite, track } from "@/lib/analytics";
-import { analyticsSurface, cleanAnalyticsEvent, publicReplayAllowed, routeLabel } from "@/lib/analytics-privacy";
+import { inEnabledDocument, watchDocumentPolicy } from "@/lib/processors";
+import { ANALYTICS_PREFERENCES_EVENT, analyticsAllowed, campaignForPage, clearCampaign, matchesAnalyticsAccount, optionalAnalytics, resetAccountAnalytics, signedOutSite, track } from "@/lib/analytics";
+import { analyticsSurface, cleanAnalyticsEvent, isolatedMeasurement, publicReplayAllowed, routeLabel } from "@/lib/analytics-privacy";
 import {
   CHOICES_EVENT,
   CHOICES_KEY,
@@ -33,14 +34,15 @@ const SAVE_WARNINGS = {
  * All off until chosen through Privacy choices in the site footer or account
  * menu. Supplier share pages (/s/...) load none of these tools.
  */
-export function Analytics({ token, nonce }: { token: string; nonce?: string }) {
+export function Analytics({ token, nonce, blocked = false }: { token: string; nonce?: string; blocked?: boolean }) {
   const path = usePathname();
   const [choices, setChoices] = React.useState<PrivacyChoices | null>(null);
   const [ready, setReady] = React.useState(false);
   const [asked, setAsked] = React.useState(false);
   const [issue, setIssue] = React.useState<keyof typeof SAVE_WARNINGS | null>(null);
   const [showNotice, setShowNotice] = React.useState(false);
-  const free = trackingFreePath(path);
+  const permitted = React.useSyncExternalStore(watchDocumentPolicy, inEnabledDocument, () => !blocked);
+  const free = blocked || !permitted || trackingFreePath(path);
   const on = free ? NONE : effectiveChoices(choices);
 
   React.useEffect(() => {
@@ -68,7 +70,7 @@ export function Analytics({ token, nonce }: { token: string; nonce?: string }) {
   }, [on.analytics, path, ready]);
 
   React.useEffect(() => {
-    if (!token || !ready) return;
+    if (!ready) return;
     if (!on.analytics) {
       optionalAnalytics(() => { if (posthog.__loaded) posthog.stopSessionRecording(); });
       resetAccountAnalytics();
@@ -76,10 +78,12 @@ export function Analytics({ token, nonce }: { token: string; nonce?: string }) {
       window.dispatchEvent(new Event("scalecad-analytics-ready"));
       return;
     }
+    if (!token) return;
     optionalAnalytics(() => {
       if (!posthog.__loaded) posthog.init(token, {
         api_host: "https://us.i.posthog.com", ui_host: "https://us.posthog.com",
         defaults: "2026-05-30", person_profiles: "identified_only",
+        opt_out_useragent_filter: isolatedMeasurement(location.hostname, token),
         save_campaign_params: false, save_referrer: false,
         capture_pageview: false, capture_pageleave: true,
         autocapture: { dom_event_allowlist: ["click"], element_allowlist: ["a", "button"] },
@@ -95,7 +99,7 @@ export function Analytics({ token, nonce }: { token: string; nonce?: string }) {
           maskCapturedNetworkRequestFn: () => null,
         },
         before_send: event => {
-          if (!effectiveChoices().analytics || trackingFreePath(location.pathname)) return null;
+          if (!analyticsAllowed()) return null;
           if (!matchesAnalyticsAccount(event?.properties.distinct_id)) return null;
           if (event?.event === "$snapshot" && (!effectiveChoices().recordings || !publicReplayAllowed(location.pathname, location.search, location.hash))) return null;
           const cleaned = cleanAnalyticsEvent(event, campaignForPage());
@@ -196,7 +200,13 @@ export function Analytics({ token, nonce }: { token: string; nonce?: string }) {
     if (stop.stopRecordings) optionalAnalytics(() => { if (posthog.__loaded) posthog.stopSessionRecording(); });
   }
 
-  if (!ready || free) return null;
+  if (!ready) return null;
+  if (free) return asked ? (
+    <aside data-private role="status" className="fixed bottom-3 left-3 right-3 sm:right-auto z-50 max-w-md rounded-xl border bg-white p-4 text-sm text-black shadow-lg">
+      <p>Analytics, recordings and visitor identification are off here. Saved choices apply only where the workspace allows them.</p>
+      <button className="mt-3 rounded border px-3 py-2" type="button" onClick={() => setAsked(false)}>Close</button>
+    </aside>
+  ) : null;
   return <>
     {showNotice && issue && !asked && (
       <div role="alert" className="fixed inset-x-3 bottom-3 z-50 mx-auto max-w-md rounded-xl border bg-white p-4 text-sm text-black shadow-lg">

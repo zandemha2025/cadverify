@@ -143,7 +143,8 @@ def test_the_template_leads_with_the_answer_and_never_splits_a_row():
     tie = pr.render_html({**report, "wins": []})
     assert "No lower in-house cost to show." in tie and "No in-house part has both" not in tie
     # One actual is counted, not judged.
-    assert "not enough to say how accurate ScaleCAD is for you (8 or more give a fair picture)" in html
+    assert "Descriptive comparisons require 8 parts." in html
+    assert "a fair picture" not in html
     assert "median error" not in html
     assert "1 of 1 signed off." in html and "Showing 1 of" not in html
     decisions = report["decisions"]
@@ -157,9 +158,6 @@ def test_the_template_leads_with_the_answer_and_never_splits_a_row():
 
 
 def test_each_pilot_row_uses_its_own_saved_price_for_the_same_geometry():
-    import asyncio
-    from unittest.mock import AsyncMock, Mock
-
     def calculated(outside):
         return {"decision": {"options": {"100": {
             "in_house": {"process": "cnc_3axis", "unit_cost_usd": 3},
@@ -171,12 +169,10 @@ def test_each_pilot_row_uses_its_own_saved_price_for_the_same_geometry():
     data = [("Housing", name, calculated(amount)) for name, amount in [
         ("aluminum", 7), ("steel", 9), ("invalid", True), ("credit", -1),
         ("missing", None), ("unlimited", "Infinity")]]
-    query = Mock()
-    session = Mock(execute=AsyncMock(return_value=query))
     for order in (data, list(reversed(data))):
-        query.all.return_value = order
-        records = asyncio.run(pr._run_records(session, "workshop", rows))
+        records = {(key, name): result for key, name, result in order}
         results = pr.wins(rows, records)
+        assert [w["cost_decision_id"] for w in results] == ["steel", "aluminum"]
         assert [(w["file_name"], w["saving_total"]) for w in results] == [
             ("steel.step", 600), ("aluminum.step", 400)]
 
@@ -193,6 +189,21 @@ def test_a_tie_or_an_incomplete_current_price_cannot_be_replaced_by_a_modeled_wi
                 {**current, "current_price": {"usd_each": True}}, {**current, "make": None},
                 {**current, "saving": {"total": 900}}]:
         assert not pr.wins([row], costs)
+
+
+def test_pilot_totals_stay_on_hold_when_one_file_has_two_different_records(monkeypatch):
+    import asyncio
+    from datetime import datetime, timezone
+    from unittest.mock import AsyncMock, Mock
+
+    from src.services import catalog_run_service
+
+    rows = [{"part_key": "housing", "cost_decision_id": k} for k in ("steel", "aluminum")]
+    monkeypatch.setattr(catalog_run_service, "build_board", AsyncMock(return_value={"rows": rows}))
+    prices = [("housing", k, {}, datetime.now(timezone.utc), "housing.step", k) for k in ("aluminum", "steel")]
+    session = Mock(scalar=AsyncMock(return_value=object()), execute=AsyncMock(return_value=prices))
+    _, _, scope, held = asyncio.run(pr.selected_run(session, "shop", "trial"))
+    assert held and not scope.records
 
 
 def test_all_parts_never_inherits_an_outcome_from_an_earlier_check(monkeypatch):
@@ -273,7 +284,6 @@ def test_report_counts_every_signature_before_limiting_the_visible_rows():
             assert displayed[stale:] == choices[:max(0, 50 - stale)]
         assert len({d["file_name"] for d in displayed}) == len(displayed)
 
-
 def test_all_parts_requires_priced_annual_quantities_before_reporting_yearly_savings(monkeypatch):
     import asyncio
     from unittest.mock import AsyncMock, Mock
@@ -293,7 +303,7 @@ def test_all_parts_requires_priced_annual_quantities_before_reporting_yearly_sav
     monkeypatch.setattr(rate_card_basis, "org_rate_rows", AsyncMock(return_value=[]))
     monkeypatch.setattr(machine_load_service, "org_capacity", AsyncMock(return_value={}))
     monkeypatch.setattr(pr, "_decisions", AsyncMock(return_value=[]))
-    monkeypatch.setattr(pr.acc, "comparisons", AsyncMock(return_value=[]))
+    monkeypatch.setattr(pr.acc, "accuracy", AsyncMock(return_value={"rows": [], "summary": {"parts": 0}}))
 
     for plate, housing, annual in [(10, None, False), (None, None, False), (10, 250, False), (10, 100, True)]:
         organization, contexts = Mock(), Mock()

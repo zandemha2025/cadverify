@@ -1,5 +1,5 @@
 import type { CostReport } from "@/lib/api";
-import { estimateFor, jobShopComparison, type CostRoute } from "./cost-selection.ts";
+import { estimateFor, jobShopComparison, machinePrice, type CostRoute } from "./cost-selection.ts";
 import { days, decideOptions, isWorkable, type DecideOption, type Disposition, type Method } from "./model.ts";
 
 /** A row's rank can change when the order size changes. Only the route travels with it. */
@@ -21,7 +21,7 @@ export function decisionEstimate(cost: CostReport | null, option: DecideOption |
 export function pricedDecisions(methods: Method[], cost: CostReport | null, q: number, machineCount: number, picks: (DecisionPick | null)[]) {
   const twin = jobShopComparison(cost, q);
   const options = decideOptions(methods, cost, q, machineCount)
-    .filter(o => o.kind !== "outside" || !twin?.matches(o.route));
+    .filter(o => o.kind !== "outside" || !machinePrice(cost, q, o.route));
   const side = twin?.price;
   if (side) {
     const m = methods.find(row => row.code === side.process);
@@ -38,7 +38,7 @@ export function pricedDecisions(methods: Method[], cost: CostReport | null, q: n
   }
   for (const pick of picks) {
     if (!pick?.route || (pick.kind !== "inhouse" && pick.kind !== "outside") || matchDecision(options, pick)) continue;
-    if (pick.kind === "outside" && twin?.matches(pick.route)) continue;
+    if (pick.kind === "outside" && machinePrice(cost, q, pick.route)) continue;
     const e = estimateFor(cost, pick.route, q);
     const m = methods.find(x => x.code === pick.route?.process);
     const inside = pick.kind === "inhouse";

@@ -87,7 +87,17 @@ def test_a_complete_flag_cannot_overrule_an_explicit_omission(restriction):
 @pytest.mark.parametrize("process,scope", [
     ("die_casting", {}),
     ("sand_casting", {"route_complete": True}),
-    ("investment_casting", {"operation_scope": {"output": "finished_part", "sources": {"private": 73}}}),
+    ("investment_casting", {
+        "operation_scope": {
+            "output": "finished_part",
+            "required": ["material", "machine", "labor", "amortized_fixed", "tooling", "finish_machining"],
+            "sources": {"private": 73},
+        },
+        "line_items": {
+            "material": 0.1, "machine": 0.08, "labor": 0.03, "amortized_fixed": 0.03,
+            "tooling": 0.05, "finish_machining": 0.13,
+        },
+    }),
     ("forging", {"line_items": {"finish_machining": 0.13}}),
 ])
 def test_a_finished_price_survives_storage_and_reopening(process, scope):
@@ -96,3 +106,13 @@ def test_a_finished_price_survives_storage_and_reopening(process, scope):
     assert supplier_line(reopened)["estimate"]["unit_cost_usd"] == 0.42
     assert "operation_scope" not in reopened["cost_decision"]["estimates"][0]
     assert reopened == item
+
+
+def test_finished_label_on_an_incomplete_operation_register_does_not_restore_a_price():
+    for scope in (
+        {"operation_scope": {"output": "finished_part", "sources": {"private": 73}}},
+        {"operation_scope": {"output": "finished_part", "required": ["material"]},
+         "line_items": {"material": 0.1, "machine": 0.08, "labor": 0.03, "amortized_fixed": 0.03, "tooling": 0.05}},
+    ):
+        stored = snapshot("investment_casting", route_complete=True, **scope)
+        assert supplier_line(outbound.rfq_item(stored))["estimate"] is None

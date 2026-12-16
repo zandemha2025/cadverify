@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chooseBody, decisionBody, earlierChoiceFrom, enginePick, followed, isChosen, isRecordedOption, pairAt, pickWhy, recordedChoice } from "./choice.ts";
+import { chooseBody, decisionBody, earlierChoiceFrom, enginePick, followed, isChosen, isRecordedOption, pairAt, pickWhy, recordedChoice, sideLine } from "./choice.ts";
 import type { CostDecisionGovernance } from "@/lib/api";
 import type { DecideOption } from "./model.ts";
 
@@ -38,6 +38,15 @@ function report(extra: AnyObj = {}, estimates: AnyObj[] = []): never {
   } as never;
 }
 
+test("the quoted sides and the reason use the same unit prices as the catalog", () => {
+  const inside = { ...inside100, unit_cost_usd: 0.004, low_usd: 0.003, high_usd: 0.005 };
+  const outside = { ...outside100, unit_cost_usd: 0.025 };
+  assert.match(sideLine(inside), /\$0\.004 each/);
+  assert.match(sideLine(outside), /\$0\.025 each/);
+  const why = pickWhy({ in_house: inside, outside, pick: "in_house", basis: "in_house_cheapest" } as never, 100000);
+  assert.match(why, /\$0\.004 each, \$0\.021 less/);
+});
+
 test("ScaleCAD's pick follows the engine's in-house rule, with both sides kept", () => {
   const r = report();
   assert.deepEqual(enginePick(r, 100), { process: "fdm", material: "PLA", inHouse: true, machine: "Bambu Lab X1C", basis: "tie" });
@@ -45,6 +54,19 @@ test("ScaleCAD's pick follows the engine's in-house rule, with both sides kept",
   assert.equal(pairAt(r, 100)?.outside?.process, "mjf");
   assert.equal(pairAt(r, 5), null);
   assert.equal(pairAt({ decision: { recommendation: {} } } as never, 100), null);
+});
+
+test("an incomplete route invalidates the comparison and any pick that uses it", () => {
+  const inside = { ...inside100, quantity: 100, route_complete: true };
+  const outside = { ...outside100, quantity: 100, route_complete: true };
+  const r = report({}, [inside, outside]);
+  assert.equal(pairAt(r, 100)?.outside?.unit_cost_usd, 12.16);
+  outside.route_complete = false;
+  assert.equal(pairAt(r, 100), null);
+  assert.equal(enginePick(r, 100)?.process, "fdm");
+  inside.route_complete = false;
+  assert.equal(enginePick(r, 100), null);
+  assert.equal(followed(r, 100, null), null);
 });
 
 test("a job shop running your process can win without becoming your machine estimate", () => {
@@ -64,6 +86,29 @@ test("a small model tie names the one-cent limit and keeps both unit prices", ()
   const why = pickWhy({ in_house: { ...inside100, unit_cost_usd: 0.015 }, outside: { ...outside100, unit_cost_usd: 0.025 },
     pick: "in_house", basis: "tie" } as never, 100);
   assert.match(why, /\$0\.015 each, within one cent .* outside at \$0\.025/);
+});
+
+test("a saved pick never claims a discount or tie that the displayed prices contradict", () => {
+  for (const [basis, machine, shop] of [
+    ["in_house_cheapest", 12, 10], ["outside_cheaper", 8, 10], ["outside_sooner", 8, 10],
+    ["tie", 8, 10], ["in_house_cheapest", 10, 10], ["outside_cheaper", 10.1, 10],
+  ] as const) {
+    const pair = {
+      pick: basis.startsWith("outside") ? "outside" as const : "in_house" as const,
+      basis, in_house: { ...inside100, unit_cost_usd: machine }, outside: { ...outside100, unit_cost_usd: shop },
+    };
+    const reason = pickWhy(pair, 100);
+    assert.match(reason, /Review the saved pick/);
+    assert.ok(reason.includes(`$${machine.toFixed(2)} each`));
+    assert.match(reason, /outside at \$10\.00 each/);
+    assert.doesNotMatch(reason, /cheaper|less|within|no saving/);
+  }
+});
+
+test("an earlier delivery can explain an outside pick within the tie margin", () => {
+  const why = pickWhy({ pick: "outside", basis: "outside_sooner",
+    in_house: inside1000, outside: { ...outside1000, unit_cost_usd: 15.57 } }, 1000);
+  assert.match(why, /cheaper .* and sooner/);
 });
 
 test("the reason restates the engine's numbers", () => {
@@ -129,18 +174,22 @@ test("a supplier outcome must match its saved quantity and current entered price
   assert.equal(isRecordedOption(gov, option, 100), true);
   assert.equal(isRecordedOption(gov, option, 1000), false);
   assert.equal(isRecordedOption(gov, { ...option, cost: 25 }, 100), false);
-  assert.equal(isRecordedOption(gov, { ...option, priceSource: "parts_list" }, 100), false);
-  assert.equal(isRecordedOption(gov, { ...option, off: true }, 100), false);
-  assert.deepEqual(decisionBody(gov, option, 100, "Reason"), { disposition: "supplier", note: "Reason" });
-  assert.deepEqual(decisionBody(gov, option, 200, "Reason"), {
-    disposition: "supplier", note: "Reason", quantity: 200, expected_supplier: { usd_each: 20, source: "you" },
-  });
-  assert.deepEqual(decisionBody(gov, { ...option, cost: null, priceSource: null }, 100, "").expected_supplier,
-    { usd_each: null, source: null });
-  assert.throws(() => decisionBody(gov, { ...option, off: true }, 100, ""));
-  assert.throws(() => decisionBody(gov, { ...option, priceSource: null }, 100, ""));
-  assert.equal(isRecordedOption({ ...gov, supplier_basis_changed: true }, option, 100), false);
   assert.equal(isRecordedOption({ ...gov, disposition_basis: null }, option, 100), false);
+});
+
+test("the saved supplier decision belongs to the recorded source, even when the amounts match", () => {
+  const option: DecideOption = { id: "supplier", kind: "supplier", label: "Keep buying", sub: "", cost: 0.025, off: false, route: null };
+  for (const from of ["parts_list", "you", null] as const) {
+    const gov = { user_disposition: "supplier", approval_status: "approved",
+      disposition_basis: { supplier: true, quantity: 100000, usd_each: 0.025, price_source: from } } as CostDecisionGovernance;
+    for (const source of ["parts_list", "you", null] as const) {
+      assert.equal(isRecordedOption(gov, { ...option, priceSource: source }, 100000), from != null && from === source);
+    }
+  }
+  const unpriced = { user_disposition: "supplier", disposition_basis: { supplier: true, quantity: 100, usd_each: null, price_source: null } } as CostDecisionGovernance;
+  assert.equal(isRecordedOption(unpriced, { ...option, cost: null }, 100), true);
+  assert.equal(isRecordedOption(unpriced, { ...option, cost: null, off: true }, 100), false);
+  assert.equal(isRecordedOption(unpriced, option, 100), false);
 });
 
 test("a choice on an earlier check of the part is offered on the new record", () => {
@@ -152,4 +201,30 @@ test("a choice on an earlier check of the part is offered on the new record", ()
   assert.deepEqual(earlierChoiceFrom(recs, "NEW"), { process: "fdm", material: "PLA", quantity: 100, kind: "inhouse", at: "2026-10-20T10:00:00Z", recordId: "OLD" });
   assert.equal(earlierChoiceFrom(recs, "OLD"), null, "the record on screen is not an earlier one");
   assert.equal(earlierChoiceFrom([], null), null);
+});
+
+test("an outdated supplier choice cannot sign the current terms or overwrite a note's price", () => {
+  const option: DecideOption = { id: "supplier", kind: "supplier", label: "Keep buying", sub: "", cost: 0.004, priceSource: "you", off: false, route: null };
+  const saved = { user_disposition: "supplier", approval_status: "approved",
+    disposition_basis: { supplier: true, quantity: 100, usd_each: 0.004, price_source: "you" } } as CostDecisionGovernance;
+  assert.throws(() => decisionBody(saved, { ...option, off: true }, 100, "Check"), /current supplier price/);
+  assert.deepEqual(decisionBody(saved, option, 100, "Check"), { disposition: "supplier", note: "Check" });
+  const expected_supplier = { usd_each: 0.004, source: "you" };
+  for (const changed of [{ ...saved, supplier_basis_changed: true }, { ...saved, disposition_basis: null }]) {
+    assert.equal(isRecordedOption(changed, option, 100), false);
+    assert.deepEqual(decisionBody(changed, option, 100, "Check"), { disposition: "supplier", note: "Check", quantity: 100, expected_supplier });
+  }
+  assert.deepEqual(decisionBody(saved, option, 200, "Check"), { disposition: "supplier", note: "Check", quantity: 200, expected_supplier });
+  for (const price of [{ cost: null, priceSource: null }, { cost: 0.0049, priceSource: "parts_list" }] as const) {
+    assert.deepEqual(decisionBody(null, { ...option, ...price }, 100, "Check"), {
+      disposition: "supplier", note: "Check", quantity: 100,
+      expected_supplier: { usd_each: price.cost, source: price.priceSource },
+    });
+  }
+  const blank = { user_disposition: "supplier", disposition_basis: { supplier: true, quantity: 100 } } as CostDecisionGovernance;
+  assert.equal(isRecordedOption(blank, { ...option, cost: null, priceSource: null }, 100), false);
+  for (const cost of [0, NaN, -1, Infinity]) {
+    const bad = { ...saved, disposition_basis: { ...saved.disposition_basis!, usd_each: cost } };
+    assert.equal(isRecordedOption(bad, { ...option, cost }, 100), false);
+  }
 });

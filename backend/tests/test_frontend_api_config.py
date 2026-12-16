@@ -233,10 +233,16 @@ def test_frontend_observability_scrubs_auth_and_disables_replay():
     assert "replaysOnErrorSampleRate: 0" in client
     assert "sendDefaultPii: false" in client
     assert "sendDefaultPii: false" in server
-    assert "beforeSend: scrubSentryEvent" in client
-    assert "beforeSend: scrubSentryEvent" in server
-    for key in ("password", "dash_session", "mint_once", "cf_turnstile_response"):
-        assert f'"{key}"' in scrubber
+    # Browser callbacks also evaluate policy at delivery time, after any navigation.
+    for callback in ("beforeSend", "beforeSendTransaction"):
+        assert f"{callback}: (event) => permitted() ? filterSentryEvent(event) : null" in client
+        assert f"{callback}: filterSentryEvent" in server
+    assert "inEnabledDocument() && !trackingFreePath(location.pathname)" in client
+    assert "scrubSentryEvent(event)" in scrubber
+    assert "beforeBreadcrumb: () => null" in client
+    assert "beforeBreadcrumb: () => null" in server
+    # Functional checks for password redaction and SDK payloads run in the frontend suite.
+    assert 'value: "Application error"' in scrubber
 
 
 def test_regulated_frontend_hides_password_setup_form():
@@ -327,6 +333,8 @@ def test_public_docs_use_live_urls_and_route_shims_exist():
         assert not (ROOT / f"frontend/src/app/(site)/{retired}/page.tsx").exists()
         assert f'"/{retired}"' not in read("frontend/src/app/sitemap.ts")
 
+    assert '"/api-reference/fusion"' in reference
+    assert "no public installer" in read("frontend/src/app/(site)/api-reference/fusion/page.tsx")
     # /scalar sends people to the API's own interactive docs at the deployment's
     # public API address, only when the API says it serves them (off by default
     # in a release); otherwise to the in-app API reference, never a dead link.

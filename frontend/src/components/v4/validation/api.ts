@@ -66,6 +66,7 @@ export type FieldKey =
   | "machine_hours"
   | "machine_hours_total"
   | "cost_each"
+  | "cost_per_100"
   | "cost_total"
   | "process"
   | "machine"
@@ -76,12 +77,12 @@ export type FieldKey =
 
 export type Mapping = {
   columns: Partial<Record<FieldKey, number>>;
-  hours_unit: "h" | "min";
+  hours_unit: "h" | "min" | "s";
   date_order: "mdy" | "dmy";
   process_map: Record<string, string>;
   test: boolean;
-  /** What the file's numbers are (op-18): what we paid a supplier, or what it cost us to make. A row's Kind wins. */
-  source?: "made" | "bought";
+  /** File default for blank Kind cells. */
+  source?: "made" | "bought" | "quoted";
   /** The matching column explains the suggestion until the buyer chooses. */
   source_guess?: string | null;
 };
@@ -116,6 +117,7 @@ export type PreviewRow = {
 };
 
 export type Preview = {
+  preview_sha256: string;
   file: { name: string; kind: "csv" | "xlsx"; rows: number; notes: string[] };
   headers: string[];
   sample: string[][];
@@ -128,7 +130,7 @@ export type Preview = {
   rows: PreviewRow[];
 };
 
-export type ImportResult = { imported: number; parts: number; test: number; bought?: number; made?: number; rows: number; not_imported: { line: number | null; status?: string; reason: string }[] };
+export type ImportResult = { imported: number; replayed?: number; parts: number; test: number; bought?: number; made?: number; rows: number; not_imported: { line: number | null; status?: string; reason: string }[] };
 
 function form(file: File, mapping: Mapping | null, choices: Record<string, string> | null): FormData {
   const f = new FormData();
@@ -142,8 +144,10 @@ export function previewActuals(file: File, mapping: Mapping | null, choices: Rec
   return call("/actuals/preview", { method: "POST", body: form(file, mapping, choices) });
 }
 
-export function importActuals(file: File, mapping: Mapping, choices: Record<string, string>): Promise<ImportResult> {
-  return call("/actuals/import", { method: "POST", body: form(file, mapping, choices) });
+export function importActuals(file: File, mapping: Mapping, choices: Record<string, string>, preview: string): Promise<ImportResult> {
+  const body = form(file, mapping, choices);
+  body.append("preview_sha256", preview);
+  return call("/actuals/import", { method: "POST", body });
 }
 
 /* ---------------- accuracy ---------------- */
@@ -193,6 +197,7 @@ export type Comparison = {
   hour_lines?: HourLine[];
   /** made: what it cost you to make; bought: what you paid a supplier (compared with ScaleCAD's outside price). */
   kind?: "made" | "bought";
+  source_type?: string | null;
   /** What the actual was compared with, in words ("ScaleCAD's outside price for 3-axis milling at a job shop, at 500"). */
   compared_with?: string | null;
 };
@@ -210,6 +215,7 @@ export type Stats = {
 };
 
 export type Summary = {
+  record_basis?: "run" | "latest";
   parts: number;
   actuals: number;
   compared: number;
@@ -227,7 +233,9 @@ export type Summary = {
   rates_priced?: number[];
   /** What the figures above summarize: your own job costs against ScaleCAD's estimate. */
   population?: string;
-  /** What you paid suppliers against ScaleCAD's outside price: never mixed into the figures above. */
+  quoted?: Summary["bought"];
+  supplier_excluded?: { invoice: number; quote: number };
+  supplier_validation?: false;
   bought?: { population: string; actuals: number; compared: number; not_compared: number; parts: number; enough: boolean; cost: Stats };
 };
 
@@ -235,8 +243,10 @@ export type CalibrationEntry = {
   id: string;
   status: "applied" | "undone";
   in_effect: boolean;
+  held?: boolean;
+  sources_current?: boolean;
   factors: Record<string, { hours: number | null; cost: number | null; hours_parts?: number; cost_parts?: number; hours_before_pct?: number | null; hours_after_pct?: number | null; cost_before_pct?: number | null; cost_after_pct?: number | null }>;
-  basis: { parts?: number; applied_processes?: string[] };
+  basis: { parts?: number; applied_processes?: string[]; job_count?: number; estimate_count?: number; source_sha256?: string };
   applied_at: string | null;
   applied_by: string | null;
   undone_at: string | null;
@@ -275,8 +285,8 @@ export function applyCalibration(processes: string[]): Promise<{ applied: Calibr
   return call("/actuals/calibration/apply", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ processes }) });
 }
 
-export function undoCalibration(): Promise<{ undone: string; in_effect: CalibrationEntry | null; history: CalibrationEntry[] }> {
-  return call("/actuals/calibration/undo", { method: "POST" });
+export function undoCalibration(expected: string): Promise<{ undone: string; in_effect: CalibrationEntry | null; history: CalibrationEntry[] }> {
+  return call("/actuals/calibration/undo?expected=" + encodeURIComponent(expected), { method: "POST" });
 }
 
 /* ---------------- report ---------------- */
@@ -340,9 +350,10 @@ export type Report = {
   missing?: BreakdownMissing[];
   /** Made outside: the processes no machine of yours does, with their machine time. */
   outside?: BreakdownMachine[];
-  wins: { file_name: string | null; part_number: string | null; part_key: string | null; quantity: number; process: string | null; machine: string | null; in_house_each: number; outside_each: number; outside_process: string | null; vs?: "you" | "parts_list" | "model"; saving_total: number; hours_total: number | null }[];
+  wins: { cost_decision_id?: string | null; file_name: string | null; part_number: string | null; part_key: string | null; quantity: number; process: string | null; machine: string | null; in_house_each: number; outside_each: number; outside_process: string | null; vs?: "you" | "parts_list" | "model"; saving_total: number; hours_total: number | null }[];
   decisions: {
     part_key: string;
+    cost_decision_id?: string | null;
     file_name: string | null;
     part_number: string | null;
     decision: string;

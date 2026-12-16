@@ -100,13 +100,16 @@ export function CalibrationPanel({ ask, onChanged, tick = 0 }: { ask?: number; o
   };
 
   const doUndo = async () => {
+    const reviewed = state?.history.find((h) => h.in_effect || h.held);
+    if (!reviewed) return;
     setMsg(null);
     try {
-      const r = await undoCalibration();
-      setMsg({ tone: "ok", text: r.in_effect ? `Undone. The calibration from ${dateWord(r.in_effect.applied_at)} is in effect again.` : "Undone. New estimates use ScaleCAD’s own numbers again." });
+      const r = await undoCalibration(reviewed.id);
+      setMsg({ tone: "ok", text: r.in_effect ? `Undone. The calibration from ${dateWord(r.in_effect.applied_at)} is in effect again.` : "Undone. The adjustment no longer applies to new estimates." });
       setN((x) => x + 1);
       onChanged?.();
     } catch (e) {
+      if (e instanceof ActualsApiError && e.status === 409) setN((x) => x + 1);
       setMsg({ tone: "bad", text: e instanceof Error ? e.message : "The calibration wasn’t undone." });
     }
   };
@@ -126,6 +129,15 @@ export function CalibrationPanel({ ask, onChanged, tick = 0 }: { ask?: number; o
           <Loading rows={2} label="Reading what your actuals support" />
         ) : (
           <>
+            {state.history.some((h) => h.held) && (
+              <div className="val-pilot" role="status" style={{ display: "grid", justifyItems: "start", gap: 10 }}>
+                <span>
+                  <b>Shop adjustment on hold.</b> The original jobs or estimates changed or could not be verified.
+                  New estimates exclude this adjustment. Review both sources before applying a new one.
+                </span>
+                <ConfirmButton label="Undo held adjustment" question="Undo and check the previous adjustment?" confirmLabel="Undo it" onConfirm={doUndo} />
+              </div>
+            )}
             {inEffect ? (
               <div className="val-effect" role="status">
                 <span>
@@ -241,9 +253,13 @@ export function CalibrationPanel({ ask, onChanged, tick = 0 }: { ask?: number; o
                 <ul className="val-hist">
                   {state.history.map((h) => (
                     <li key={h.id}>
-                      <b>{h.in_effect ? "In effect" : h.status === "undone" ? "Undone" : "Replaced"}</b> · applied {dateWord(h.applied_at)}
+                      <b>{h.in_effect ? "In effect" : h.held ? "On hold" : h.status === "undone" ? "Undone" : "Replaced"}</b> · applied {dateWord(h.applied_at)}
                       {h.applied_by ? ` by ${h.applied_by}` : ""}
-                      {h.undone_at ? ` · undone ${dateWord(h.undone_at)}${h.undone_by ? ` by ${h.undone_by}` : ""}` : ""} · {factorsLine(h)}
+                      {h.undone_at ? ` · undone ${dateWord(h.undone_at)}${h.undone_by ? ` by ${h.undone_by}` : ""}` : ""}
+                      {h.sources_current === false || h.held ? " · Factors withheld until the original jobs and estimates can be verified." : ` · ${factorsLine(h)}`}
+                      {h.basis.job_count != null && h.basis.estimate_count != null && (
+                        <div>{h.basis.job_count} source jobs · {h.basis.estimate_count} saved estimates</div>
+                      )}
                     </li>
                   ))}
                 </ul>

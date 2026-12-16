@@ -46,6 +46,10 @@ MAX_DECISIONS = 50
 BUCKET_ORDER = ("in_house", "outside", "new_machine", "cant_make")
 
 
+class ReportHeld(ValueError):
+    """The run has an unavailable or ambiguous price. Do not export its totals."""
+
+
 class ReportNotFound(LookupError):
     """The run isn't the caller org's, or doesn't exist."""
 
@@ -156,7 +160,7 @@ def machine_hours(rows: list[dict]) -> list[dict]:
     return sorted(by.values(), key=lambda m: -m["hours"])
 
 
-async def _rows_for_all_parts(session: AsyncSession, org_id: str) -> tuple[list[dict], Reports]:
+async def _rows_for_all_parts(session: AsyncSession, org_id: str) -> tuple[list[dict], dict[str, dict]]:
     """Every part's row from its newest record, at its yearly quantity when the record priced it (else
     the quantity its page opens at), with what you pay today and the outcome recorded on it."""
     from src.db.models import PartContext
@@ -188,22 +192,43 @@ async def _rows_for_all_parts(session: AsyncSession, org_id: str) -> tuple[list[
         row["outcome"] = rec.get("user_disposition")
         rows.append(row)
     rows.sort(key=lambda r: (r.get("filename") or "").lower())
-    return rows, {(key, rec["id"]): rec["result_json"] or {} for key, rec in records.items()}
+    return rows, records
 
 
-async def _run_records(session: AsyncSession, org_id: str, rows: list[dict]) -> Reports:
-    from src.db.models import CostDecision
+async def selected_run(session: AsyncSession, org_id: str, run_id: str):
+    """Use the board's own decision IDs, including individual bodies in a split file."""
+    from src.db.models import Batch, CostDecision
+    from src.services.catalog_run_service import build_board
+    from src.services.cost_decision_service import current_price_clause
 
-    ids = sorted({r["cost_decision_id"] for r in rows if r.get("cost_decision_id")})
-    if not ids:
-        return {}
-    out = {}
-    for mesh_hash, ulid, result in (await session.execute(
-        select(CostDecision.mesh_hash, CostDecision.ulid, CostDecision.result_json)
-        .where(CostDecision.org_id == org_id, CostDecision.ulid.in_(ids))
-    )).all():
-        out[mesh_hash, ulid] = result or {}
-    return out
+    batch = await session.scalar(select(Batch).filter_by(ulid=run_id, org_id=org_id))
+    if batch is None:
+        raise ReportNotFound(run_id)
+    board = await build_board(session, batch)
+    keys = {r["part_key"] for r in board["rows"] if r.get("part_key")}
+    ids = {r["cost_decision_id"] for r in board["rows"] if r.get("cost_decision_id")}
+    records = {}
+    if ids:
+        query = select(CostDecision.mesh_hash, CostDecision.ulid, CostDecision.result_json,
+                       CostDecision.created_at, CostDecision.filename, CostDecision.label).where(
+            CostDecision.org_id == org_id, CostDecision.ulid.in_(ids), current_price_clause())
+        for mesh, uid, result, created, filename, label in await session.execute(query):
+            records[uid] = {"mesh": mesh, "id": uid, "filename": filename, "label": label,
+                            "created_at": created.isoformat(), "result_json": result or {}}
+    by_key = {}
+    unavailable = set()
+    for row in board["rows"]:
+        key, uid = row.get("part_key"), row.get("cost_decision_id")
+        if not uid:
+            continue
+        source = records.get(uid)
+        if not key or not source or source["mesh"] != key or (key in by_key and by_key[key]["id"] != uid):
+            unavailable.add(key)
+        else:
+            by_key[key] = source
+    for key in unavailable:
+        by_key.pop(key, None)
+    return batch, board, acc.Scope(run_id=run_id, keys=keys, records=by_key), bool(unavailable)
 
 
 async def _decisions(session: AsyncSession, org_id: str, parts: list[dict]) -> list[dict]:
@@ -454,51 +479,53 @@ def caveats(summary: dict, scope_kind: str, calibration: Optional[dict]) -> list
     if n == 0:
         out.append("No actuals from your shop are matched to these parts yet, so ScaleCAD's accuracy on them isn't known.")
     elif not summary.get("enough"):
-        out.append(f"{n} {'part' if n == 1 else 'parts'} with actuals: not enough to say how accurate ScaleCAD is for you; "
-                   f"{summary.get('min_parts')} or more give a fair picture.")
+        out.append(f"{n} {'part' if n == 1 else 'parts'} with actuals: not enough to say how accurate ScaleCAD is for you. "
+                   f"Descriptive comparisons require {summary.get('min_parts')} parts.")
     else:
         out.append(f"Checked against your actuals on {n} parts.")
     if summary.get("test"):
         t = summary["test"]
-        out.append(f"{t} test {'row is' if t == 1 else 'rows are'} shown in Actual costs but not counted here.")
-    out.append("What you made is compared with ScaleCAD's estimate for the same part, method and quantity, before any "
-               "calibration; what you paid a supplier with ScaleCAD's outside price at the same quantity, never with "
-               "the cost of making it.")
-    bought = summary.get("bought") or {}
-    if bought.get("actuals"):
-        out.append(f"{bought['actuals']} supplier {'invoice is' if bought['actuals'] == 1 else 'invoices are'} "
-                   "kept apart from the figures for what you made, and none of them calibrates your machines.")
+        out.append(f"{t} test or unverified {'row is' if t == 1 else 'rows are'} excluded from these figures.")
+    out.append("In-house jobs use the estimate for the same part, method and quantity before any calibration.")
+    out.append("Quotes and invoices are separate comparisons against outside estimates. "
+               "Neither proves payment, calibrates your machines or establishes supplier pricing accuracy.")
     if calibration:
-        out.append("A calibration from your actuals is applied to new estimates; figures here are from before it, "
-                   "and its effect was measured with each part held out.")
+        out.append("The current shop adjustment applies to new estimates. "
+                   "The comparison uses the original estimate for each job.")
     if scope_kind == "all":
-        out.append("Hours, material and cost for all parts are at each part's yearly quantity where it has one "
-                   "its record priced, else at the quantity its page opens at.")
+        out.append("For each part, we use the annual volume if the record priced it. Otherwise we use a checked "
+                   "quantity. The total is annual only when every part has an estimate at its annual volume.")
+    if scope_kind == "run":
+        out.append("This report compares current observations with the estimates saved for this run. "
+                   "Later estimates for the same file stay separate.")
     out.append("Estimates are ScaleCAD's model of your machines and rates, not quotes.")
     return out
 
 
 async def build_report(session: AsyncSession, org_id: str, run_id: Optional[str] = None) -> dict:
-    from src.db.models import Batch, Organization
+    from src.db.models import Organization
     from src.services import calibration_service as cal
     from src.services import rate_card_basis
     from src.services.catalog_run_service import (
-        BUCKET_WORDS, _org_machines, bucket_breakdown, build_board, bucket_totals, make_or_buy_answer,
+        BUCKET_WORDS,
+        _org_machines,
+        bucket_breakdown,
+        bucket_totals,
+        make_or_buy_answer,
     )
-    from src.services.machine_load_service import org_capacity, overloaded_words, with_capacity
+    from src.services.machine_load_service import (
+        org_capacity,
+        overloaded_words,
+        with_capacity,
+    )
 
     org_name = (await session.execute(select(Organization.name).where(Organization.id == org_id))).scalar_one_or_none()
     if run_id:
-        batch = (await session.execute(
-            select(Batch).where(Batch.ulid == run_id, Batch.org_id == org_id)
-        )).scalar_one_or_none()
-        if batch is None:
-            raise ReportNotFound(run_id)
-        board = await build_board(session, batch)
+        batch, board, comparison, unavailable = await selected_run(session, org_id, run_id)
+        if unavailable:
+            raise ReportHeld("An original estimate is missing, on hold or ambiguous. Review the run before exporting.")
         rows = board["rows"]
-        keys = {r["part_key"] for r in rows if r.get("part_key")}
-        # The run's own records: its wins compare the prices the run sorted on.
-        records = await _run_records(session, org_id, rows)
+        records = comparison.records or {}
         scope = {"kind": "run", "run_id": batch.ulid, "created_at": board.get("created_at"),
                  "completed_at": board.get("completed_at"), "status": board.get("status"),
                  "quantity": board.get("quantity"), "material_class": board.get("material_class"),
@@ -514,12 +541,13 @@ async def build_report(session: AsyncSession, org_id: str, run_id: Optional[str]
     else:
         rows, records = await _rows_for_all_parts(session, org_id)
         keys = {r["part_key"] for r in rows if r.get("part_key")}
+        comparison = acc.Scope(keys=keys, records=records)
         scope = {"kind": "all", "run_id": None, "quantity": ALL_PARTS_QUANTITY}
         totals = bucket_totals(rows)
         breakdown = bucket_breakdown(rows)
         scoped = rows
         answer = make_or_buy_answer(rows)
-        has_list = any(r.get("quantity_source") == "list" for r in rows)
+        has_list = False
         unlisted_files = 0
         machines = await _org_machines(session, org_id)
     rates_version = rate_card_basis.in_effect(await rate_card_basis.org_rate_rows(session, org_id),
@@ -530,8 +558,9 @@ async def build_report(session: AsyncSession, org_id: str, run_id: Optional[str]
     # material by grade, and for "needs a new machine" the capability missing.
     buckets = [{"key": k, "label": BUCKET_WORDS[k], **totals.get(k, {}), **breakdown.get(k, {})} for k in BUCKET_ORDER]
     other = {k: totals[k]["parts"] for k in ("not_sorted", "not_checked", "checking") if totals.get(k, {}).get("parts")}
-    comp = await acc.comparisons(session, org_id, acc.Scope(keys=keys))
-    summary = acc.summarize(comp)
+
+    actuals = await acc.accuracy(session, org_id, comparison)
+    comp, summary = actuals["rows"], actuals["summary"]
     active = await cal.active_calibration(session, org_id)
     calibration = None
     if active is not None:
@@ -570,7 +599,7 @@ async def build_report(session: AsyncSession, org_id: str, run_id: Optional[str]
         # The capability parts lack: machines you'd need (none fits) and processes you don't own.
         "missing": (breakdown.get("new_machine") or {}).get("missing", []),
         "outside": (breakdown.get("outside") or {}).get("machines", []),
-        "wins": wins(scoped, records),
+        "wins": wins(scoped, {(key, rec["id"]): rec["result_json"] or {} for key, rec in records.items()}),
         **decision_section(await _decisions(session, org_id, rows)),
         "accuracy": summary,
         # The figures only with enough actuals to say something (op-20); fewer are counted, not judged.

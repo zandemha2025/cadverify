@@ -7,6 +7,15 @@ const changedSupplier = { ...approved, user_disposition: "supplier", supplier_ba
 const changedRates = { ...approved, rates: { out_of_date: true } };
 const stale = { ...approved, is_stale: true };
 
+test("Classic preserves a calibration hold ahead of a prior signature or changed price", () => {
+  for (const row of [approved, changedSupplier, changedRates, stale]) {
+    const held = { ...row, stale_reason: "unverified_calibration" };
+    assert.deepEqual(governanceLabel(held), { label: "Quarantined", tone: "warn" });
+    assert.equal(riskLabel(held), "quarantined");
+    assert.match(selectionWarning([held]), /^This will be an internal draft/);
+  }
+});
+
 test("Classic history warns before considering an old approval", () => {
   for (const row of [changedSupplier, changedRates, stale, { ...stale, approval_status: "unreviewed" }]) {
     assert.deepEqual(governanceLabel(row), { label: "Stale", tone: "warn" });

@@ -1,0 +1,248 @@
+{
+  "backend/tests/test_actuals_history_pg.py::test_catalog_import_keeps_the_buyers_newer_price_and_yearly_quantity": [
+    "[False]",
+    "[True]"
+  ],
+  "backend/tests/test_catalog_run_service.py::test_list_without_a_price_never_borrows_a_price_from_a_different_list": [
+    "[-]",
+    "[N/A]",
+    "[None]",
+    "[]",
+    "[unknown]"
+  ],
+  "backend/tests/test_identity_lifecycle_pg.py::test_delayed_role_sync_cannot_restore_a_suspended_member": [
+    "[add]",
+    "[replace]"
+  ],
+  "backend/tests/test_identity_lifecycle_pg.py::test_directory_key_rotation_respects_tightened_policy": [
+    "[30]",
+    "[365]",
+    "[None]"
+  ],
+  "backend/tests/test_import_assurance.py::test_dataset_and_document_cannot_extend_a_different_iteration": [
+    "[teamcenter]",
+    "[windchill]"
+  ],
+  "backend/tests/test_import_assurance_pg.py::test_quality_reviewer_loss_follows_only_its_corrected_lot": [
+    "[engineering]",
+    "[quality]"
+  ],
+  "backend/tests/test_import_quality_reviews.py::test_only_the_same_inspection_and_current_grant_ids_supply_a_review": [
+    "[absent]",
+    "[legacy]",
+    "[other_lot]",
+    "[reissued]",
+    "[revision]"
+  ],
+  "backend/tests/test_import_reconciliation.py::test_sourcing_pack_and_numeric_terms_must_match_the_parent": [
+    "[award]",
+    "[withdrawal]"
+  ],
+  "backend/tests/test_import_reconciliation.py::test_sourcing_requires_matching_declared_scope_for_comparison_and_award": [
+    "[alternative-A-B]",
+    "[annual_volume-0-10000]",
+    "[configuration-milled-printed]",
+    "[iteration-001-002]",
+    "[material_class-polymer-titanium]",
+    "[occurrence-01-02]",
+    "[program-Launch-Service]",
+    "[region-US-DE]",
+    "[revision_rule-R1-R2]",
+    "[rule-released-latest]",
+    "[sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb]",
+    "[units_per_parent-1-2]",
+    "[variant-left-right]"
+  ],
+  "backend/tests/test_own_plans_pg.py::test_private_quantity_history_without_examples": [
+    "[spares-quantity0-changed0-expected0]",
+    "[tooling-quantity1-changed1-expected1]"
+  ],
+  "backend/tests/test_part_specs_api.py::test_an_edit_and_approval_cannot_both_win_on_the_same_review": [
+    "[False]",
+    "[True]"
+  ],
+  "backend/tests/test_planning_calendar_site.py::test_free_minutes_include_setup_once_per_job_and_station": [
+    "[-1-inspection-50]",
+    "[-1-mill-370]",
+    "[-1-operator-330]",
+    "[-10-inspection-50]",
+    "[-10-mill-370]",
+    "[-10-operator-330]",
+    "[0-inspection-50]",
+    "[0-mill-370]",
+    "[0-operator-330]",
+    "[1-inspection-50]",
+    "[1-mill-370]",
+    "[1-operator-330]"
+  ],
+  "backend/tests/test_planning_calendar_site.py::test_the_second_plant_needs_its_own_calendar_even_when_both_are_qualified": [
+    "[None]",
+    "[Y]"
+  ],
+  "backend/tests/test_planning_carrying.py::test_a_reserved_issue_and_reversal_change_only_the_value_balance": [
+    "[backorder]",
+    "[reservation]"
+  ],
+  "backend/tests/test_planning_carrying.py::test_owned_pieces_still_cost_money_when_none_are_available": [
+    "[stock0]",
+    "[stock1]",
+    "[stock2]"
+  ],
+  "backend/tests/test_planning_carrying.py::test_unconfirmed_value_never_turns_into_a_saving": [
+    "[moves0-stock0]",
+    "[moves1-stock1]",
+    "[moves2-stock2]"
+  ],
+  "backend/tests/test_planning_entered.py::test_missing_tool_prices_suppress_dependent_comparisons_but_not_known_totals": [
+    "[cost_cents_per_start]",
+    "[setup_cents_per_size]",
+    "[target_cents_per_pair]"
+  ],
+  "backend/tests/test_planning_entered.py::test_new_worksheet_cannot_turn_a_blank_confirmation_into_stock": [
+    "[,confirmed-,]",
+    "[-]"
+  ],
+  "backend/tests/test_planning_entered.py::test_workshop_only_books_explicitly_qualified_jobs_with_known_readiness": [
+    "[False-0-qualification]",
+    "[True-0-None]",
+    "[True-None-material readiness unknown]"
+  ],
+  "backend/tests/test_planning_entered_pg.py::test_private_full_plan_keeps_unknowns_through_revision_and_replay": [
+    "[spares]",
+    "[tooling]"
+  ],
+  "backend/tests/test_planning_finance_basis.py::test_missing_cash_currency_withholds_only_investments_and_marks_old_results": [
+    "[False]",
+    "[True]"
+  ],
+  "backend/tests/test_planning_finance_basis.py::test_unknown_spend_currency_withholds_shares_not_demand_or_capacity": [
+    "[False]",
+    "[True]"
+  ],
+  "backend/tests/test_planning_footwear_pg.py::test_prior_tooling_claims_are_readable_but_cannot_anchor_new_returns": [
+    "[bid]",
+    "[fixture]",
+    "[material]",
+    "[receipt]",
+    "[shift]",
+    "[week]"
+  ],
+  "backend/tests/test_planning_footwear_pg.py::test_unsupported_invoice_figures_stay_in_history_but_cannot_enter_a_new_packet": [
+    "[invoice_route]",
+    "[rejected_left]"
+  ],
+  "backend/tests/test_planning_industrial.py::test_an_unchanged_shape_does_not_preserve_the_inspection": [
+    "[bom]",
+    "[drawing]",
+    "[inspection]",
+    "[instructions]",
+    "[specification]",
+    "[tolerance_um]"
+  ],
+  "backend/tests/test_planning_origin.py::test_one_reference_cannot_replace_expired_or_conflicting_evidence_in_either_order": [
+    "[change0]",
+    "[change1]",
+    "[change2]",
+    "[change3]"
+  ],
+  "backend/tests/test_planning_pilot.py::test_invoice_observations_distinguish_missing_measurements_from_measured_zero": [
+    "[False]",
+    "[True]"
+  ],
+  "backend/tests/test_planning_pilot.py::test_multi_option_invoices_need_a_route_before_comparing_cost_per_pair": [
+    "[False]",
+    "[True]"
+  ],
+  "backend/tests/test_planning_portfolio.py::test_reserved_units_are_consumed_once_with_partial_reversal": [
+    "[backorder]",
+    "[reservation]"
+  ],
+  "backend/tests/test_planning_tool_calendar.py::test_one_missing_shift_minute_withholds_only_the_affected_arrival": [
+    "[longer downtime]",
+    "[more committed]",
+    "[short shift]"
+  ],
+  "backend/tests/test_planning_tool_calendar.py::test_shift_deficit_includes_commitments_that_already_exceed_the_shift": [
+    "[0]",
+    "[60]",
+    "[641]",
+    "[642]",
+    "[720]",
+    "[89]",
+    "[90]",
+    "[91]"
+  ],
+  "backend/tests/test_planning_transfer_record.py::test_recorded_transfer_during_site_suspension_withholds_all_arrivals": [
+    "[4-5-6]",
+    "[5-3-4]",
+    "[5-6-7]",
+    "[5-6-9]",
+    "[5-8-9]"
+  ],
+  "backend/tests/test_release_quality_pg.py::test_imported_deviation_lapse_closes_signed_supplier_package_for_its_lot": [
+    "[expired]",
+    "[regranted]"
+  ],
+  "backend/tests/test_retention_deletion_pg.py::test_policy_change_stops_queued_file_work": [
+    "[restricted-False]",
+    "[standard-True]"
+  ],
+  "backend/tests/test_supplier_access_lifecycle_pg.py::test_expired_facility_or_reassigned_authority_closes_every_recipient_action": [
+    "[facility]",
+    "[issuer]",
+    "[quality]"
+  ],
+  "backend/tests/test_supplier_decision_basis.py::test_a_signer_must_review_a_replacement_decision_even_at_the_same_price": [
+    "[note]",
+    "[price]",
+    "[quantity]",
+    "[source]",
+    "[withdraw]"
+  ],
+  "backend/tests/test_supplier_decision_basis.py::test_recording_requires_the_supplier_terms_the_buyer_reviewed": [
+    "[None]",
+    "[current1]",
+    "[current2]"
+  ],
+  "backend/tests/test_usage_price_scope.py::test_three_approvals_cannot_override_a_declared_environment_exclusion": [
+    "[estimate]",
+    "[option]",
+    "[recommendation]"
+  ],
+  "backend/tests/test_weldment_bids_pg.py::test_receipt_requires_exact_operations_even_when_two_prices_have_the_same_total": [
+    "[weldment]"
+  ],
+  "backend/tests/test_workspace_entry.py::test_memberships_report_only_the_authenticated_workspace_policy": [
+    "[False-False-False-my-org-standard-admin-read_write-True]",
+    "[False-False-False-my-org-standard-analyst-read-False]",
+    "[False-False-False-my-org-standard-analyst-read_write-True]",
+    "[False-False-False-my-org-standard-viewer-read_write-False]",
+    "[False-False-True-my-org-controlled-admin-read_write-True]",
+    "[False-False-True-my-org-controlled-analyst-read-False]",
+    "[False-False-True-my-org-controlled-analyst-read_write-True]",
+    "[False-False-True-my-org-controlled-viewer-read_write-False]",
+    "[False-True-False-my-org-paused-admin-read_write-True]",
+    "[False-True-False-my-org-paused-analyst-read-False]",
+    "[False-True-False-my-org-paused-analyst-read_write-True]",
+    "[False-True-False-my-org-paused-viewer-read_write-False]",
+    "[True-False-False-my-org-controlled-admin-read_write-True]",
+    "[True-False-False-my-org-controlled-analyst-read-False]",
+    "[True-False-False-my-org-controlled-analyst-read_write-True]",
+    "[True-False-False-my-org-controlled-viewer-read_write-False]",
+    "[True-False-False-other-org-None-admin-read_write-True]",
+    "[True-False-False-other-org-None-analyst-read-False]",
+    "[True-False-False-other-org-None-analyst-read_write-True]",
+    "[True-False-False-other-org-None-viewer-read_write-False]",
+    "[True-True-True-my-org-paused-admin-read_write-True]",
+    "[True-True-True-my-org-paused-analyst-read-False]",
+    "[True-True-True-my-org-paused-analyst-read_write-True]",
+    "[True-True-True-my-org-paused-viewer-read_write-False]"
+  ],
+  "backend/tests/test_workspace_entry.py::test_sms_availability_does_not_waive_verification": [
+    "[off-True-True-True-False-False]",
+    "[on-False-True-True-False-False]",
+    "[on-True-False-False-True-False]",
+    "[on-True-False-True-True-False]",
+    "[on-True-True-True-True-True]"
+  ]
+}

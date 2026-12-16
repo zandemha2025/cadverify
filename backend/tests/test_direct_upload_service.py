@@ -342,6 +342,7 @@ async def test_org_row_lock_serializes_idempotency_and_quota_admission():
     result = MagicMock()
     result.scalar_one_or_none.return_value = "org-a"
     session = AsyncMock()
+    session.scalar.return_value = None  # No tenant ingress restriction.
     session.execute.return_value = result
 
     await service._lock_org_upload_admission(session, "org-a")

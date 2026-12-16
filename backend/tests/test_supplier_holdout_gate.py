@@ -15,6 +15,7 @@ import pytest
 
 from src.costing.supplier_holdout import (
     SCHEMA,
+    approval_digest,
     SupplierHoldoutError,
     decode_and_validate_evidence,
     parse_evidence_json,
@@ -27,7 +28,7 @@ NOW = datetime(2026, 7, 12, 12, 0, tzinfo=timezone.utc)
 
 
 def valid_payload() -> dict:
-    return {
+    payload = {
         "schema": SCHEMA,
         "release_sha": RELEASE,
         "generated_at": "2026-07-11T12:00:00Z",
@@ -57,10 +58,11 @@ def valid_payload() -> dict:
         "corpus_sha256": "1" * 64,
         "quotes_sha256": "2" * 64,
         "results_sha256": "3" * 64,
-        "approval_sha256": "4" * 64,
         "reviewer_id": "reviewer@example.com",
         "approval_id": "GRC-approval-2026-0712",
     }
+    payload["approval_sha256"] = approval_digest(payload)
+    return payload
 
 
 def test_valid_release_bound_supplier_holdout_passes():
@@ -181,6 +183,10 @@ def test_ci_entrypoint_exports_only_validated_evidence_hash(tmp_path):
     payload["expires_at"] = (current + timedelta(days=30)).strftime(
         "%Y-%m-%dT%H:%M:%SZ"
     )
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    signing = Ed25519PrivateKey.generate()
+    payload["approval_sha256"] = approval_digest(payload)
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     output_file = tmp_path / "github-output"
     env_file = tmp_path / "github-env"
@@ -188,6 +194,9 @@ def test_ci_entrypoint_exports_only_validated_evidence_hash(tmp_path):
     env = {
         **os.environ,
         "CADVERIFY_RELEASE_SHA": RELEASE,
+        "CADVERIFY_HOLDOUT_REVIEWER_PUBLIC_KEY_B64": base64.b64encode(
+            signing.public_key().public_bytes_raw()).decode(),
+        "CADVERIFY_HOLDOUT_SIGNATURE_B64": base64.b64encode(signing.sign(raw)).decode(),
         "CADVERIFY_SUPPLIER_HOLDOUT_EVIDENCE_B64": base64.b64encode(raw).decode(),
         "GITHUB_OUTPUT": str(output_file),
         "GITHUB_ENV": str(env_file),
@@ -213,3 +222,16 @@ def test_ci_entrypoint_exports_only_validated_evidence_hash(tmp_path):
     )
     assert payload["reviewer_id"] not in result.stdout
     assert payload["approval_id"] not in result.stdout
+
+    for denied in ("", base64.b64encode(signing.sign(raw + b" ")).decode()):
+        invalid = subprocess.run(
+            result.args, cwd=backend, env={**env, "CADVERIFY_HOLDOUT_SIGNATURE_B64": denied},
+            capture_output=True, text=True, check=False)
+        assert invalid.returncode == 1 and "BLOCKED" in invalid.stderr
+    assert len(output_file.read_text().splitlines()) == 1
+
+
+def test_changed_historical_result_requires_a_new_approval():
+    payload = {**valid_payload(), "results_sha256": "c" * 64, "mean_abs_pct_error": 0.01}
+    with pytest.raises(SupplierHoldoutError, match="Renew approval"):
+        validate_evidence(payload, expected_release_sha=RELEASE, now=NOW)

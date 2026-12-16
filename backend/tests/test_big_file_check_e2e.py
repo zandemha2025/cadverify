@@ -192,6 +192,30 @@ async def _usage(uid: int) -> dict:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("choice", "expected", "origin"), [
+    ("polymer", "polymer", "USER"),
+    (None, "aluminum", "DEFAULT"),
+])
+async def test_stored_sheet_only_infers_material_when_the_user_did_not_choose(world, choice, expected, origin):
+    import src.db.engine as eng
+    from sqlalchemy import select
+    from src.db.models import CostDecision
+
+    async with _client(world["app"], world["users"]["pilot"]) as ac:
+        up = await _upload(ac, "sheet.stl", _stl((20, 12, 3)))
+        options = {"material_class": choice} if choice else {}
+        done = await _check(world, ac, up["upload_id"], **options)
+    assert done["status"] == "done" and done["material_class"] == choice, done
+    async with eng.get_session_factory()() as session:
+        report = (await session.execute(select(CostDecision.result_json).where(
+            CostDecision.ulid == done["cost_decision_id"],
+        ))).scalar_one()
+    assert report["material_class"] == expected
+    assert bool(report.get("material_inference")) == (choice is None)
+    assert next(a["provenance"] for a in report["assumptions"] if a["name"] == "material_class") == origin
+
+
+@pytest.mark.asyncio
 async def test_a_part_is_uploaded_checked_on_the_worker_and_kept(world):
     uid = world["users"]["work"]
     data = _stl()

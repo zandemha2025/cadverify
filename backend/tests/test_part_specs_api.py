@@ -365,7 +365,7 @@ async def test_an_edit_and_approval_cannot_both_win_on_the_same_review(monkeypat
 
     from httpx import ASGITransport, AsyncClient
 
-    from src.services import part_context_service as pcs
+    from src.services import usage_access
 
     tag = uuid.uuid4().hex[:10]
     org, users = await _seed(tag)
@@ -397,15 +397,15 @@ async def test_an_edit_and_approval_cannot_both_win_on_the_same_review(monkeypat
 
             # Both requests must read the same version before the winner commits.
             paused, resume = asyncio.Event(), asyncio.Event()
-            lock = pcs.lock_part_context
+            lock = usage_access.lock_key
 
             async def pause_before_lock(session, *key):
-                if key == (org, mesh) and not paused.is_set():
+                if key == ("mesh", org, mesh) and not paused.is_set():
                     paused.set()
                     await resume.wait()
                 await lock(session, *key)
 
-            monkeypatch.setattr(pcs, "lock_part_context", pause_before_lock)
+            monkeypatch.setattr(usage_access, "lock_key", pause_before_lock)
             async with asyncio.timeout(20), asyncio.TaskGroup() as group:
                 delayed = group.create_task(approve() if edit_first else edit())
                 await paused.wait()
